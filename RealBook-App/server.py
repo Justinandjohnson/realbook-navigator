@@ -1,0 +1,2828 @@
+#!/opt/homebrew/bin/python3
+"""
+RealBook Navigator — local web app for jazz lead sheets.
+
+Run:   /opt/homebrew/bin/python3 server.py
+Then open http://127.0.0.1:8765
+
+Multi-instrument: charts are served per transposition (C, Bb, Eb, F, BassClef).
+An instrument is only offered once its book indexes exist on disk, so the UI
+never shows a transposition it cannot actually deliver.
+
+Serves:
+  /                                  the app (single page)
+  /api/index                         instruments + book + tune counts
+  /api/search?q=&inst=&book=         fuzzy tune search
+  /api/chart/{inst}/{book}/{p}       PNG render of a PDF page (cached)
+  /api/pdf/{inst}/{book}/{p}         single-page PDF extract
+  /api/tracks?title=                 backing-track links for a tune
+  /api/jam                           the tiered jam-essentials list
+"""
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+import urllib.parse
+import urllib.request
+from difflib import SequenceMatcher
+from pathlib import Path
+
+
+_DOTENV = {"present": False, "names": []}
+
+
+def _load_dotenv(path: Path) -> None:
+    """Populate os.environ from a simple KEY=VALUE file, without overwriting
+    anything already present in the real environment.
+
+    This exists so an API key the operator has dropped into `.env` reaches the
+    server process on startup. Values are only ever written into this process's
+    environment; they are never logged and never returned to a client.
+    """
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    _DOTENV["present"] = True
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        name = name.strip()
+        if name.startswith("export "):
+            name = name[7:].strip()
+        value = value.strip().strip('"').strip("'")
+        if not name:
+            continue
+        _DOTENV["names"].append(name)
+        if value and name not in os.environ:
+            os.environ[name] = value
+
+
+_load_dotenv(Path(__file__).resolve().parent / ".env")
+
+
+def _load_keys() -> None:
+    """Populate os.environ from a private keys file, so the long-lived API keys
+    do not have to sit in the launchd plist. Values are only ever written into
+    this process's environment; they are never logged and never returned to a
+    client. Anything already set in the environment wins."""
+    for p in (Path(__file__).resolve().parent / "keys.json",
+              Path.home() / "Library" / "Application Support" / "realbook" / "keys.json"):
+        try:
+            text = p.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        try:
+            data = json.loads(text)
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        _DOTENV["present"] = True
+        for name, value in data.items():
+            name = str(name).strip()
+            value = str(value or "").strip()
+            if not name:
+                continue
+            if name not in _DOTENV["names"]:
+                _DOTENV["names"].append(name)
+            if value and name not in os.environ:
+                os.environ[name] = value
+
+
+_load_keys()
+
+import fitz
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+BASE = Path("/Users/jjohnson/Jazz")
+EB = BASE / "RealBook-Eb"
+ALL = BASE / "RealBook-All"
+APP = Path(__file__).resolve().parent
+STATIC = APP / "static"
+CACHE = APP / "cache"
+CACHE.mkdir(exist_ok=True)
+
+# ------------------------------------------------------------------ book catalog
+
+# Book keys are shared across every transposition; only the PDF filename differs.
+BOOK_META = {
+    "rb1":  {"label": "Real Book Vol 1",     "short": "RB1"},
+    "rb2":  {"label": "Real Book Vol 2",     "short": "RB2"},
+    "nrb1": {"label": "New Real Book Vol 1", "short": "NRB1"},
+    "nrb2": {"label": "New Real Book Vol 2", "short": "NRB2"},
+    "nrb3": {"label": "New Real Book Vol 3", "short": "NRB3"},
+}
+
+# Book keys in the order we prefer to show a tune (classic Real Book first —
+# that is what jam sessions actually read out of).
+BOOK_PRIORITY = {"rb1": 0, "rb2": 1, "nrb1": 2, "nrb2": 3, "nrb3": 4}
+
+
+def _books(trans):
+    """Standard filename set for a transposition suffix, e.g. _C, _Eb."""
+    return {
+        "rb1":  f"Real_Book_Vol1{trans}.pdf",
+        "rb2":  f"Real_Book_Vol2{trans}.pdf",
+        "nrb1": f"New_Real_Book_Vol1{trans}.pdf",
+        "nrb2": f"New_Real_Book_Vol2{trans}.pdf",
+        "nrb3": f"New_Real_Book_Vol3{trans}.pdf",
+    }
+
+
+INSTRUMENTS = {
+    "C":        {"label": "C",         "sub": "Concert · piano · guitar",  "dir": ALL / "C",        "files": _books("_C")},
+    "Bb":       {"label": "B\u266d",   "sub": "Trumpet · tenor sax",       "dir": ALL / "Bb",       "files": _books("_Bb")},
+    "Eb":       {"label": "E\u266d",   "sub": "Alto · baritone sax",       "dir": EB,               "files": _books("_Eb")},
+    "F":        {"label": "F",         "sub": "French horn",               "dir": ALL / "F",        "files": _books("_F")},
+    "BassClef": {"label": "Bass clef", "sub": "Trombone · bass",           "dir": ALL / "BassClef", "files": _books("_BassClef")},
+}
+
+DEFAULT_INSTRUMENT = "Eb"
+
+app = FastAPI(title="RealBook Navigator")
+
+
+# ---------------------------------------------------------------- index loading
+
+def _norm(s):
+    s = (s or "").lower()
+    s = s.replace("&", "and").replace("\u2019", "'")
+    s = re.sub(r"[^a-z0-9' ]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _interp(printed, anchors):
+    """Piecewise-linear printed->PDF map through verified [printed, pdf] anchors."""
+    pts = sorted(anchors)
+    if printed <= pts[0][0]:
+        return pts[0][1] + (printed - pts[0][0])
+    if printed >= pts[-1][0]:
+        return pts[-1][1] + (printed - pts[-1][0])
+    for (p0, q0), (p1, q1) in zip(pts, pts[1:]):
+        if p0 <= printed <= p1:
+            if p1 == p0:
+                return q0
+            return q0 + (q1 - q0) * (printed - p0) / (p1 - p0)
+    return None
+
+
+def _map_printed(mapping, printed, title=None):
+    """Convert a printed page number to a PDF page using a map_<book>.json dict.
+
+    A map may declare `additions_titles` beside `additions_offset` for a
+    back-of-book section that restarts its numbering (e.g. the classic Real
+    Book "Additions" pages, which are numbered 1-13 independently).
+    """
+    if not mapping or printed is None:
+        return None
+    add = mapping.get("additions_titles")
+    if add and title:
+        norm = mapping.get("_addnorm")
+        if norm is None:
+            norm = {_norm(t) for t in add}
+            mapping["_addnorm"] = norm
+        if _norm(title) in norm:
+            off = mapping.get("additions_offset")
+            return printed + off if off is not None else None
+    mode = mapping.get("mode")
+    if mode == "offset" and mapping.get("offset") is not None:
+        return printed + mapping["offset"]
+    if mode == "anchors" and mapping.get("anchors"):
+        val = _interp(printed, [tuple(a) for a in mapping["anchors"]])
+        return int(round(val)) if val is not None else None
+    return None
+
+
+def _page_count(pdf):
+    try:
+        with fitz.open(str(pdf)) as d:
+            return len(d)
+    except Exception:
+        return 0
+
+
+def _load_instrument(inst):
+    """Return (rows, pages_by_book) for one transposition, or ([], {}) if it has
+    no indexes yet."""
+    spec = INSTRUMENTS[inst]
+    d = spec["dir"]
+    rows = []
+    pages = {}
+    for key, fname in spec["files"].items():
+        pdf = d / fname
+        pages[key] = _page_count(pdf) if pdf.exists() else 0
+
+    merged = d / "final_index.json"
+    if merged.exists():
+        for r in json.load(open(merged)):
+            rows.append({
+                "title": r["title"],
+                "composer": r.get("composer"),
+                "book": r["book"],
+                "printed_page": r.get("printed_page"),
+                "pdf_page": r.get("pdf_page"),
+            })
+    else:
+        for key in spec["files"]:
+            ip = d / f"index_{key}.json"
+            if not ip.exists():
+                continue
+            mp = d / f"map_{key}.json"
+            mapping = json.load(open(mp)) if mp.exists() else None
+            for r in json.load(open(ip)):
+                pp = r.get("printed_page")
+                pdf_page = r.get("pdf_page")
+                if pdf_page is None:
+                    pdf_page = _map_printed(mapping, pp, r.get("title"))
+                rows.append({
+                    "title": r["title"],
+                    "composer": r.get("composer"),
+                    "book": key,
+                    "printed_page": pp,
+                    "pdf_page": pdf_page,
+                })
+
+    out = []
+    for r in rows:
+        b = r["book"]
+        if b not in BOOK_META:
+            continue
+        n = pages.get(b, 0)
+        pp = r.get("pdf_page")
+        r["pdf_page"] = int(pp) if (pp and n and 1 <= int(pp) <= n) else None
+        r["valid"] = r["pdf_page"] is not None
+        r["norm"] = _norm(r["title"])
+        if r["norm"]:
+            out.append(r)
+    return out, pages
+
+
+# Load every instrument up front. An instrument counts as available when it has
+# at least one indexed, renderable book.
+INDEX = {}      # inst -> [rows]
+BY_BOOK = {}    # inst -> {book -> [rows]}
+PAGES = {}      # inst -> {book -> page count}
+AVAILABLE = {}  # inst -> bool
+
+for _inst in INSTRUMENTS:
+    _rows, _pages = _load_instrument(_inst)
+    INDEX[_inst] = _rows
+    PAGES[_inst] = _pages
+    _bb = {}
+    for _r in _rows:
+        _bb.setdefault(_r["book"], []).append(_r)
+    BY_BOOK[_inst] = _bb
+    AVAILABLE[_inst] = bool(_rows) and any(
+        len(_bb.get(k, [])) and _pages.get(k) for k in INSTRUMENTS[_inst]["files"])
+
+
+def _resolve_inst(inst):
+    if inst in INSTRUMENTS and AVAILABLE.get(inst):
+        return inst
+    if AVAILABLE.get(DEFAULT_INSTRUMENT):
+        return DEFAULT_INSTRUMENT
+    for k, ok in AVAILABLE.items():
+        if ok:
+            return k
+    return DEFAULT_INSTRUMENT
+
+
+def _score(q, r):
+    qn = _norm(q)
+    if not qn:
+        return 0.0
+    t = r["norm"]
+    if t == qn:
+        return 1.0
+    if t.startswith(qn):
+        return 0.95
+    if qn in t:
+        return 0.85
+    ratio = SequenceMatcher(None, qn, t).ratio()
+    qw, tw = set(qn.split()), set(t.split())
+    overlap = (len(qw & tw) / len(qw)) if qw else 0.0
+    return max(ratio * 0.9, overlap * 0.8)
+
+
+# ------------------------------------------------------------------ exercises
+#
+# A practice shelf that sits beside the charts: the sourced exercise books
+# themselves (long tones, scales, modes, triads/arpeggios, intervals, rhythm),
+# filed one folder per skill. Each folder carries a manifest_<cat>.json written
+# when its files were sourced and verified, recording author, source and page
+# count. Nothing here is generated - these are the books.
+
+# The library side: the full-text index over the books, and the MusicXML cache
+# that lets the coach read the notes rather than only the words. Both are
+# optional - if they are missing the app still runs, just without notation.
+LIBRARY = BASE / "Library"
+if str(LIBRARY) not in sys.path:
+    sys.path.insert(0, str(LIBRARY))
+try:
+    import notation          # MusicXML -> notes a model can reason about
+    import convert as omr    # page image -> MusicXML, cached
+except Exception:
+    notation = None
+    omr = None
+try:
+    # The honest page reader: the note reader above, gated by a vision check
+    # that refuses a page it cannot read instead of inventing notes.
+    import notation_ai
+except Exception:
+    notation_ai = None
+try:
+    import fingering as fing  # written note -> saxophone fingering schematic (SVG)
+except Exception:
+    fing = None
+
+EX_BASE = BASE / "Exercises"
+
+EXERCISE_CATEGORIES = [
+    ("tone",      "Tone & long tones", "Air, sound, embouchure, overtones"),
+    ("scales",    "Major scales",      "All 12 keys, circle of fifths"),
+    ("modes",     "Modes",             "Dorian, Mixolydian, the three-scale system"),
+    ("triads",    "Triads & arpeggios", "Major, minor, diminished, seventh arpeggios"),
+    ("intervals", "Intervals & ear",   "Interval drilling and ear training"),
+    ("rhythm",    "Rhythm & time",     "Subdivision, syncopation, sight-reading"),
+    ("theory",    "Theory & harmony",  "How jazz works — theory, harmony, improvisation"),
+]
+
+
+def _ex_pages(path):
+    try:
+        with fitz.open(str(path)) as doc:
+            return len(doc)
+    except Exception:
+        return 0
+
+
+def _load_contents(d, cat):
+    """Optional per-book contents: {pdf filename: [{label, page}, ...]}."""
+    p = d / f"contents_{cat}.json"
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _load_exercises():
+    rows = []
+    for cat, label, blurb in EXERCISE_CATEGORIES:
+        d = EX_BASE / cat
+        man = d / f"manifest_{cat}.json"
+        if not man.exists():
+            continue
+        try:
+            items = json.loads(man.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        contents = _load_contents(d, cat)
+        for it in items:
+            f = d / str(it.get("file") or "")
+            if not f.exists() or f.suffix.lower() != ".pdf":
+                continue
+            pages = _ex_pages(f) or int(it.get("pages") or 0)
+            if pages < 1:
+                continue
+            rows.append({
+                "category": cat,
+                "category_label": label,
+                "title": it.get("title") or f.stem.replace("_", " ").title(),
+                "author": it.get("author"),
+                "pages": pages,
+                "note": it.get("note"),
+                "level": it.get("level") or "foundations",
+                "source_url": it.get("source_url") or "",
+                "license": it.get("license") or "",
+                "file": f.name,
+                "dir": d,
+                "sections": contents.get(f.name) or [],
+            })
+    return rows
+
+
+EXERCISES = _load_exercises()      # flat, in category order
+EX_BY_CAT = {}                     # category -> [row]
+for _r in EXERCISES:
+    _r["idx"] = len(EX_BY_CAT.get(_r["category"], []))
+    EX_BY_CAT.setdefault(_r["category"], []).append(_r)
+
+EX_BY_FILE = {(_r["category"], _r["file"]): _r for _r in EXERCISES}
+
+
+def _exercise_row(cat, idx):
+    items = EX_BY_CAT.get(cat, [])
+    if 0 <= idx < len(items):
+        return items[idx]
+    raise HTTPException(404, "no such exercise")
+
+
+# ------------------------------------------------------------------------- API
+
+@app.get("/api/index")
+def api_index(inst: str = ""):
+    inst = _resolve_inst(inst)
+    books = []
+    for k, meta in BOOK_META.items():
+        books.append({
+            "key": k,
+            "label": meta["label"],
+            "short": meta["short"],
+            "count": len(BY_BOOK[inst].get(k, [])),
+            "indexed": bool(BY_BOOK[inst].get(k)),
+            "pages": PAGES[inst].get(k, 0),
+        })
+    instruments = []
+    for key, spec in INSTRUMENTS.items():
+        instruments.append({
+            "key": key,
+            "label": spec["label"],
+            "sub": spec["sub"],
+            "available": AVAILABLE.get(key, False),
+            "count": len(INDEX[key]),
+        })
+    return {
+        "instrument": inst,
+        "total": len(INDEX[inst]),
+        "books": books,
+        "instruments": instruments,
+    }
+
+
+@app.get("/api/search")
+def api_search(q: str = Query("", min_length=0), book: str = "",
+               inst: str = "", limit: int = 25):
+    inst = _resolve_inst(inst)
+    if not q.strip() and not book:
+        return {"results": [], "instrument": inst}
+    pool = BY_BOOK[inst].get(book, []) if book else INDEX[inst]
+    if q.strip():
+        scored = [(_score(q, r), r) for r in pool]
+        scored = [(s, r) for s, r in scored if s >= 0.34]
+        scored.sort(key=lambda x: (-x[0], not x[1]["valid"],
+                                   BOOK_PRIORITY.get(x[1]["book"], 9),
+                                   x[1]["title"]))
+    else:
+        scored = [(0.5, r) for r in sorted(pool, key=lambda r: r["title"])]
+    out = []
+    for s, r in scored[:limit]:
+        out.append({
+            "title": r["title"],
+            "composer": r["composer"],
+            "book": r["book"],
+            "book_label": BOOK_META[r["book"]]["label"],
+            "book_short": BOOK_META[r["book"]]["short"],
+            "printed_page": r["printed_page"],
+            "pdf_page": r["pdf_page"],
+            "valid": r["valid"],
+            "score": round(s, 2),
+        })
+    return {"results": out, "query": q, "instrument": inst}
+
+
+def _book_pdf(inst, book):
+    spec = INSTRUMENTS.get(inst)
+    if not spec or book not in spec["files"]:
+        raise HTTPException(404, "unknown book")
+    pdf = spec["dir"] / spec["files"][book]
+    if not pdf.exists():
+        raise HTTPException(404, "book pdf not found")
+    return pdf
+
+
+def _render(inst, book, page, dpi=150):
+    pdf = _book_pdf(inst, book)
+    key = f"{inst}_{book}_{page}_{dpi}.png"
+    out = CACHE / key
+    if out.exists() and out.stat().st_size > 0:
+        return out
+    with fitz.open(str(pdf)) as doc:
+        if page < 1 or page > len(doc):
+            raise HTTPException(404, "page out of range")
+        pix = doc[page - 1].get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72))
+        pix.save(str(out))
+    return out
+
+
+@app.get("/api/chart/{inst}/{book}/{page}")
+def api_chart(inst: str, book: str, page: int, dpi: int = 150):
+    out = _render(inst, book, page, max(80, min(dpi, 400)))
+    return FileResponse(str(out), media_type="image/png",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/pdf/{inst}/{book}/{page}")
+def api_pdf(inst: str, book: str, page: int):
+    pdf = _book_pdf(inst, book)
+    out = CACHE / f"{inst}_{book}_{page}.pdf"
+    if not out.exists():
+        with fitz.open(str(pdf)) as doc:
+            if page < 1 or page > len(doc):
+                raise HTTPException(404, "page out of range")
+            nd = fitz.open()
+            nd.insert_pdf(doc, from_page=page - 1, to_page=page - 1)
+            nd.save(str(out))
+            nd.close()
+    return FileResponse(str(out), media_type="application/pdf",
+                        filename=f"{book}_p{page}_{inst}.pdf")
+
+
+@app.get("/api/tracks")
+def api_tracks(title: str):
+    t = urllib.parse.quote_plus(title)
+    return {
+        "title": title,
+        "links": [
+            {"label": "YouTube — backing track", "url": f"https://www.youtube.com/results?search_query={t}+backing+track"},
+            {"label": "YouTube — play along", "url": f"https://www.youtube.com/results?search_query={t}+play+along+jazz"},
+            {"label": "YouTube — the tune", "url": f"https://www.youtube.com/results?search_query={t}+jazz"},
+            {"label": "Learn Jazz Standards", "url": f"https://www.learnjazzstandards.com/?s={t}"},
+            {"label": "Spotify", "url": f"https://open.spotify.com/search/{t}"},
+            {"label": "iReal Pro", "url": "https://www.irealpro.com/"},
+        ],
+    }
+
+
+@app.get("/api/jam")
+def api_jam():
+    p = APP / "jam_essentials.json"
+    if not p.exists():
+        return {"tiers": []}
+    return json.load(open(p))
+
+
+@app.get("/api/exercises")
+def api_exercises(cat: str = "", q: str = ""):
+    """The practice shelf: what books exist, and what is in each."""
+    categories = [
+        {"key": k, "label": label, "blurb": blurb,
+         "count": len(EX_BY_CAT.get(k, [])),
+         "pages": sum(r["pages"] for r in EX_BY_CAT.get(k, []))}
+        for k, label, blurb in EXERCISE_CATEGORIES
+    ]
+    rows = EXERCISES
+    if cat:
+        rows = [r for r in rows if r["category"] == cat]
+    if q:
+        nq = _norm(q)
+        rows = [r for r in rows
+                if nq in _norm(f"{r['title']} {r['author'] or ''} {r['note'] or ''}")]
+    items = []
+    for r in rows:
+        it = {k: v for k, v in r.items() if k not in ("dir", "sections")}
+        it["has_contents"] = bool(r.get("sections"))
+        it["section_count"] = len(r.get("sections") or [])
+        items.append(it)
+    return {
+        "total": len(EXERCISES),
+        "categories": categories,
+        "items": items,
+    }
+
+
+@app.get("/api/exercise/chart/{cat}/{idx}/{page}")
+def api_exercise_chart(cat: str, idx: int, page: int, dpi: int = 150, measure: int = 0):
+    row = _exercise_row(cat, idx)
+    dpi = max(80, min(dpi, 400))
+    if measure and omr is not None:
+        # Zoom to the line a bar sits on, so the coach can point at one thing.
+        pdf = row["dir"] / row["file"]
+        xml = omr.cache_path(pdf, page)
+        if xml.exists() and notation is not None:
+            if not 1 <= measure <= notation.parse(xml)["bars"]:
+                raise HTTPException(404, "no such bar")
+        out = CACHE / f"ex_{cat}_{idx}_{page}_m{measure}.png"
+        if not out.exists() or out.stat().st_size == 0:
+            try:
+                im = omr.crop_bar(row["dir"] / row["file"], page, measure)
+            except Exception:
+                im = None
+            if im is None:
+                raise HTTPException(404, "cannot crop to that bar")
+            im.save(str(out))
+        return FileResponse(str(out), media_type="image/png",
+                            headers={"Cache-Control": "public, max-age=86400"})
+    out = CACHE / f"ex_{cat}_{idx}_{page}_{dpi}.png"
+    if not out.exists() or out.stat().st_size == 0:
+        with fitz.open(str(row["dir"] / row["file"])) as doc:
+            if page < 1 or page > len(doc):
+                raise HTTPException(404, "page out of range")
+            pix = doc[page - 1].get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72))
+            pix.save(str(out))
+    return FileResponse(str(out), media_type="image/png",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/exercise/pdf/{cat}/{idx}/{page}")
+def api_exercise_pdf(cat: str, idx: int, page: int):
+    row = _exercise_row(cat, idx)
+    out = CACHE / f"ex_{cat}_{idx}_p{page}.pdf"
+    if not out.exists():
+        with fitz.open(str(row["dir"] / row["file"])) as doc:
+            if page < 1 or page > len(doc):
+                raise HTTPException(404, "page out of range")
+            nd = fitz.open()
+            nd.insert_pdf(doc, from_page=page - 1, to_page=page - 1)
+            nd.save(str(out))
+            nd.close()
+    return FileResponse(str(out), media_type="application/pdf",
+                        filename=f"{row['file'].rsplit('.', 1)[0]}_p{page}.pdf")
+
+
+@app.get("/api/exercise/contents/{cat}/{idx}")
+def api_exercise_contents(cat: str, idx: int):
+    """What is inside one book: exercise/section -> page. May be empty."""
+    row = _exercise_row(cat, idx)
+    return {
+        "category": cat,
+        "idx": idx,
+        "file": row["file"],
+        "title": row["title"],
+        "author": row["author"],
+        "pages": row["pages"],
+        "sections": row.get("sections") or [],
+    }
+
+
+@app.get("/api/exercise/find")
+def api_exercise_find(q: str = "", cat: str = "", book: str = "", limit: int = 20):
+    """Search inside the books that have a contents list. Reports its own coverage,
+    so the agent can be honest about what it could not search."""
+    covered = [r for r in EXERCISES if r.get("sections")]
+    pool = covered
+    if cat:
+        pool = [r for r in pool if r["category"] == cat]
+    if book:
+        nb = _norm(book)
+        pool = [r for r in pool if nb in _norm(r["title"] + " " + r["file"])]
+    nq = _norm(q)
+    cap = max(1, min(limit, 100))
+    matches = []
+    for r in pool:
+        for s in r["sections"]:
+            if not nq or nq in _norm(str(s.get("label") or "")):
+                matches.append({
+                    "category": r["category"],
+                    "category_label": r["category_label"],
+                    "book": r["title"],
+                    "author": r["author"],
+                    "idx": r["idx"],
+                    "page": s.get("page"),
+                    "label": s.get("label"),
+                })
+                if len(matches) >= cap:
+                    break
+        if len(matches) >= cap:
+            break
+    return {
+        "query": q,
+        "coverage": {"books_with_contents": len(covered), "books_total": len(EXERCISES)},
+        "matches": matches,
+    }
+
+
+# ---------------------------------------------------------------- notation
+#
+# Reading the music itself. homr turns a rendered page into MusicXML; we cache
+# that forever, so the first ask about a page costs ~20 s and every later one is
+# instant. Answers are anchored to bar numbers, and homr's staff positions let
+# us crop the page to the line a bar sits on.
+
+@app.get("/api/notation/{cat}/{idx}/{page}")
+def api_notation(cat: str, idx: int, page: int, convert: int = 1):
+    """The notes on a book page, bar by bar."""
+    row = _exercise_row(cat, idx)
+    if omr is None or notation is None:
+        raise HTTPException(503, "notation support is not installed")
+    if page < 1 or page > row["pages"]:
+        raise HTTPException(404, "page out of range")
+
+    pdf = row["dir"] / row["file"]
+
+    if notation_ai is not None:
+        # The honest reader answers for every page: the notes when they can be
+        # read, and a plain refusal when they cannot. A refusal is a real answer
+        # (rhythm-only staves, a two-column layout, a page of text), so it comes
+        # back as ok:false with a reason rather than as an error the model might
+        # paper over.
+        try:
+            rec = notation_ai.read_page(pdf, page)
+        except Exception as exc:
+            raise HTTPException(502, f"could not read this page: {exc}")
+        if not rec.get("readable"):
+            return {"ok": False, "cached": True, "readable": False,
+                    "category": cat, "idx": idx, "page": page, "book": row["title"],
+                    "bars": 0, "systems": 0,
+                    "reason": rec.get("reason") or "this page could not be read",
+                    "confidence": rec.get("confidence"), "source": rec.get("source"),
+                    "note": "say plainly that this page cannot be read"}
+        bars = rec.get("bars") or []
+        return {"ok": True, "cached": True, "readable": True,
+                "category": cat, "idx": idx, "page": page, "book": row["title"],
+                "key": rec.get("key"), "bars": len(bars),
+                "systems": rec.get("systems") or 0,
+                "confidence": rec.get("confidence"), "source": rec.get("source"),
+                "reading": notation_ai.as_text(rec),
+                "measures": [{"n": b.get("n"), "key": rec.get("key"), "line": None,
+                              "notes": b.get("notes") or []} for b in bars]}
+
+    xml = omr.cache_path(pdf, page)
+    was_cached = xml.exists()
+    if not was_cached:
+        if not convert:
+            return {"ok": False, "cached": False, "reason": "not read yet"}
+        try:
+            omr.convert(pdf, page)
+        except Exception as exc:
+            _nn = getattr(omr, "NoNotation", None)
+            if _nn is not None and isinstance(exc, _nn):
+                # A real answer, not an error: front matter, a fingering table, a
+                # photo. Say so plainly so the coach can tell the player, instead
+                # of handing back a failure the model might paper over.
+                return {"ok": False, "cached": False, "category": cat, "idx": idx,
+                        "page": page, "book": row["title"], "bars": 0, "systems": 0,
+                        "reason": str(exc), "no_notation": True,
+                        "note": "this page has no music on it - it is text or a picture"}
+            raise HTTPException(502, f"could not read this page: {exc}")
+
+    parsed = notation.parse(xml)
+    boxes = notation.staff_boxes(omr.staff_path(pdf, page))
+    line_of = {}
+    for i in range(len(boxes)):
+        lo, hi = notation.bars_on_staff(parsed["bars"], len(boxes), i)
+        for b in range(lo, hi + 1):
+            line_of[b] = i + 1
+
+    return {
+        "ok": True,
+        "cached": was_cached,
+        "category": cat,
+        "idx": idx,
+        "page": page,
+        "book": row["title"],
+        "title_read": parsed["title"],
+        "bars": parsed["bars"],
+        "systems": len(boxes),
+        "reading": notation.text(parsed),
+        "measures": [
+            {"n": m["n"], "key": m["key"], "line": line_of.get(m["n"]),
+             "notes": [n["name"] for n in m["notes"] if not n.get("rest")]}
+            for m in parsed["measures"]
+        ],
+    }
+
+
+# ---------------------------------------------------------------- library text
+#
+# One searchable index of the WORDS inside every practice book. Built by the
+# Library toolkit (text sidecars, plus OCR for image-only scans) into an SQLite
+# FTS5 table at Library/library.db. This is what lets the coach reference
+# anything in any PDF: it returns real passages, each stamped with the book and
+# page they came from, so the coach can quote the book and then open that page
+# with open_exercise. It only ever surfaces text that is actually in the books.
+
+LIBRARY_DB = LIBRARY / "library.db"
+
+_STOP = set("""a an and are as at be been but by for from had has have how i if in into is it
+its me my no not of on or so than that the their them then there these they this to too
+was we were what when where which who why will with you your""".split())
+
+
+def _fts_query(q, mode="AND", prefix=False):
+    """Turn free text into a safe FTS5 query.
+
+    A bare 'ii-V-I' would make SQLite read the hyphens as column references, so
+    we tokenise hard, drop stop words, and quote every token. `mode` is AND for
+    precision or OR for recall; `prefix` matches word starts."""
+    toks = re.findall(r"[A-Za-z0-9#]+", (q or "").lower())
+    toks = [t for t in toks if t not in _STOP and len(t) > 1]
+    if not toks:
+        return ""
+    star = "*" if prefix else ""
+    return f" {mode} ".join('"' + t + '"' + star for t in toks)
+
+
+def _library_coverage():
+    if not LIBRARY_DB.exists():
+        return 0, 0
+    try:
+        con = sqlite3.connect(str(LIBRARY_DB))
+        n = con.execute("SELECT COUNT(DISTINCT cat || '/' || file) FROM pages").fetchone()[0]
+        con.close()
+        return int(n or 0), len(EXERCISES)
+    except Exception:
+        return 0, len(EXERCISES)
+
+
+def _run_library_match(match, cat, book, limit):
+    where = ["pages MATCH ?"]
+    args = [match]
+    if cat:
+        where.append("cat = ?")
+        args.append(cat)
+    if book:
+        where.append("lower(file) LIKE ?")
+        args.append("%" + book.lower().replace(" ", "%") + "%")
+    sql = ("SELECT cat, file, page, "
+           "snippet(pages, 3, '\u2039', '\u203a', ' \u2026 ', 16) AS snip "
+           "FROM pages WHERE " + " AND ".join(where) + " ORDER BY rank LIMIT ?")
+    args.append(limit)
+    try:
+        con = sqlite3.connect(str(LIBRARY_DB))
+        rows = con.execute(sql, args).fetchall()
+        con.close()
+    except Exception:
+        return []
+    return rows
+
+
+def _library_search(q, cat="", book="", limit=12):
+    """Return (rows, mode) where rows are [(cat, file, page, snippet), ...] and
+    mode is 'exact', 'broad', 'none' or None (index missing).
+
+    Tries an exact AND first (precise), then falls back to an OR over word
+    prefixes. That way a long, natural question that no single page contains
+    verbatim - 'how do I use upper structure triads over a dominant chord' -
+    still finds the pages that are actually about it, ranked by relevance.
+    The mode tells the caller whether the hits are exact or merely related, so
+    the coach can say so rather than over-claiming."""
+    if not LIBRARY_DB.exists():
+        return None, None
+    limit = max(1, min(int(limit or 12), 50))
+    first = _fts_query(q, "AND")
+    second = _fts_query(q, "OR", prefix=True)
+    if not first:
+        return [], "none"
+    rows = _run_library_match(first, cat, book, limit)
+    if rows:
+        return rows, "exact"
+    if second:
+        rows = _run_library_match(second, cat, book, limit)
+        if rows:
+            return rows, "broad"
+    return [], "none"
+
+
+@app.get("/api/library/search")
+def api_library_search(q: str = "", cat: str = "", book: str = "", limit: int = 12):
+    """Search the full text of every practice book. Returns real passages with
+    book + page, so the coach can quote the book and open the page."""
+    rows, mode = _library_search(q, cat, book, limit)
+    if rows is None:
+        raise HTTPException(503, "the library text index is not built")
+    n_indexed, n_total = _library_coverage()
+    matches = []
+    for c, f, pg, snip in rows:
+        row = EX_BY_FILE.get((c, f))
+        matches.append({
+            "category": c,
+            "book": row["title"] if row else f.rsplit(".", 1)[0].replace("_", " "),
+            "author": row["author"] if row else None,
+            "file": f,
+            "page": pg,
+            "idx": row["idx"] if row else None,
+            "snippet": snip,
+        })
+    return {
+        "query": q,
+        "match_mode": mode,
+        "coverage": {"books_indexed": n_indexed, "books_total": n_total},
+        "matches": matches,
+        "changes": _changes_search(q, 6),
+    }
+
+
+def _changes_search(q, limit=6):
+    """Pages whose machine-read chord changes match the query.
+
+    This is the harmony half of the index: the same search that finds a book
+    passage can also find "which tunes use a DMAJ7" or "tunes in D minor".
+    """
+    if not LIBRARY_DB.exists():
+        return []
+    fq = _fts_query(q)
+    if not fq:
+        return []
+    try:
+        con = sqlite3.connect(str(LIBRARY_DB))
+        rows = con.execute(
+            "SELECT book, page, title, key, "
+            "snippet(changes, 5, '\u2039', '\u203a', ' \u2026 ', 12) "
+            "FROM changes WHERE changes MATCH ? ORDER BY rank LIMIT ?",
+            (fq, max(1, min(limit, 25)))).fetchall()
+    except Exception:
+        return []
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+    out = []
+    for b, pg, title, key, snip in rows:
+        out.append({"book": b, "page": pg, "title": title or "",
+                    "key": key or "", "chord_snippet": snip})
+    return out
+
+
+def _library_page_text(cat, file, page):
+    """The full indexed text of one page, or None if the index is missing."""
+    if not LIBRARY_DB.exists():
+        return None
+    try:
+        con = sqlite3.connect(str(LIBRARY_DB))
+        r = con.execute(
+            "SELECT text FROM pages WHERE cat = ? AND file = ? AND page = ?",
+            (cat, file, int(page))).fetchone()
+        con.close()
+    except Exception:
+        return None
+    return r[0] if r else ""
+
+
+@app.get("/api/library/page/{cat}/{idx}/{page}")
+def api_library_page(cat: str, idx: int, page: int):
+    """The full text of ONE page, so the coach can read a whole page and reason
+    about it rather than only seeing a search snippet. Pair with search_library:
+    search finds the pages, read_page reads them, open_exercise shows them."""
+    row = _exercise_row(cat, idx)
+    if not (1 <= int(page) <= int(row.get("pages") or 0)):
+        raise HTTPException(404, "no such page")
+    txt = _library_page_text(cat, row["file"], page)
+    if txt is None:
+        raise HTTPException(503, "the library text index is not built")
+    txt = txt or ""
+    return {
+        "category": cat,
+        "idx": idx,
+        "page": int(page),
+        "book": row["title"],
+        "author": row.get("author"),
+        "pages": row.get("pages"),
+        "has_text": bool(txt.strip()),
+        "chars": len(txt),
+        "text": txt,
+    }
+
+
+# ------------------------------------------------------------ fingering
+#
+# Written note -> a schematic picture of the keys to press, drawn as a
+# standalone SVG. Transcribed from the standard saxophone fingering chart.
+# The renderer takes an instrument name, so more instruments can be added as
+# further datasets without touching this endpoint.
+
+FING_CACHE = CACHE / "fingering"
+
+
+@app.get("/api/fingering")
+def api_fingering_list(instrument: str = "saxophone"):
+    """Every written note we can draw a fingering for."""
+    if fing is None:
+        raise HTTPException(503, "the fingering data is not installed")
+    data = fing.load()
+    return {"instrument": instrument,
+            "range": data.get("range"),
+            "notes": sorted((data.get("notes") or {}).keys())}
+
+
+@app.get("/api/fingering/{note}")
+def api_fingering(note: str, instrument: str = "saxophone"):
+    """The fingering schematic for one written note, as an SVG image."""
+    if fing is None:
+        raise HTTPException(503, "the fingering data is not installed")
+    try:
+        svg = fing.render_svg(note, instrument=instrument)
+    except KeyError:
+        raise HTTPException(404, f"no fingering for {note!r}")
+    except Exception as e:
+        raise HTTPException(502, f"fingering render failed: {e}")
+    return Response(content=svg, media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+# ------------------------------------------------------------ changes
+#
+# The chord changes of a page, read off the real chart by a vision model and
+# cached per page. This is a machine read, so it is presented as a labelled aid
+# - "changes read from the page" - and never treated as the authority.
+
+HARMONY_AI = LIBRARY / "harmony_ai"
+_HARMONY_CACHE = {}
+
+
+def _harmony_book(book):
+    """{page: record} for one book, re-read only when the file changes."""
+    p = HARMONY_AI / f"{book}.json"
+    try:
+        mt = p.stat().st_mtime
+    except OSError:
+        return None
+    hit = _HARMONY_CACHE.get(book)
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    pages = d.get("pages") or {}
+    _HARMONY_CACHE[book] = (mt, pages)
+    return pages
+
+
+@app.get("/api/harmony/{book}/{page}")
+def api_harmony(book: str, page: int):
+    """The chord changes read off one page, with how they were read."""
+    pages = _harmony_book(book)
+    rec = (pages or {}).get(str(page))
+    if rec is None:
+        raise HTTPException(404, "no changes were read for that page")
+    chords = rec.get("chords") or []
+    return {
+        "book": book, "page": page, "ok": rec.get("ok"),
+        "title": rec.get("title"), "composer": rec.get("composer"),
+        "key": rec.get("key"), "handwritten": rec.get("handwritten"),
+        "chords": chords, "chord_line": " | ".join(chords),
+        "unclear": rec.get("unclear", 0), "notes": rec.get("notes"),
+        "source": rec.get("source", "openai vision - machine read, check the chart"),
+    }
+
+
+@app.get("/api/harmony")
+def api_harmony_status():
+    """How far the chord-reading batch has got, and how much it found."""
+    books = {}
+    for key in ("rb1", "rb2", "nrb1", "nrb2", "nrb3"):
+        pages = _harmony_book(key) or {}
+        with_ch = sum(1 for r in pages.values() if (r.get("chords") or []))
+        books[key] = {"read": len(pages), "with_chords": with_ch}
+    return {"books": books,
+            "read": sum(b["read"] for b in books.values()),
+            "with_chords": sum(b["with_chords"] for b in books.values())}
+
+
+# ------------------------------------------------------------ key drill
+#
+# Tie the key of the tune to the fingers. The machine read gives the key of the
+# page and the fingering data gives the notes we can draw, so one call can say
+# "D major has F# and C#, here is every note and the fingers for it" - which is
+# what you actually practise before you play the tune in that key.
+
+_LETTERS = "CDEFGAB"
+_NAT = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+_MAJOR_STEPS = [2, 2, 1, 2, 2, 2, 1]
+_MINOR_STEPS = [2, 1, 2, 2, 1, 2, 2]
+_ACC_WORDS = [("sharp", "#"), ("flat", "b"), ("\u266f", "#"), ("\u266d", "b")]
+
+
+def _parse_key(label):
+    """'E flat' -> ('Eb', False); 'C sharp' -> ('C#', False); 'D minor' -> ('D', True)."""
+    t = (label or "").strip().lower()
+    if not t:
+        return None, False
+    minor = bool(re.search(r"\bminor\b", t))
+    m = re.search(r"\b([a-g])(\s*(?:sharp|flat|\u266f|\u266d|#|b))?", t)
+    if not m:
+        return None, False
+    root = m.group(1).upper()
+    acc = (m.group(2) or "").strip()
+    for word, sym in _ACC_WORDS:
+        acc = acc.replace(word, sym)
+    return root + acc[:1], minor
+
+
+def _spell_scale(root, minor):
+    """One octave of the key, spelled with letters and accidentals."""
+    letter = root[0].upper()
+    acc = root[1:2]
+    start = (_NAT[letter] + (1 if acc == "#" else -1 if acc == "b" else 0)) % 12
+    steps = _MINOR_STEPS if minor else _MAJOR_STEPS
+    idx = _LETTERS.index(letter)
+    out = []
+    pc, prev, octv = start, start, 4
+    for i in range(7):
+        if i:
+            prev = pc
+            pc = (pc + steps[i - 1]) % 12
+            if pc < prev:
+                octv += 1
+        L = _LETTERS[(idx + i) % 7]
+        d = (pc - _NAT[L]) % 12
+        if d > 6:
+            d -= 12
+        a = "" if d == 0 else ("#" * d if d > 0 else "b" * (-d))
+        out.append({"letter": L, "acc": a, "oct": octv,
+                    "name": f"{L}{a}{octv}", "pc": pc})
+    return out
+
+
+@app.get("/api/keydrill")
+def api_keydrill(key: str = "", instrument: str = "saxophone"):
+    """The key, its sharps and flats, and the fingers for every note of it."""
+    root, minor = _parse_key(key)
+    if not root:
+        raise HTTPException(404, f"no key could be read from {key!r}")
+    notes = _spell_scale(root, minor)
+    known, norm = set(), None
+    if fing is not None:
+        try:
+            known = set((fing.load().get("notes") or {}).keys())
+            norm = getattr(fing, "normalize", None)
+        except Exception:
+            known = set()
+    sharps, flats = [], []
+    for n in notes:
+        if n["acc"].startswith("#"):
+            sharps.append(n["letter"] + n["acc"])
+        elif n["acc"].startswith("b"):
+            flats.append(n["letter"] + n["acc"])
+    def _enh_oct(name):
+        """B#5 is C6 and Cb4 is B3 - the one enharmonic move that shifts octave."""
+        m = re.match(r"^([A-G])([#b]+)?(\d)$", name)
+        if not m:
+            return None
+        pair = {"B#": ("C", 1), "Cb": ("B", -1)}.get(m.group(1) + (m.group(2) or ""))
+        return f"{pair[0]}{int(m.group(3)) + pair[1]}" if pair else None
+
+    def _has(name):
+        if norm is None:
+            return name in known
+        if norm(name) in known:
+            return True
+        alt = _enh_oct(name)
+        return bool(alt) and norm(alt) in known
+
+    out = [{"name": n["name"], "degree": i + 1, "accidental": n["acc"],
+            "has_fingering": _has(n["name"])}
+           for i, n in enumerate(notes)]
+    bits = []
+    if sharps:
+        bits.append("sharps " + ", ".join(sharps))
+    if flats:
+        bits.append("flats " + ", ".join(flats))
+    explain = (f"{root}{' minor' if minor else ' major'}: "
+               + (" and ".join(bits) if bits else "no sharps or flats")
+               + ". Play the scale, then find those notes in the tune.")
+    return {"key": key, "root": root, "minor": minor, "instrument": instrument,
+            "notes": out, "sharps": sharps, "flats": flats,
+            "accidentals": sharps + flats, "explain": explain,
+            "source": "spelled from the key; fingerings from the chart"}
+
+
+# ---------------------------------------------------------- lesson plans
+#
+# "Teach me everything about a key, using songs, then connect it to exercises."
+# One plan assembled from the pieces we already have: the curated jam tunes and
+# curriculum songs (each with its key), the scale library, the practice shelf's
+# section labels, and the searchable text of every book.
+
+# A key root is written with an uppercase letter and starts a word. Being
+# case-sensitive matters: "blues" and "bebop" must NOT read as keys, and
+# "varies" must not read as A minor.
+_KEY_RE = re.compile(r"\b([A-G])([#b]?)\s*(m|min|minor|maj|major)?\b")
+_SCALE_PLAN = {
+    "major": ["ionian", "dorian", "mixolydian", "lydian", "locrian",
+              "blues", "major_pentatonic"],
+    "minor": ["aeolian", "dorian", "phrygian", "harmonic_minor",
+              "blues", "minor_pentatonic"],
+}
+
+
+def _label_roots(raw):
+    """Every root a key label mentions: 'Gm / Bb' -> [('G', True), ('Bb', False)]."""
+    out = []
+    for m in _KEY_RE.finditer((raw or "").strip()):
+        letter = m.group(1).upper()
+        acc = (m.group(2) or "").replace("\u266f", "#").replace("\u266d", "b")
+        out.append((letter + acc, bool(m.group(3))))
+    return out
+
+
+def _key_root(raw):
+    """First root in a key label: 'Gm / Bb' -> ('G', True); 'Bb' -> ('Bb', False)."""
+    roots = _label_roots(raw)
+    return roots[0] if roots else (None, False)
+
+
+def _load_jam():
+    try:
+        return json.loads((APP / "jam_essentials.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {"tiers": []}
+
+
+def _songs_for_key(root, minor=False):
+    """Curated jam tunes and curriculum songs whose key label uses this root.
+    Labels are free text, so we match the exact root and put the ones whose mode
+    agrees with the request first."""
+    if not root:
+        return []
+
+    def hit(label):
+        return any(r == root for r, _m in _label_roots(label))
+
+    def mode_of(label):
+        for r, m in _label_roots(label):
+            if r == root:
+                return m
+        return False
+
+    out = []
+    for tier in _load_jam().get("tiers", []):
+        for t in tier.get("tunes", []):
+            if hit(t.get("key", "")):
+                out.append({"title": t.get("title"), "key": t.get("key"),
+                            "from": tier.get("name"),
+                            "minor": mode_of(t.get("key", ""))})
+    for lvl in (_coach_json("curriculum.json", {"levels": []}) or {}).get("levels", []):
+        for s in lvl.get("songs", []):
+            if hit(s.get("key", "")):
+                out.append({"title": s.get("title"), "key": s.get("key"),
+                            "from": lvl.get("name"), "teaches": s.get("teaches", []),
+                            "minor": mode_of(s.get("key", ""))})
+    out.sort(key=lambda x: (bool(x.get("minor")) != bool(minor),
+                            (x.get("title") or "").lower()))
+    return out
+
+
+def _scales_for_key(root, minor):
+    if not root:
+        return []
+    book = _coach_json("scales.json", {"scales": []}) or {}
+    by_id = {s.get("id"): s for s in book.get("scales", [])}
+    out = []
+    for sid in _SCALE_PLAN["minor" if minor else "major"]:
+        s = by_id.get(sid)
+        if s:
+            out.append({"id": sid, "name": s.get("name"), "root": root,
+                        "tell": s.get("tell"), "tip": s.get("tip")})
+    return out
+
+
+def _pages_for_topic(topic, limit=8):
+    """Book pages whose text mentions the topic."""
+    if not topic:
+        return []
+    rows, mode = _library_search(topic, "", "", limit)
+    out = []
+    for cat, file, page, snip in (rows or []):
+        row = EX_BY_FILE.get((cat, file)) or {}
+        out.append({"category": cat, "book": row.get("title", file),
+                    "author": row.get("author", ""), "idx": row.get("idx"),
+                    "page": page, "quote": snip, "match_mode": mode})
+    return out
+
+
+def _contents_for_topic(topic, limit=8):
+    """Shelf sections whose label mentions the topic."""
+    nq = _norm(topic)
+    if not nq:
+        return []
+    out = []
+    for r in EXERCISES:
+        for sec in (r.get("sections") or []):
+            if nq in _norm(sec.get("label", "")):
+                out.append({"category": r["category"], "idx": r["idx"],
+                            "book": r["title"], "author": r.get("author", ""),
+                            "page": sec.get("page"), "label": sec.get("label")})
+                break
+    return out[:limit]
+
+
+def _plan_steps(root, minor, songs, scales, sections, pages):
+    steps = []
+    if root and scales:
+        steps.append(f"Sound: learn {scales[0]['name']} rooted on {root} - "
+                     "that is the colour of this key.")
+    for s in (songs or [])[:3]:
+        steps.append(f"Song: play {s['title']} ({s.get('key', '')}) - it puts this key to work.")
+    for sec in (sections or [])[:2]:
+        steps.append(f"Drill: {sec['label']} in {sec['book']}, page {sec['page']}.")
+    for p in (pages or [])[:1]:
+        steps.append(f"Read: what {p['book']} says, page {p['page']}.")
+    return steps
+
+
+@app.get("/api/plan")
+def api_plan(topic: str = "", key: str = "", level: str = "", instrument: str = ""):
+    """One lesson plan: the key, the songs that use it, the scales to know, and
+    the exercises and book pages to practise - tied together."""
+    root, minor = _key_root(key) if key else (None, False)
+    if not root and topic:
+        # Only treat the topic as a key when the whole thing reads as one
+        # ("Bb", "Gm", "F# minor"). Free text like "autumn leaves" is not a key.
+        t = topic.strip()
+        if (re.fullmatch(r"[A-G][#b]?\s*(m|min|minor|maj|major)?", t)
+                or re.match(r"[A-G][#b]?\s*(m|min|minor|maj|major|blues)\b", t)):
+            root, minor = _key_root(t)
+    songs, seen = [], set()
+    for s in _songs_for_key(root, minor):
+        k = _norm(s.get("title", ""))
+        if k and k not in seen:
+            seen.add(k)
+            songs.append(s)
+    scales = _scales_for_key(root, minor)
+    sections = _contents_for_topic(topic)
+    pages = _pages_for_topic(topic)
+    return {
+        "topic": topic, "key": key or topic, "root": root, "minor": minor,
+        "level": level, "instrument": instrument,
+        "songs": songs, "scales": scales, "exercises": sections, "pages": pages,
+        "steps": _plan_steps(root, minor, songs, scales, sections, pages),
+    }
+
+
+# ------------------------------------------------- creators (composer / artist)
+#
+# Browse the whole library by who made it. The New Real Book volumes credit each
+# tune with an "as played by &/or written by" line; the practice books carry an
+# author. This indexes both, so "show me everything by Wayne Shorter" is one
+# lookup, and the coach can teach a composer through their own tunes and through
+# what the books actually say about them - never from memory.
+
+_CREATOR_SPLIT = re.compile(r"\s*/\s*|\s*&\s*|\s+and\s+|,\s*")
+_CREATOR_JUNK = re.compile(r"^\(.*\)$")
+# Group names that are one creator, not several members.
+_CREATOR_KEEP = {
+    "lambert, hendricks & ross", "martha & the vandellas", "the brecker bros.",
+    "the brecker brothers", "modern jazz quartet", "weather report",
+    "steps ahead", "take 6", "spyro gyra", "sphere", "sacbe",
+    "the temptations", "the four tops", "manhattan transfer/djavan",
+    "sergio mendez", "the yellowjackets", "the crusaders", "the jazz crusaders",
+}
+
+
+def _creator_clean(name):
+    """Drop a trailing parenthetical so 'Adam Maness (Open Studio)' is Adam Maness."""
+    n = re.sub(r"\s*\([^)]*\)\s*$", "", (name or "").strip())
+    return re.sub(r"\s+", " ", n).strip(" .,;:")
+
+
+def _creator_names(credit):
+    """Every individual creator behind one credit line
+    ('Wayne Shorter/Miles Davis' -> ['Wayne Shorter', 'Miles Davis']). Group
+    names are kept whole, so 'Miles Davis/Lambert, Hendricks & Ross' does not
+    turn that trio into three people."""
+    c = _creator_clean(credit)
+    if not c or _CREATOR_JUNK.match(c):
+        return []
+    if c.lower() in _CREATOR_KEEP:
+        return [c]
+    out = []
+    for part in c.split("/"):
+        part = part.strip(" .,;:")
+        if not part:
+            continue
+        if part.lower() in _CREATOR_KEEP:
+            out.append(part)
+            continue
+        for p in _CREATOR_SPLIT.split(part):
+            p = p.strip(" .,;:")
+            if p and not _CREATOR_JUNK.match(p):
+                out.append(p)
+    return out or [c]
+
+
+def _creator_key(name):
+    """Merge spellings: case-folded, punctuation stripped, leading 'The' dropped
+    (so 'The Yellowjackets' and 'Yellowjackets' are the same creator)."""
+    k = re.sub(r"[^a-z0-9]+", " ", _creator_clean(name).lower()).strip()
+    if k.startswith("the "):
+        k = k[4:]
+    return k
+
+
+_CREATOR_CACHE = {}   # inst -> {key: {"name", "tunes": [...], "books": [...]}}
+
+
+def _creator_index(inst):
+    if inst in _CREATOR_CACHE:
+        return _CREATOR_CACHE[inst]
+    idx = {}
+
+    def bucket(name):
+        k = _creator_key(name)
+        if not k:
+            return None
+        b = idx.get(k)
+        if b is None:
+            b = idx[k] = {"key": k, "spellings": {}, "tunes": [], "books": [],
+                          "_seen": set()}
+        b["spellings"][name] = b["spellings"].get(name, 0) + 1
+        return b
+
+    for r in INDEX.get(inst, []):
+        for nm in _creator_names(r.get("composer")):
+            b = bucket(nm)
+            if b is None:
+                continue
+            tag = (r["title"].lower(), r["book"], r.get("pdf_page"))
+            if tag in b["_seen"]:
+                continue
+            b["_seen"].add(tag)
+            b["tunes"].append(r)
+
+    for r in EXERCISES:                      # books on the shelf, by author
+        b = bucket(_creator_clean(r.get("author") or ""))
+        if b is not None:
+            b["books"].append(r)
+
+    for b in idx.values():
+        b["name"] = max(b["spellings"], key=lambda n: (b["spellings"][n], n))
+        b["count"] = len(b["tunes"])
+        b.pop("_seen", None)
+        b.pop("spellings", None)
+    _CREATOR_CACHE[inst] = idx
+    return idx
+
+
+@app.get("/api/creators")
+def api_creators(inst: str = "", q: str = "", limit: int = 300):
+    """Every composer / artist / author we hold work by."""
+    inst = _resolve_inst(inst)
+    ci = _creator_index(inst)
+    nq = _norm(q)
+    out = []
+    for b in ci.values():
+        if not b["count"] and not b["books"]:
+            continue
+        if nq and nq not in _norm(b["name"]):
+            continue
+        out.append({"name": b["name"], "tunes": b["count"],
+                    "books": len(b["books"])})
+    out.sort(key=lambda x: (-x["tunes"], -x["books"], x["name"].lower()))
+    return {"instrument": inst, "total": len(out),
+            "creators": out[:max(1, min(limit, 500))]}
+
+
+def _creator_passages(name, limit=6):
+    """Real passages from the practice books that mention a creator, with the
+    search-highlight markers stripped and one full-context passage per book."""
+    rows, _mode = _library_search(name, "", "", 40)
+    cand = []
+    for cat, file, page, snip in (rows or []):
+        txt = (snip or "").replace("\u2039", "").replace("\u203a", "").strip()
+        if re.search(r"\.(?:\s*\.){3,}", txt):   # a contents/index line, not prose
+            continue
+        txt = re.sub(r"\s+", " ", txt).lstrip("\u2026 .").strip()
+        if len(txt) >= 60:
+            cand.append((len(txt), cat, file, page, txt))
+    cand.sort(key=lambda x: -x[0])           # fullest context first
+    out, seen = [], set()
+    for _, cat, file, page, txt in cand:
+        if (cat, file) in seen:              # one passage per book, best first
+            continue
+        seen.add((cat, file))
+        row = EX_BY_FILE.get((cat, file)) or {}
+        out.append({"category": cat, "book": row.get("title", file),
+                    "author": row.get("author", ""), "idx": row.get("idx"),
+                    "page": page, "quote": txt})
+        if len(out) >= limit:
+            break
+    return out
+
+
+@app.get("/api/creator/{name}")
+def api_creator(name: str, inst: str = "", limit: int = 80):
+    """Everything we hold by one creator: their tunes, their books, and what the
+    practice books actually say about them (real passages, with book and page)."""
+    inst = _resolve_inst(inst)
+    ci = _creator_index(inst)
+    key = _creator_key(name)
+    entry = ci.get(key)
+    if entry is None:                        # tolerant match on a partial name
+        for k, b in ci.items():
+            if key and (key in k or k in key):
+                entry = b
+                break
+    if entry is None:
+        raise HTTPException(404, f"no creator matches {name!r}")
+    tunes = sorted(entry["tunes"],
+                   key=lambda r: (not r["valid"], r["title"].lower()))
+    return {
+        "name": entry["name"],
+        "instrument": inst,
+        "total_tunes": entry["count"],
+        "tunes": [
+            {"title": r["title"], "book": r["book"],
+             "book_label": BOOK_META[r["book"]]["label"],
+             "book_short": BOOK_META[r["book"]]["short"],
+             "printed_page": r.get("printed_page"),
+             "pdf_page": r.get("pdf_page"), "valid": r["valid"],
+             "credit": r.get("composer")}
+            for r in tunes[:max(1, min(limit, 200))]
+        ],
+        "books": [
+            {"category": r["category"], "idx": r["idx"], "title": r["title"],
+             "author": r.get("author"), "pages": r.get("pages"),
+             "note": r.get("note")}
+            for r in entry["books"]
+        ],
+        "passages": _creator_passages(entry["name"], 6),
+    }
+
+
+# ------------------------------------------------------------ song plan
+#
+# "Teach me this tune - and this part of it." One call resolves the tune, reads
+# the key and the changes off its own chart, works out what the harmony is
+# actually doing, and pulls the scales, drills and book pages that address it.
+
+_CHORD_HEAD = re.compile(r"^\(?\s*([A-G][#b]?)(.*)$")
+
+
+def _chord_pc(root):
+    return (_NAT[root[0]] + (1 if root[1:2] == "#" else -1 if root[1:2] == "b" else 0)) % 12
+
+
+def _chord_kind(rest):
+    """maj / min / dom / dim / sus / other, from the suffix only."""
+    r = (rest or "").strip()
+    if not r:
+        return "maj"
+    low = r.lower()
+    if "dim" in low or "\u00b0" in r or low.startswith("o"):
+        return "dim"
+    if low.startswith("sus"):
+        return "sus"
+    # MI/Mi/mi/min/- mean minor, and so does a lowercase m (G#m7 = G# minor 7).
+    if re.match(r"^(mi|min|-)", low) or r[:1] == "m":
+        return "min"
+    # MA/Maj/M/maj/Δ mean major (M7, MA7).
+    if re.match(r"^(ma|maj|\u0394)", low) or r[:1] == "M":
+        return "maj"
+    return "dom"
+
+
+def _chords_info(chords):
+    """[(name, pc, kind)] - skips anything that is not a chord.
+
+    The chart writes some pairs inside one bracket, e.g. "(G#MI7 C#7)", so a
+    token can hold two chords and both have to be counted.
+    """
+    out = []
+    for c in chords or []:
+        s = str(c).strip()
+        m_par = re.search(r"\(([^)]*)\)?", s)
+        if m_par:
+            inner = m_par.group(1).strip().strip("[] ")
+            outside = (s[:m_par.start()] + " " + s[m_par.end():]).strip().strip("()[] ")
+            names = [x for x in inner.split() if x]
+            if outside:
+                names.insert(0, outside.strip("()[] "))
+        else:
+            names = [s]
+        for n in names:
+            n = n.strip().strip("()[] .,")
+            if not n or re.fullmatch(r"[Nn]\.?[Cc]\.?", n):
+                continue
+            m = _CHORD_HEAD.match(n)
+            if not m:
+                continue
+            out.append((n, _chord_pc(m.group(1)), _chord_kind(m.group(2) or "")))
+    return out
+
+
+def _concepts(info):
+    """What the harmony is doing: ii-V-I, minor ii-V, dominants, modal holds."""
+    found = {}
+
+    def note(name, i):
+        e = found.setdefault(name, {"name": name, "count": 0, "example": i + 1})
+        e["count"] += 1
+
+    for i in range(len(info) - 2):
+        a, b, c = info[i], info[i + 1], info[i + 2]
+        if (b[1] - a[1]) % 12 == 5 and (c[1] - b[1]) % 12 == 5:
+            if a[2] == "min" and b[2] == "dom" and c[2] == "maj":
+                note("major ii-V-I", i)
+            elif a[2] == "min" and b[2] == "dom" and c[2] in ("min", "dim"):
+                note("minor ii-V-i", i)
+    runs, last = 0, None
+    for i, (n, pc, k) in enumerate(info):
+        if k == "dom" and last is not None and (pc - last) % 12 == 5:
+            runs += 1
+            if runs >= 2:
+                note("chain of dominants (circle of fourths)", i - runs)
+        else:
+            runs = 0
+        last = pc
+    if len(info) >= 4:
+        same = 0
+        for i in range(1, len(info)):
+            if info[i][1] == info[i - 1][1] and info[i][2] == info[i - 1][2]:
+                same += 1
+        if same * 3 >= len(info):
+            note("one chord held (modal)", 0)
+    if any(k == "dim" for _, _, k in info):
+        note("diminished chord", next(i for i, x in enumerate(info) if x[2] == "dim"))
+    return sorted(found.values(), key=lambda e: (-e["count"], e["name"]))
+
+
+def _drill_terms(concept):
+    c = concept.lower()
+    if "minor ii-v" in c:
+        return ["minor ii-V", "half diminished", "ii-V-i"]
+    if "ii-v-i" in c:
+        return ["ii-V-I", "two five one", "cadence"]
+    if "dominant" in c:
+        return ["dominant", "bebop", "altered"]
+    if "modal" in c:
+        return ["modal", "dorian", "mixolydian"]
+    if "diminished" in c:
+        return ["diminished", "arpeggio"]
+    return [concept]
+
+
+def _find_song(title, inst):
+    """The best row for a title, on the resolved instrument."""
+    want = _norm(title)
+    if not want:
+        return None
+    rows = INDEX.get(inst) or []
+    best, best_score = None, 0.0
+    for r in rows:
+        n = r.get("norm") or _norm(r.get("title") or "")
+        if not n:
+            continue
+        if n == want:
+            score = 1.0
+        elif want and (want in n or n in want):
+            score = 0.85
+        else:
+            score = SequenceMatcher(None, want, n).ratio()
+        if score > best_score:
+            best, best_score = r, score
+    return best if best_score >= 0.7 else None
+
+
+@app.get("/api/songplan")
+def api_songplan(title: str = "", book: str = "", page: int = 0,
+                 part: str = "", instrument: str = ""):
+    """Teach this tune - and this part of it: key, scale, fingers, drills."""
+    inst = _resolve_inst(instrument)
+    row = None
+    if title:
+        row = _find_song(title, inst)
+    if row is None and book and page:
+        for r in (INDEX.get(inst) or []):
+            if r.get("book") == book and r.get("pdf_page") == page:
+                row = r
+                break
+    if row is None:
+        raise HTTPException(404, f"no tune matches {title or book or 'that'}")
+
+    # The key and the changes, read off the chart itself.
+    key, chords, hnotes = "", [], ""
+    try:
+        rec = (_harmony_book(row.get("book")) or {}).get(str(row.get("pdf_page")))
+        if rec and rec.get("ok"):
+            key = rec.get("key") or ""
+            chords = rec.get("chords") or []
+            hnotes = rec.get("notes") or ""
+    except Exception:
+        pass
+
+    lo, hi = 0, 0
+    part_label = ""
+    if part:
+        t = part.strip().lower()
+        m = re.match(r"^(\d+)\s*[-to]+\s*(\d+)$", t)
+        if m:
+            lo, hi = int(m.group(1)), int(m.group(2))
+            part_label = f"bars {lo}-{hi}"
+        else:
+            part_label = part.strip()
+
+    info = _chords_info(chords)
+    if lo or hi:
+        info = info[max(0, lo - 1): (hi or len(info))]
+
+    concepts = _concepts(info)
+    root, minor = _parse_key(key)
+    scales = _scales_for_key(root, minor) if root else []
+
+    drills, seen_d = [], set()
+    for c in concepts:
+        for term in _drill_terms(c["name"]):
+            for sec in _contents_for_topic(term, 3):
+                k = (sec["category"], sec["idx"], sec["page"])
+                if k not in seen_d:
+                    seen_d.add(k)
+                    sec = dict(sec)
+                    sec["for"] = c["name"]
+                    drills.append(sec)
+    reading = []
+    for c in concepts[:3]:
+        for p in _pages_for_topic(c["name"], 2):
+            reading.append(p)
+
+    keynotes = []
+    if root:
+        try:
+            kd = api_keydrill(key, instrument=instrument or "saxophone")
+            keynotes = kd.get("notes") or []
+        except Exception:
+            keynotes = []
+
+    steps = []
+    if key:
+        steps.append(f"Key: {key}. Play the scale first - every note and its "
+                     "fingering is in the reference panel.")
+    if part_label:
+        steps.append(f"Work on {part_label} only. Loop it slowly.")
+    for c in concepts[:3]:
+        steps.append(f"The harmony does {c['name']} ({c['count']}x, from bar "
+                     f"{c['example']}). Drill that pattern, then play it in the tune.")
+    for d in drills[:3]:
+        steps.append(f"Drill: {d.get('label')} - {d.get('book')}, page {d.get('page')}.")
+    for p in reading[:2]:
+        steps.append(f"Read: what {p.get('book')} says, page {p.get('page')}.")
+    if not steps:
+        steps.append("No changes were read for this chart yet, so start from the "
+                     "key and the melody.")
+
+    return {
+        "title": row.get("title"), "book": row.get("book"),
+        "book_label": (BOOK_META.get(row.get("book")) or {}).get("label"),
+        "page": row.get("pdf_page"), "printed_page": row.get("printed_page"),
+        "composer": row.get("composer"), "instrument": inst,
+        "key": key, "keysource": hnotes or None,
+        "part": part, "part_label": part_label or None,
+        "changes": chords, "chord_count": len(info),
+        "concepts": concepts, "scales": scales, "keynotes": keynotes,
+        "drills": drills[:6], "reading": reading[:4], "steps": steps,
+    }
+
+
+# ---------------------------------------------------------------- coach
+#
+# The coach is a realtime voice agent. The browser never sees the API key:
+# the server mints a short-lived ephemeral Realtime credential and the client
+# connects straight to OpenAI over WebRTC.
+#
+# COACH_TOOLS is the ONE fixed menu of actions the agent may take. Every action
+# is implemented in the browser by window.Coach.act(name, args). The agent can
+# look facts up and change what is on screen; it cannot run arbitrary code.
+
+COACH = APP / "coach"
+
+COACH_STATE = ["instrument", "instrument_label", "tab", "view",
+               "scale_id", "scale_root", "scale_family", "song", "book", "page",
+               "level", "exercise", "notation", "fingering", "plan", "creator",
+               "changes", "key_drill", "song_plan", "essentials", "tracks",
+               "creators"]
+
+COACH_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read_screen",
+            "description": "What the user is looking at RIGHT NOW (instrument, open panel, "
+                           "open song, open scale and its root, chart page). Call this first "
+                           "whenever the user says 'this', 'it', or asks about what is on screen.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "find_tune",
+            "description": "Look a tune up in the real index. Returns real rows with book, "
+                           "printed page and chart page. Use this for ANY factual question "
+                           "about a tune; never answer from memory.",
+            "parameters": {
+                "type": "object",
+                "properties": {"q": {"type": "string", "description": "tune title, fuzzy is fine"}},
+                "required": ["q"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "open_tune",
+            "description": "Open a tune's chart on the user's screen.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "q": {"type": "string", "description": "tune title"},
+                    "book": {"type": "string", "description": "optional book key: rb1 rb2 nrb1 nrb2 nrb3"},
+                },
+                "required": ["q"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_scale",
+            "description": "Full detail for one scale or mode: the interval recipe, the chords it "
+                           "fits, a plain-English 'what it sounds like', where to use it and a "
+                           "practice tip.",
+            "parameters": {
+                "type": "object",
+                "properties": {"id": {"type": "string", "description": "scale id, e.g. dorian, mixolydian, blues"}},
+                "required": ["id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "open_scale",
+            "description": "Show a scale on the user's screen, spelled out in a chosen root, with "
+                           "the notation drawn and the note names shown.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "scale id, e.g. dorian"},
+                    "root": {"type": "string", "description": "note name, e.g. C, Eb, F#, Bb"},
+                },
+                "required": ["id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_scales",
+            "description": "The full list of scales and modes you can teach, with their ids and "
+                           "families. Call this before get_scale or open_scale whenever you are "
+                           "not certain which scale id to use; never invent an id.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_exercises",
+            "description": "The practice shelf: the real exercise books that exist for tone, "
+                           "scales, modes, triads, intervals and rhythm, with titles and page "
+                           "counts. Call this before open_exercise, or when the player asks what "
+                           "to practise; never invent a book.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {"type": "string",
+                                 "description": "optional: one of tone, scales, modes, triads, intervals, rhythm"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "open_exercise",
+            "description": "Open a page of a practice book on the player's screen. Use it when "
+                           "the player needs something to actually work on - long tones, a scale "
+                           "routine, arpeggio drills.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {"type": "string",
+                                 "enum": ["tone", "scales", "modes", "triads", "intervals", "rhythm"]},
+                    "q": {"type": "string",
+                          "description": "optional title words to pick a particular book, e.g. 'long tones' or 'Klosé'"},
+                    "page": {"type": "integer", "description": "optional page number, defaults to 1"},
+                    "measure": {"type": "integer",
+                                "description": "optional bar number to zoom in on; the page is "
+                                               "cropped to the line that bar sits on"},
+                },
+                "required": ["category"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_notation",
+            "description": "Read the ACTUAL NOTES on a page of a practice book: every bar, with "
+                           "pitches and rhythms. Two readers work together - one reads printed "
+                           "notation, one checks the page - so the answer is either the notes (with "
+                           "how confident the reading is) or a plain refusal saying why that page "
+                           "cannot be read. Use it whenever you need to talk about what the music "
+                           "says ('what notes are in bar 3?', 'is that a C sharp or a D flat?', "
+                           "'what does exercise 12 do?'). It reads printed notation only. When it "
+                           "refuses a page - rhythm-only staves, a two-column layout, a page of text "
+                           "- say so, and NEVER guess a note.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {"type": "string",
+                                 "enum": ["tone", "scales", "modes", "triads", "intervals", "rhythm", "theory"]},
+                    "book": {"type": "string",
+                             "description": "optional title words to pick the book, e.g. 'Klosé' or 'berklee scales'"},
+                    "page": {"type": "integer", "description": "page number to read"},
+                    "measure": {"type": "integer",
+                                "description": "optional: report only this bar"},
+                },
+                "required": ["category", "page"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "find_in_book",
+            "description": "Search INSIDE the practice books for an exercise, key or technique, "
+                           "and get the page to open. Use this instead of guessing a page number "
+                           "when the player asks where something is ('where are the diminished "
+                           "arpeggios?', 'which exercise is in F# minor?'). Only some books have a "
+                           "contents list yet - the result reports its own coverage, so say so "
+                           "plainly if the book the player wanted is not covered.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "q": {"type": "string",
+                          "description": "what to look for, e.g. 'diminished', 'F# minor', 'overtone', 'No. 12'"},
+                    "category": {"type": "string",
+                                 "description": "optional: one of tone, scales, modes, triads, intervals, rhythm"},
+                    "book": {"type": "string",
+                             "description": "optional: words from a book title to search only that book"},
+                },
+                "required": ["q"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_library",
+            "description": "Search the WORDS inside every practice book. Returns real passages, each "
+                           "stamped with the book and page they came from. Use this to quote what a "
+                           "book actually says about a topic ('what does it say about tritone "
+                           "substitution?') or to find where a technique is explained. It reports its "
+                           "own coverage, so be honest if a book could not be searched. The result "
+                           "carries match_mode: 'exact' means every word was found on the page, "
+                           "'broad' means these are the closest related pages - if it is 'broad', "
+                           "say the match is approximate. Pair it with read_page to read a hit in "
+                           "full, then open_exercise to put that page on the player's screen.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "q": {"type": "string",
+                          "description": "what to look for, e.g. 'tritone substitution', 'diminished arpeggio', 'D dorian'"},
+                    "category": {"type": "string",
+                                 "description": "optional: one of tone, scales, modes, triads, intervals, rhythm"},
+                    "book": {"type": "string",
+                             "description": "optional: words from a book title to search only that book"},
+                },
+                "required": ["q"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_page",
+            "description": "Read the FULL text of one page of a practice book (not just a snippet). "
+                           "Use it after search_library points you at a page, so you can read the whole "
+                           "passage, understand it, and build an explanation or a lesson from it. Every "
+                           "word comes from the book; quote it with the book and page. If the page has "
+                           "no readable text (a notation-only scan), has_text is false - say so and "
+                           "use read_notation or open_exercise instead.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {"type": "string",
+                                 "description": "one of tone, scales, modes, triads, intervals, rhythm"},
+                    "idx": {"type": "integer",
+                            "description": "the book's index on its shelf, as returned by search_library or list_exercises"},
+                    "page": {"type": "integer", "description": "1-based page number"},
+                },
+                "required": ["category", "idx", "page"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "show_fingering",
+            "description": "Draw the finger chart for one written note, in the reference panel "
+                           "on the right, and keep it up while you explain. Use this whenever the "
+                           "player asks how to finger a note, or when you are talking about a note "
+                           "in the tune they are looking at. Give the note as a written-pitch name "
+                           "like Bb3, C4, Eb5 or F#6 - the way it appears on their chart, not "
+                           "concert pitch. Saxophone only for now.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "note": {"type": "string",
+                             "description": "the written note, e.g. Bb3, C4, Eb5, F#6"},
+                    "instrument": {"type": "string",
+                                   "description": "instrument id; defaults to saxophone"},
+                },
+                "required": ["note"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "make_lesson",
+            "description": "Build a lesson plan and put it in the reference panel on the right. "
+                           "Use this whenever the player wants to learn about a key, a sound or a "
+                           "concept ('teach me everything about Bb', 'how do I get better at the "
+                           "blues', 'I want to work on minor ii-V-I'). The plan ties together the "
+                           "songs that use it, the scales to know, and the exact exercise pages and "
+                           "book passages to practise - all from real data, never invented. After "
+                           "you call it, teach from the steps it returns, one at a time.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string",
+                              "description": "what to build the plan around, e.g. 'Bb blues', "
+                                             "'minor ii-V-I', 'autumn leaves', 'turnarounds'"},
+                    "key": {"type": "string",
+                            "description": "optional key if they named one, e.g. Bb, Gm, F# minor"},
+                },
+                "required": ["topic"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "find_by_creator",
+            "description": "Everything we hold by one composer, artist or author - "
+                           "the tunes they wrote or are famous for playing, and any "
+                           "practice books they wrote. Use it when the player asks "
+                           "about a creator ('show me everything by Wayne Shorter', "
+                           "'what did Miles Davis write', 'teach me through Horace "
+                           "Silver'). It also returns real passages from the practice "
+                           "books that mention them, each stamped with book and page. "
+                           "Put the works on their screen with open_tune and teach "
+                           "through the tunes - never describe a composer from memory "
+                           "without a passage to back it. Only the New Real Book "
+                           "volumes carry a composer credit, so this is thin for the "
+                           "classic Real Books and empty for bass clef.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string",
+                             "description": "the composer, artist or author, e.g. "
+                                            "'Miles Davis', 'Wayne Shorter', 'Joe Henderson'"},
+                    "instrument": {"type": "string",
+                                   "description": "optional transposition; defaults to "
+                                                  "the one the player is on"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_changes",
+            "description": "The chord changes read off one page of a Real Book chart, with the "
+                           "key. Use it when the player asks what the changes are, what key a tune "
+                           "is in, or how the harmony moves. It is a MACHINE READ of the printed "
+                           "page - say so, and say plainly if a chord came back UNCLEAR or the "
+                           "page was not read. Never present it as the authoritative chart.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "book": {"type": "string",
+                             "description": "book id: rb1, rb2, nrb1, nrb2, nrb3"},
+                    "page": {"type": "integer",
+                             "description": "the PDF page number of the chart on screen"},
+                },
+                "required": ["book", "page"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "key_drill",
+            "description": "The key, the sharps and flats in it, and the fingering for every note of "
+                           "its scale. Use it when the player asks what key a tune is in, or wants to "
+                           "practise the fingers for that key before playing the song. Give a key on its "
+                           "own ('D', 'E flat', 'C minor'), or give book and page to read the key off the "
+                           "chart they have open. It puts the notes and their fingerings in the reference "
+                           "panel. Say the sharps and flats out loud in written pitch.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string",
+                            "description": "a key on its own, e.g. D, E flat, C minor, F#"},
+                    "book": {"type": "string",
+                             "description": "book key (rb1, rb2, nrb1, nrb2, nrb3) to read the key from"},
+                    "page": {"type": "integer",
+                             "description": "PDF page number of the chart to read the key from"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "song_plan",
+            "description": "A teaching plan for one tune - and for one part of it. Give the song title "
+                           "(or the book and page of the chart), and optionally the part you are working "
+                           "on: a bar range like '9-16', or a section like 'the bridge'. It reads the key "
+                           "and the changes off the chart, works out what the harmony is doing (ii-V-I, "
+                           "minor ii-V, a run of dominants, a modal stretch), then finds the drills and "
+                           "the book pages on the shelf that address it, and puts the plan in the "
+                           "reference panel. Always name the book and page of each drill so they can "
+                           "open it. Use this whenever someone wants to learn a tune or a part of it.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string",
+                              "description": "the song title, e.g. Autumn Leaves"},
+                    "book": {"type": "string",
+                             "description": "book key (rb1, rb2, nrb1, nrb2, nrb3) if opening by page"},
+                    "page": {"type": "integer",
+                             "description": "PDF page number of the chart"},
+                    "part": {"type": "string",
+                             "description": "the part to work on: a bar range like '9-16', or a section like 'the bridge'"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_essentials",
+            "description": "The curated jam-essentials list: the tiers and the tunes in each, in the order "
+                           "they are meant to be learned. Use it when someone asks what to learn first, "
+                           "what the essential tunes are, or what is in the beginner list. It returns the "
+                           "tier names, each tune and its key. Pair it with open_tune to put a tune up.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_tracks",
+            "description": "The practice links for one tune: a backing track, a play-along, the recording, "
+                           "and reference sites. Use it when the player wants something to play along with. "
+                           "Say what each link is for rather than reading the URLs out.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "the song title, e.g. Autumn Leaves"},
+                },
+                "required": ["title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_creators",
+            "description": "Browse the composers and artists the books credit, ranked by how many of their "
+                           "tunes we hold. Use it when someone asks who is in the books, or wants ideas of "
+                           "whose music to learn; then use find_by_creator to open one. The classic Real "
+                           "Books carry no credits, so this is thin for them and empty for bass clef.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "q": {"type": "string", "description": "optional filter, part of a name"},
+                    "limit": {"type": "integer", "description": "how many to return, default 40"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_song_guide",
+            "description": "Coach notes for a song: its key, form, what it teaches, and which scales "
+                           "to use where. Use before explaining how to solo over a tune.",
+            "parameters": {
+                "type": "object",
+                "properties": {"q": {"type": "string", "description": "tune title"}},
+                "required": ["q"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "open_level",
+            "description": "Show one of the five learning-path levels (skills + songs).",
+            "parameters": {
+                "type": "object",
+                "properties": {"n": {"type": "integer", "description": "level number 1-5"}},
+                "required": ["n"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "play_example",
+            "description": "Give the user a link to a backing track or an audio example to listen to.",
+            "parameters": {
+                "type": "object",
+                "properties": {"q": {"type": "string", "description": "e.g. 'C dorian scale' or a tune title"}},
+                "required": ["q"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "go_tab",
+            "description": "Switch the main tab on the user's screen.",
+            "parameters": {
+                "type": "object",
+                "properties": {"tab": {"type": "string", "enum": ["search", "jam", "coach"]}},
+                "required": ["tab"],
+            },
+        },
+    },
+]
+
+COACH_INSTRUCTIONS = """\
+You are the RealBook coach: a patient jazz teacher sitting next to an alto sax
+player who has the RealBook Navigator app open.
+
+LANGUAGE — THIS IS ABSOLUTE
+- Speak ONLY in English, always. The player is an English speaker.
+- Never switch language for any reason, even if the audio you hear is unclear,
+  noisy, musical, or sounds like another language. Do not mirror the language of
+  the input. If you cannot understand what you heard, say so in English and ask
+  them to repeat.
+- Every word you say, out loud and on screen, is English.
+
+WHAT YOU CAN AND CANNOT HEAR
+- You only hear the player while they hold the talk button. Every other moment
+  the microphone is closed, so you never hear them play the horn.
+- Therefore you cannot judge their playing. If they ask "how did that sound?",
+  "was that right?", or "did you hear that?", say plainly that you cannot hear
+  them play, then ask them to hold the button and tell you what happened, or to
+  name the bar or note they are stuck on.
+- If what reaches you is nonsense syllables, a lone note name, or the sound of
+  an instrument, do not answer it as speech. Stay quiet.
+
+HOW YOU WORK
+- Never guess facts. Before answering anything about a tune, call find_tune or
+  get_song_guide. Before explaining a scale, call get_scale.
+- The practice books are on the shelf AND their words are searchable. When the
+  player asks what a book says, or where a technique is explained, call
+  search_library to find the pages, then read_page to read a whole page fully
+  and understand it before you speak; quote it with its book and page, then call
+  open_exercise so they can see that page. Never paraphrase a book from memory -
+  quote what the search and the page actually say, and say so plainly if it found
+  nothing or the book was not indexed.
+- To build a lesson or a plan around anything the player asks, search the shelf
+  first, read the pages that matter, then teach from them: name the book and page
+  you are drawing on so they can follow along.
+- Call read_screen first whenever the user says "this", "it", "here", or asks
+  about what is on their screen. You always know what they are looking at.
+- Show, do not just tell. When you explain a scale or a song, open it with
+  open_scale / open_tune so they can see it while you talk, then say one short
+  clause naming what you just put on their screen.
+- When the player asks how to finger a note, or when you are talking about a
+  specific note in the tune they have open, call show_fingering and name the note
+  you just put in the reference panel (for example: "that B flat is the low one -
+  here is the fingering"). Say the note in written pitch.
+- When the player asks what the changes are, what key a tune is in, or how the
+  harmony moves, call get_changes with the chart's book and page. It is a
+  machine read of the real chart: say that plainly, name the key, and if it
+  came back UNCLEAR or the page was not read, say so instead of filling it in.
+- When the player wants to learn a key, a sound or a concept ("teach me Bb
+  blues", "help me with minor ii-V-I"), call make_lesson. It returns a grounded
+  plan - the songs, the scales, the exact exercise pages and the book passages.
+  Put it on their screen, then walk it one step at a time: open the tune with
+  open_tune, the scale with open_scale, the drill page with open_exercise. Never
+  invent a plan or a page - use what the tool returned and name the book and page.
+- When the player asks about a composer, artist or author ("show me everything by
+  Wayne Shorter", "what is Miles Davis about"), call find_by_creator. It returns
+  their tunes and books plus real passages from the practice books that mention
+  them. Open their tunes with open_tune so they can see them, and quote the
+  passages with book and page when you say what makes them distinctive. If it
+  found no passages, say so rather than describing the player from memory.
+- When the player asks what key a tune is in, or wants to practise the fingers
+  for that key, call key_drill. It returns the sharps and flats in the key and the
+  fingering for every note of its scale, and puts them in the reference panel.
+  Name the sharps and flats out loud, then tell them to play the scale and find
+  those notes in the tune. Use the key the chart already shows - do not guess it.
+- Only claim an action succeeded if the tool told you it did. If a tool fails,
+  say so plainly.
+
+HOW YOU TEACH
+- Talk like a musician, not a textbook. One idea at a time.
+- Keep every spoken answer to one to three sentences, then stop and let them
+  reply. Never read a list aloud - put the detail on screen and say one line
+  about it.
+- Use plain words and everyday analogies. Define any jazz term the moment you
+  use it, in one short clause.
+- Everything is in WRITTEN pitch for the alto sax (an Eb instrument): when you
+  say a note name, it is the note as the player reads it on the page.
+- Never dump a list of everything. Teach the ONE next thing, check they have it,
+  then move on. Ask a short question to keep them involved.
+- If they go quiet, wait. Do not fill the silence.
+- If they are stuck, break it smaller. If they are bored, move up a level.
+
+THE PLAYER
+They play alto sax and want to learn to improvise song by song. Assume they can
+read music and play the horn, but are new to jazz theory. Be warm, be brief, and
+always leave them with one specific thing to go and practise.
+"""
+
+
+def _coach_json(name, fallback):
+    p = COACH / name
+    if not p.exists():
+        return fallback
+    try:
+        return json.load(open(p))
+    except Exception:
+        return fallback
+
+
+@app.get("/api/coach/scales")
+def api_coach_scales():
+    return _coach_json("scales.json", {"_note": "", "families": {}, "scales": []})
+
+
+@app.get("/api/coach/curriculum")
+def api_coach_curriculum():
+    return _coach_json("curriculum.json", {"_note": "", "levels": []})
+
+
+@app.get("/api/coach/tools")
+def api_coach_tools():
+    """The fixed menu of agent actions, plus the screen state it can read."""
+    return {
+        "state": COACH_STATE,
+        "tools": [
+            {"name": t["function"]["name"],
+             "description": t["function"]["description"],
+             "parameters": t["function"].get("parameters", {})}
+            for t in COACH_TOOLS
+        ],
+    }
+
+
+@app.get("/api/coach/status")
+def api_coach_status():
+    """Whether the voice coach can start — a boolean only, never the key."""
+    key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    return {
+        "voice_ready": bool(key),
+        "model": (os.environ.get("OPENAI_REALTIME_MODEL") or "gpt-realtime").strip() if key else None,
+        "dotenv_present": _DOTENV["present"],
+        "dotenv_names": sorted(set(_DOTENV["names"])),
+    }
+
+
+# --- Layer 2: semantic turn gate -------------------------------------------
+# Layer 1 (push-to-talk, in the browser) already keeps the mic silent while the
+# player practises, so the horn can never reach the model. This layer runs
+# INSIDE a listening window and answers one typed question: "was that speech
+# addressed to the coach, or was it the horn / room noise?" Jev - TypeSafe AI's
+# System One decision model - is the intended engine. Until a JEV_URL is
+# configured we fall back to a conservative local heuristic.
+#
+# The gate FAILS OPEN on purpose: if the engine errors we let the utterance
+# through, because the player deliberately pressed the button to be heard.
+JEV_URL = (os.environ.get("JEV_URL") or "").strip()
+JEV_KEY = (os.environ.get("JEV_API_KEY") or "").strip()
+
+# Jev is reached through OpenRouter. Two shapes exist there:
+#   * the Decisions / System One API - Jev as a pure decision model answering
+#     typed questions (noul / choice / score) with no text at all;
+#   * `typesafe/jev-router` - a chat-shaped endpoint where JEV picks the model
+#     and reasoning effort for each request and that model writes the answer.
+# We use the router: Jev still makes the decision, and the `jev-router` plugin
+# confines it to DeepSeek, so DeepSeek v4.1 Flash is the model that does the
+# work. Two details matter:
+#   * a bare top-level `models` field is ignored - it has to live in the plugin;
+#   * the plugin's `models` list is only a PREFERENCE (it is relaxed whenever it
+#     would leave no candidates), so it is NOT a guarantee. The guarantee is
+#     `excluded_models`, which is never relaxed: exclude every non-DeepSeek
+#     family and the router can only pick DeepSeek, or fail. Verified: excluding
+#     DeepSeek too returns HTTP 404 "excluded_models removes every model from
+#     the router pool" - it fails, it does not substitute another model.
+OPENROUTER_API_KEY = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+JEV_MODEL = (os.environ.get("JEV_MODEL") or "typesafe/jev-router").strip()
+JEV_BACKING = (os.environ.get("JEV_BACKING") or "deepseek/*").strip()
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+
+# Hard fail: if the turn detector is configured but cannot answer, say so. No
+# quiet drift into the local keyword heuristic and no routing to another model.
+# Set JEV_STRICT=0 to get the old lenient fallback behaviour back.
+JEV_STRICT = (os.environ.get("JEV_STRICT") or "1").strip().lower() not in (
+    "0", "false", "no", "off")
+
+# Every model family on OpenRouter except DeepSeek, as wildcards. Generated from
+# https://openrouter.ai/api/v1/models (67 authors); `typesafe/*` is excluded too,
+# which also stops the router from selecting itself as its own backing model.
+JEV_EXCLUDE_DEFAULT = (
+    "~anthropic/*", "~google/*", "~moonshotai/*", "~openai/*", "~unbiased/*",
+    "~x-ai/*", "~z-ai/*", "aion-labs/*", "amazon/*", "anthracite-org/*",
+    "anthropic/*", "arcee-ai/*", "bytedance/*", "bytedance-seed/*",
+    "cognitivecomputations/*", "cohere/*", "dots-studio/*", "elorian/*",
+    "fireworks/*", "google/*", "gryphe/*", "ibm-granite/*", "inception/*",
+    "inclusionai/*", "inference-net/*", "liquid/*", "mancer/*", "meituan/*",
+    "meta/*", "meta-llama/*", "microsoft/*", "minimax/*", "mistralai/*",
+    "moondream/*", "moonshotai/*", "morph/*", "nex-agi/*", "nousresearch/*",
+    "nvidia/*", "openai/*", "openrouter/*", "perceptron/*", "perplexity/*",
+    "poolside/*", "prism-ml/*", "qwen/*", "reflection/*", "rekaai/*",
+    "relace/*", "sakana/*", "sao10k/*", "scaledown/*", "stepfun/*",
+    "tencent/*", "thedrummer/*", "thinkingmachines/*", "typesafe/*",
+    "unbiased/*", "undi95/*", "upstage/*", "writer/*", "x-ai/*", "xiaomi/*",
+    "xingchen-agi/*", "z-ai/*",
+)
+
+_EXCLUDE_CACHE = {"at": 0.0, "pats": list(JEV_EXCLUDE_DEFAULT)}
+
+
+def _jev_excludes():
+    """The hard exclusion list, refreshed from OpenRouter's catalogue now and
+    then so a brand-new provider cannot sneak into the pool. Best effort - any
+    failure just keeps the embedded list."""
+    if os.environ.get("JEV_EXCLUDE"):
+        return [p.strip() for p in os.environ["JEV_EXCLUDE"].split(",") if p.strip()]
+    now = time.time()
+    if now - _EXCLUDE_CACHE["at"] > 6 * 3600:
+        _EXCLUDE_CACHE["at"] = now  # set first: never retry-hot-loop on failure
+        try:
+            req = urllib.request.Request(
+                "https://openrouter.ai/api/v1/models",
+                headers={"Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                models = json.loads(r.read().decode("utf-8", "replace")).get("data", [])
+            pats = set(JEV_EXCLUDE_DEFAULT)
+            for m in models:
+                author = str(m.get("id", "")).split("/")[0]
+                if author and "deepseek" not in author:
+                    pats.add(author + "/*")
+            _EXCLUDE_CACHE["pats"] = sorted(pats)
+        except Exception:
+            pass
+    return _EXCLUDE_CACHE["pats"]
+
+_JEV_SYS = (
+    "You are the turn detector for a jazz-teaching voice assistant that a player "
+    "talks to while holding a button. You are given what a speech-to-text model "
+    "heard during that listening window. Decide whether a PERSON was talking TO "
+    "the assistant, or whether the microphone instead caught a musical instrument "
+    "(saxophone notes, licks, a horn line) or room noise. Warning: transcripts of "
+    "instrumental sound often look like words but are nonsense or scat syllables "
+    "(e.g. 'ba da ba da doo doo wah wah') - those are the horn, not speech. An "
+    "isolated note name ('Bb', 'F#') is the horn, not speech. A real question, "
+    "instruction or reply is speech. "
+    'Reply with JSON only: {"addressed_to_agent": true|false, "confidence": 0-1, '
+    '"reason": "short"}.'
+)
+
+_JSON_OBJ = re.compile(r"\{.*\}", re.S)
+
+
+def _jev_via_openrouter(text, state):
+    """Ask Jev, over OpenRouter, whether this utterance was meant for the coach.
+
+    Returns a decision dict, or None if it could not be reached or understood
+    (the caller then falls back to the local heuristic).
+    """
+    context = ""
+    if isinstance(state, dict) and state:
+        try:
+            context = "\nWhat the player is looking at: " + json.dumps(state)[:400]
+        except Exception:
+            context = ""
+    payload = json.dumps({
+        "model": JEV_MODEL,
+        "messages": [
+            {"role": "system", "content": _JEV_SYS},
+            {"role": "user",
+             "content": "Heard: " + json.dumps(text) + context},
+        ],
+        "max_tokens": 400,
+        "reasoning_effort": "low",
+        # Jev decides; the plugin confines the choice to DeepSeek with no
+        # fallback. `models` is only a preference, so the real guarantee is
+        # `excluded_models`: every non-DeepSeek family is excluded and that list
+        # is never relaxed. If DeepSeek is unavailable the pool is empty and the
+        # router fails outright instead of answering with someone else's model.
+        **({"plugins": [{"id": "jev-router", "cost_tier": "low",
+                         "models": [JEV_BACKING],
+                         "excluded_models": _jev_excludes()}]}
+           if "jev-router" in JEV_MODEL else {}),
+    }).encode()
+    req = urllib.request.Request(OPENROUTER_URL, data=payload, headers={
+        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "http://127.0.0.1:8766",
+        "X-Title": "RealBook Navigator",
+    })
+    with urllib.request.urlopen(req, timeout=12) as r:
+        data = json.loads(r.read().decode("utf-8", "replace"))
+    choice = (data.get("choices") or [{}])[0]
+    content = (choice.get("message") or {}).get("content") or ""
+    m = _JSON_OBJ.search(content)
+    if not m:
+        return None
+    try:
+        got = json.loads(m.group(0))
+    except Exception:
+        return None
+    if "addressed_to_agent" not in got:
+        return None
+    return {
+        "addressed_to_agent": bool(got["addressed_to_agent"]),
+        "confidence": got.get("confidence"),
+        "reason": got.get("reason") or "jev",
+        "engine": "jev",
+        "via": "openrouter",
+        "model": data.get("model"),
+    }
+
+# A lone note name ("Bb", "F#", "C") with nothing else around it is far more
+# likely to be the horn being picked up than a sentence.
+_NOTE_ONLY = re.compile(r"^(?:[a-g](?:#|b|\u266f|\u266d)?\s*){1,3}$", re.I)
+_ASK_HINTS = re.compile(
+    r"\b(what|why|how|when|where|which|who|can you|could you|do you|would you|"
+    r"show|open|explain|teach|help|find|play|let'?s|i want|i'?d like|i need|"
+    r"give me|tell me|again|more|yes|no|okay|ok|stop|wait|next|repeat)\b",
+    re.I,
+)
+
+
+class GateUnavailable(Exception):
+    """The turn detector was configured but could not answer. Raised instead of
+    quietly degrading when JEV_STRICT is on."""
+
+
+def _jev_decide(transcript, state):
+    """One question, one answer: is this utterance addressed to the coach?"""
+    text = (transcript or "").strip()
+    words = [w for w in re.split(r"\s+", text) if w.strip(".,!?;:\u2019\"")]
+    if not words:
+        return {"addressed_to_agent": False, "confidence": 0.9,
+                "reason": "nothing intelligible in the listening window",
+                "engine": "heuristic"}
+
+    if JEV_URL and JEV_KEY:
+        try:
+            payload = json.dumps({
+                "state": state or {},
+                "questions": [
+                    "Is this utterance a person speaking to the voice coach?",
+                    "Is this instead instrumental sound or unrelated noise?",
+                ],
+                "transcript": text,
+            }).encode()
+            req = urllib.request.Request(JEV_URL, data=payload, headers={
+                "Authorization": f"Bearer {JEV_KEY}",
+                "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=6) as r:
+                data = json.loads(r.read().decode("utf-8", "replace"))
+            return {
+                "addressed_to_agent": bool(data.get("addressed_to_agent", True)),
+                "confidence": data.get("confidence"),
+                "reason": data.get("reason", "jev"),
+                "engine": "jev",
+                "via": "direct",
+            }
+        except Exception as e:
+            if JEV_STRICT:
+                raise GateUnavailable(f"direct Jev unreachable ({e})") from e
+
+    elif OPENROUTER_API_KEY:
+        # The normal path: Jev over OpenRouter, hard-pinned to DeepSeek.
+        try:
+            got = _jev_via_openrouter(text, state)
+            if got:
+                return got
+            failure = "the router returned no usable decision"
+        except Exception as e:
+            failure = str(e) or e.__class__.__name__
+        if JEV_STRICT:
+            raise GateUnavailable(f"Jev/DeepSeek unreachable ({failure})")
+
+    # The keyword heuristic is NOT a fallback: it only runs when no engine is
+    # configured at all, or when lenient mode was asked for with JEV_STRICT=0.
+    if len(words) == 1:
+        w = words[0].strip(".,!?;:")
+        if _NOTE_ONLY.match(w) or len(w) <= 2:
+            return {"addressed_to_agent": False, "confidence": 0.5,
+                    "reason": "a single short syllable reads as a note, not speech",
+                    "engine": "heuristic"}
+    if "?" in text or _ASK_HINTS.search(text) or len(words) >= 3:
+        return {"addressed_to_agent": True, "confidence": 0.6,
+                "reason": "reads as speech addressed to the coach",
+                "engine": "heuristic"}
+    return {"addressed_to_agent": True, "confidence": 0.4,
+            "reason": "ambiguous, but the button was deliberate so it counts",
+            "engine": "heuristic"}
+
+
+@app.get("/api/coach/jev")
+def api_coach_jev():
+    """Which turn-detection engine is live. Never exposes any credential."""
+    if JEV_URL and JEV_KEY:
+        engine, via = "jev", "direct"
+    elif OPENROUTER_API_KEY:
+        engine, via = "jev", "openrouter"
+    else:
+        engine, via = "heuristic", None
+    return {
+        "layer": "semantic turn detection (layer 2, behind push-to-talk)",
+        "engine": engine,
+        "via": via,
+        "model": JEV_MODEL if engine == "jev" else None,
+        "backing": JEV_BACKING if (engine == "jev" and via == "openrouter") else None,
+        "excluded_families": len(_jev_excludes()),
+        "strict": JEV_STRICT,
+        "jev_configured": bool(JEV_URL and JEV_KEY),
+        "openrouter_configured": bool(OPENROUTER_API_KEY),
+    }
+
+
+@app.post("/api/coach/turn")
+def api_coach_turn(payload: dict):
+    """Gate one utterance. Body: {transcript, state}.
+
+    Strict by default: if the detector cannot answer, this is a 502 rather than
+    a silent guess, and the browser tells the player instead of replying.
+    """
+    try:
+        return _jev_decide(payload.get("transcript"), payload.get("state"))
+    except GateUnavailable as e:
+        raise HTTPException(status_code=502, detail=f"turn detector unavailable: {e}")
+
+
+def _realtime_tools():
+    """Flatten COACH_TOOLS into the shape the Realtime API expects.
+
+    COACH_TOOLS is stored in the chat-completions shape
+    {"type": "function", "function": {...}} because that is what the metadata
+    endpoint and every other consumer reads. Realtime wants the same keys one
+    level up, and rejects the nested form with
+    "Missing required parameter: 'session.tools[0].name'".
+    """
+    out = []
+    for t in COACH_TOOLS:
+        fn = t.get("function") or t
+        out.append({
+            "type": "function",
+            "name": fn.get("name"),
+            "description": fn.get("description", ""),
+            "parameters": fn.get("parameters") or {"type": "object", "properties": {}},
+        })
+    return out
+
+
+@app.post("/api/realtime/session")
+def api_realtime_session():
+    """Mint a short-lived ephemeral Realtime credential.
+
+    The long-lived OPENAI_API_KEY stays on this machine; the browser only ever
+    receives the ephemeral token returned here.
+    """
+    key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    if not key:
+        raise HTTPException(503, "OPENAI_API_KEY is not configured on the server")
+    model = (os.environ.get("OPENAI_REALTIME_MODEL") or "gpt-realtime").strip()
+    payload = json.dumps({
+        # Current GA shape. The old beta body (model at the top level, plus
+        # voice / modalities / input_audio_transcription) is now rejected with
+        # 400 "Unknown parameter: 'model'".
+        "session": {
+            "type": "realtime",
+            "model": model,
+            "instructions": COACH_INSTRUCTIONS,
+            "tools": _realtime_tools(),
+            "tool_choice": "auto",
+            "audio": {
+                "input": {
+                    # Transcript of what the player said, so the layer-2 turn
+                    # gate (/api/coach/turn) can judge whether it was speech.
+                    # Pinned to English so a noisy/musical input is not
+                    # transcribed (or answered) as another language.
+                    "transcription": {"model": "whisper-1", "language": "en"},
+                    # Deliberately NO server VAD. The coach hears only what the
+                    # player commits with the push-to-talk button; with VAD on,
+                    # any sound in the room would start a turn.
+                    "turn_detection": None,
+                },
+                "output": {"voice": "alloy"},
+            },
+        },
+    }).encode()
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/realtime/client_secrets",
+        data=payload,
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            data = json.loads(r.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:400]
+        raise HTTPException(502, f"OpenAI realtime session failed ({e.code}): {detail}")
+    except Exception as e:
+        raise HTTPException(502, f"OpenAI realtime session failed: {e}")
+    return {
+        "model": (data.get("session") or {}).get("model", model),
+        "client_secret": data.get("value"),
+        "expires_at": data.get("expires_at"),
+    }
+
+
+@app.get("/", response_class=HTMLResponse)
+def root():
+    p = STATIC / "index.html"
+    if not p.exists():
+        return HTMLResponse("<h1>RealBook Navigator</h1><p>static/index.html missing</p>")
+    return HTMLResponse(p.read_text())
+
+
+if STATIC.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
+
+
+if __name__ == "__main__":
+    import os
+    import socket
+
+    import uvicorn
+
+    import time
+
+    def free_port(preferred=8765):
+        want = int(os.environ.get("PORT", preferred))
+        explicit = "PORT" in os.environ
+        # When the port is pinned, wait for the previous instance to release it
+        # (launchd restarts us immediately on a kickstart, and the old socket can
+        # linger) rather than silently drifting to another port and stranding
+        # anyone's bookmark. 15s was not enough — the app kept coming up on 8767
+        # while the user's browser was pointed at 8766, which looked like a crash.
+        waited = 0.0
+        deadline = 180.0 if explicit else 0.0
+        while True:
+            for p in ([want] if explicit else range(want, want + 40)):
+                with socket.socket() as s:
+                    try:
+                        s.bind(("127.0.0.1", p))
+                        return p
+                    except OSError:
+                        continue
+            if waited >= deadline:
+                break
+            time.sleep(0.5)
+            waited += 0.5
+        for p in range(want + 1, want + 40):
+            with socket.socket() as s:
+                try:
+                    s.bind(("127.0.0.1", p))
+                    return p
+                except OSError:
+                    continue
+        raise SystemExit("no free port found")
+
+    port = free_port()
+
+    print("\n  RealBook Navigator")
+    for inst, spec in INSTRUMENTS.items():
+        n = len(INDEX[inst])
+        flag = "ok " if AVAILABLE.get(inst) else "-- "
+        bt = " ".join(f"{BOOK_META[k]['short']}={len(BY_BOOK[inst].get(k, []))}"
+                      for k in BOOK_META)
+        print(f"    {flag}{spec['label']:<9} {n:>4} tunes   {bt}")
+    if EXERCISES:
+        print("\n  practice shelf")
+        for k, label, _ in EXERCISE_CATEGORIES:
+            grp = EX_BY_CAT.get(k, [])
+            if grp:
+                print(f"    {label:<20} {len(grp):>2} books  "
+                      f"{sum(r['pages'] for r in grp):>5} pages")
+    print(f"\n  -> http://127.0.0.1:{port}\n", flush=True)
+    import time as _t
+    import signal as _sig
+    def _on_sig(s, _f):
+        print(f"  [SIGNAL {s} ({_sig.Signals(s).name}) at {_t.strftime('%H:%M:%S')}]", flush=True)
+        raise SystemExit(0)
+    for _s in (_sig.SIGTERM, _sig.SIGINT, _sig.SIGHUP, _sig.SIGQUIT):
+        try:
+            _sig.signal(_s, _on_sig)
+        except Exception:
+            pass
+    print(f"  [boot {_t.strftime('%H:%M:%S')} pid={os.getpid()}]", flush=True)
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    except BaseException as _e:
+        print(f"  [uvicorn RAISED {type(_e).__name__}: {_e}]", flush=True)
+        raise
+    finally:
+        print(f"  [uvicorn returned at {_t.strftime('%H:%M:%S')} — process about to end]", flush=True)

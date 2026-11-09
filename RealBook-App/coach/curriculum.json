@@ -1,0 +1,667 @@
+{
+  "_note": "The teaching system, song by song. Each level has one clear goal; each song has a 'teaches' list (the skill it exists to teach you) and a 'listen' note. Sources: '20 Easy Jazz Standards You Need To Know' (Learn Jazz Standards, James Melton), 'A Guide to Exploring Jazz Improvisation Book 1' (Kelly & Rasmussen, Maricopa Open Press, CC BY 4.0) for the skills sequence, and jazzadvice/mDecks/Open Studio for the scale curriculum.",
+  "levels": [
+    {
+      "id": "foundations",
+      "n": 1,
+      "name": "Foundations",
+      "goal": "Get the horn and the three home scales under your fingers before you play a single tune. This level is short and it pays for itself forever.",
+      "skills": [
+        {
+          "name": "Long tones + air",
+          "why": "Everything else is decoration on top of a steady air stream. A wavering tone makes even the right notes sound wrong.",
+          "how": "Low Bb to low F, 8 slow counts each, every session. Then middle D down to low D.",
+          "check": "You can hold a note 20 seconds with no wobble and no pitch drift."
+        },
+        {
+          "name": "All 12 major scales",
+          "why": "The Maricopa method: major, Dorian and Mixolydian together cover most chords in the standard repertoire. You cannot get to Dorian without the major scala first.",
+          "how": "Metronome at 92 or slower. Learn by KEY (C major + D Dorian + G Mixolydian as a family) and then by TYPE (all 12 majors back to back). Vary the order - circle of flats (C, F, Bb, Eb...), by half step, by whole step. Ascending AND descending.",
+          "check": "All 12 majors, two octaves, no hesitation, clean at 92bpm."
+        },
+        {
+          "name": "Dorian and Mixolydian",
+          "why": "The ii and V of every ii-V-I. Together with major they are the whole harmonic vocabulary of the standard repertoire.",
+          "how": "Never practise Dorian alone - always as the pair (C major / D Dorian / G Mixolydian). Same seven notes, three different doorsteps.",
+          "check": "You can hear which of the three you are in, and start on any degree."
+        },
+        {
+          "name": "Major and minor triads",
+          "why": "Triads are the skeleton of every melody and every solo. Arpeggios teach your fingers the shape of a chord.",
+          "how": "Major, minor, diminished, augmented - root position through both inversions, all 12 keys.",
+          "check": "You can play the four triad types as arpeggios without thinking about it."
+        },
+        {
+          "name": "Intervals and rhythmic accuracy",
+          "why": "Jazz is rhythm first. A right note in the wrong place is a wrong note.",
+          "how": "Meticulous metronome work on half/quarter/eighth note pairs (as in the Maricopa Module 1 rhythmic exercises).",
+          "check": "You can put eighth notes exactly on the grid at 92bpm and leave space."
+        }
+      ],
+      "scales": [
+        "ionian",
+        "dorian",
+        "mixolydian",
+        "major_pentatonic",
+        "minor_pentatonic"
+      ],
+      "songs": []
+    },
+    {
+      "id": "blues",
+      "n": 2,
+      "name": "The Blues Form",
+      "goal": "Improvise confidently over 12 bars of blues. This is the single most common thing that happens at a jam session, and it is the smallest form to memorise.",
+      "skills": [
+        {
+          "name": "The 12-bar form",
+          "why": "Once you can feel 12 bars without counting, you are free to think about music instead.",
+          "how": "Clap/count the form while listening, then while playing. Record yourself and check if you land on bar 1 correctly.",
+          "check": "You never get lost, even after playing something messy."
+        },
+        {
+          "name": "The blues scale",
+          "why": "The b5 'blue note' is what makes a blues solo sound like a blues solo.",
+          "how": "Blues scale in all keys. Rule: the b5 is a passing note - play it going past, land on 4 or 5. Add the b3 and you get the grit.",
+          "check": "You can play a chorus using only the blues scale and it sounds like music, not an exercise."
+        },
+        {
+          "name": "Call and response phrasing",
+          "why": "The difference between a solo and a scale exercise is space and repetition - saying something, then answering it.",
+          "how": "Play a 2-bar idea, leave 2 bars silent, answer it. Repeat the SAME idea for a whole chorus before varying it.",
+          "check": "You can play a chorus where every phrase is a response to the previous one."
+        },
+        {
+          "name": "Swing eighth notes",
+          "why": "Not the same as straight eighths. This is the basic accent of the language.",
+          "how": "Play a major scale as swing eighths against a metronome; then straight, and hear the difference.",
+          "check": "Your eighths swing without you thinking about it."
+        },
+        {
+          "name": "Blues harmony (I-IV-V)",
+          "why": "The blues is not just one scale over the whole thing - the chords move, and good solos follow.",
+          "how": "Track where you are: I7 in bars 1-4, IV7 in 5-6, back to I7, V7 in bar 9. Use Mixolydian on each as a default and the blues scale as the overriding colour.",
+          "check": "You can hear a chord change and adjust without the chart."
+        },
+        {
+          "name": "Minor blues",
+          "why": "A whole parallel form (Mr. P.C., Equinox, Birks Works) that comes up constantly.",
+          "how": "Same 12 bars, but i7 instead of I7 and a bVI7-V7 turnaround. Take the tempo down.",
+          "check": "You can move between major and minor blues without confusion."
+        }
+      ],
+      "scales": [
+        "blues",
+        "minor_pentatonic",
+        "mixolydian",
+        "dorian",
+        "locrian_n2",
+        "altered",
+        "diminished_hw"
+      ],
+      "songs": [
+        {
+          "title": "C-Jam Blues",
+          "composer": "Duke Ellington",
+          "year": 1942,
+          "key": "C",
+          "form": "12-bar blues",
+          "teaches": [
+            "The 12-bar form with the training wheels on - the melody is only two notes (C and G)",
+            "Counting the form",
+            "Swapping fours (trade 4 bars with the backing)"
+          ],
+          "listen": "Ellington's band version. Notice how the whole band grooves off two notes."
+        },
+        {
+          "title": "Bag's Groove",
+          "composer": "Milt Jackson",
+          "year": 1952,
+          "key": "F",
+          "form": "12-bar blues",
+          "teaches": [
+            "Swing feel and phrasing",
+            "Blues harmony",
+            "Syncopated melody - the melody sits off the beat, which forces you to feel the form"
+          ],
+          "listen": "Miles Davis / Thelonious Monk 1954 version. Count the bars in the piano solo."
+        },
+        {
+          "title": "Blue Monk",
+          "composer": "Thelonious Monk",
+          "year": 1954,
+          "key": "Bb",
+          "form": "12-bar blues",
+          "teaches": [
+            "Blues feel",
+            "Syncopated rhythm as a melodic idea (Monk's whole style)",
+            "Playing one simple idea and letting the rhythm do the work"
+          ],
+          "listen": "Monk's solo version - count how few notes he uses."
+        },
+        {
+          "title": "All Blues",
+          "composer": "Miles Davis",
+          "year": 1959,
+          "key": "G",
+          "form": "12-bar blues in 6/4 (felt in 3/4)",
+          "teaches": [
+            "A modal blues - long stretches on dominant chords",
+            "A different metre (3/4 feel against a blues form)",
+            "Restraint: how much space a great solo can leave"
+          ],
+          "listen": "Kind of Blue. Miles' solo is the lesson."
+        },
+        {
+          "title": "Cold Duck Time",
+          "composer": "Eddie Harris",
+          "year": 1969,
+          "key": "Bb",
+          "form": "12-bar blues, straight eighths",
+          "teaches": [
+            "Straight-eighth funk feel (as opposed to swing)",
+            "Simple I-IV harmony",
+            "Chord-scale switching: blues scale on F7 and Bb7, but MAJOR scale on the parallel maj7 chords"
+          ],
+          "listen": "Eddie Harris 'Swiss Movement' 1969 (Les McCann). Feel the difference from a swing blues."
+        },
+        {
+          "title": "Mr. P.C.",
+          "composer": "John Coltrane",
+          "year": 1960,
+          "key": "C minor",
+          "form": "12-bar MINOR blues",
+          "teaches": [
+            "Your first minor blues",
+            "Minor ii-V-i and the Locrian #2 / Altered sound",
+            "Playing at fast tempo - take it slow first"
+          ],
+          "listen": "Coltrane 'Giant Steps' 1960. Then try it at half speed."
+        },
+        {
+          "title": "Work Song",
+          "composer": "Nat Adderley",
+          "year": 1960,
+          "key": "F minor",
+          "form": "16-bar modal",
+          "teaches": [
+            "A modal tune - mostly ONE F minor chord",
+            "Stretching out over a single tonality instead of chasing changes",
+            "Gospel/blues feel"
+          ],
+          "listen": "Nat Adderley 'Work Song' 1960. Notice how the solo grows from almost nothing."
+        }
+      ]
+    },
+    {
+      "id": "standards",
+      "n": 3,
+      "name": "Simple Song Form",
+      "goal": "Play the AABA and ABAC 32-bar forms, and switch between major and minor ii-V-I without hesitation. This is the level where 'standards' become a language rather than a list of tunes.",
+      "skills": [
+        {
+          "name": "AABA and ABAC form",
+          "why": "Almost every standard is one of two or three shapes. Learn the shapes and you learn 100 tunes at once.",
+          "how": "Map the tune as letters before you play it. Find the bar where the B section starts and memorise that moment.",
+          "check": "You can describe any standard you know as a string of letters and bar numbers."
+        },
+        {
+          "name": "Major ii-V-I",
+          "why": "The fundamental cadence of jazz. It is everywhere, in every tune, in every key.",
+          "how": "Dm7-G7-Cmaj7. Improvise with Dorian-Mixolydian-Ionian. Then voice-lead the 3rds and 7ths (guide tones) and hear how smooth it gets.",
+          "check": "You can play a ii-V-I in all 12 keys and land the 3rd of the I chord."
+        },
+        {
+          "name": "Minor ii-V-i",
+          "why": "Same shape, different colours (Locrian #2, Altered, melodic minor). Every standard uses both.",
+          "how": "Dm7b5-G7alt-Cm7. Compare the b5 and the altered 9. Then alternate major and minor ii-V-Is over and over.",
+          "check": "You can tell the two apart by ear and improvise over either."
+        },
+        {
+          "name": "Diatonic chord-scale mapping",
+          "why": "This is the big unlock: in a major key, each chord has a default scale, and all seven are the SAME seven notes.",
+          "how": "Practise all seven modes of C major against their chords (Cmaj7, Dm7, Em7, Fmaj7, G7, Am7, Bm7b5). Then pick any tune and write the scale in above every chord.",
+          "check": "Given a chord in a major key you can name its scale instantly."
+        },
+        {
+          "name": "Memorising the form",
+          "why": "Reading a chart while improvising divides your attention. Committing the form to memory frees you completely.",
+          "how": "Learn the melody by ear first, then the chords as a shape, not a list.",
+          "check": "You can play the tune's form with the chart face down."
+        },
+        {
+          "name": "Latin and straight-eighth feels",
+          "why": "Bossa and Latin tunes are a whole family at any jam session, and the articulation is completely different from swing.",
+          "how": "Practise the same lines swung, then straight. Feel where the accent lands.",
+          "check": "You can switch feel on the same tune without losing the form."
+        }
+      ],
+      "scales": [
+        "ionian",
+        "dorian",
+        "phrygian",
+        "lydian",
+        "mixolydian",
+        "aeolian",
+        "locrian",
+        "locrian_n2",
+        "lydian_dominant",
+        "bebop_major",
+        "bebop_dominant"
+      ],
+      "songs": [
+        {
+          "title": "Fly Me to the Moon",
+          "composer": "Bart Howard",
+          "year": 1954,
+          "key": "C",
+          "form": "32-bar AABA",
+          "teaches": [
+            "AABA with all the chords of C major plus a few non-diatonic surprises",
+            "The C major scale works for most of it - the first tune where one scale nearly covers everything",
+            "Recognising the moment the harmony leaves the key"
+          ],
+          "listen": "Count Basie / Frank Sinatra version."
+        },
+        {
+          "title": "Mack the Knife",
+          "composer": "Kurt Weill",
+          "year": 1928,
+          "key": "Bb",
+          "form": "32-bar, only four chords",
+          "teaches": [
+            "A 32-bar form with only FOUR chords - proof that form and rhythm matter more than harmony",
+            "Modulation: the Bobby Darin version moves up a half step every chorus",
+            "Playing a lot with very little"
+          ],
+          "listen": "Bobby Darin 1959. Track the key change at each chorus."
+        },
+        {
+          "title": "My Little Suede Shoes",
+          "composer": "Charlie Parker",
+          "year": 1951,
+          "key": "Eb",
+          "form": "AABA",
+          "teaches": [
+            "An AABA built entirely from ii-V-Is",
+            "Nearly diatonic in Eb - the B section adds one brief VI7",
+            "AABA training wheels: the harmony is so consistent you can hear the form"
+          ],
+          "listen": "Charlie Parker 'Charlie Parker Plays South of the Border'."
+        },
+        {
+          "title": "Summertime",
+          "composer": "George Gershwin",
+          "year": 1936,
+          "key": "A minor",
+          "form": "16-bar",
+          "teaches": [
+            "A short form in mostly A minor that visits the relative major C at the end",
+            "Playing the same 16 bars for a long time without running out of ideas",
+            "The most-recorded standard in history - play it simply"
+          ],
+          "listen": "Miles Davis 'Porgy and Bess' 1958."
+        },
+        {
+          "title": "Blue Bossa",
+          "composer": "Kenny Dorham",
+          "year": 1963,
+          "key": "C minor",
+          "form": "16-bar bossa",
+          "teaches": [
+            "A 16-bar bossa/Latin form",
+            "Both major AND minor ii-V-I in one short tune",
+            "A chromatic key change (it jumps up a half step and back)",
+            "The first tune most players learn to improvise on"
+          ],
+          "listen": "Joe Henderson 'Page One' 1963."
+        },
+        {
+          "title": "Watermelon Man",
+          "composer": "Herbie Hancock",
+          "year": 1962,
+          "key": "F",
+          "form": "16-bar, straight eighths",
+          "teaches": [
+            "A straight-eighth 16-bar form",
+            "Simple harmony that sits in one tonality before it changes - long stretches of one scale",
+            "Two completely different famous versions (1962 hard bop vs 1973 Head Hunters funk)"
+          ],
+          "listen": "Herbie Hancock 'Takin' Off' 1962, then 'Head Hunters' 1973. Compare the same tune."
+        },
+        {
+          "title": "St. Thomas",
+          "composer": "Sonny Rollins",
+          "year": 1956,
+          "key": "C",
+          "form": "16-bar Latin",
+          "teaches": [
+            "An energetic 16-bar Latin form",
+            "Repetitive, strongly memorable harmony - great for building confidence in a form",
+            "Playing with real energy and momentum"
+          ],
+          "listen": "Sonny Rollins 'Saxophone Colossus' 1956."
+        },
+        {
+          "title": "Song for My Father",
+          "composer": "Horace Silver",
+          "year": 1964,
+          "key": "F minor",
+          "form": "16-bar modal, Latin",
+          "teaches": [
+            "Modal jazz in F minor with a Latin feel",
+            "The bVI7-V7 movement and a V7sus chord",
+            "Quartal (fourth-based) structures - stacks of fourths instead of thirds"
+          ],
+          "listen": "Horace Silver 'Song for My Father' 1964."
+        }
+      ]
+    },
+    {
+      "id": "moving",
+      "n": 4,
+      "name": "Standards That Move",
+      "goal": "Handle tunes where the key centre moves - circle-of-fourths sequences, secondary dominants, modal interchange - and choose the right scale for each chord on purpose, not by luck.",
+      "skills": [
+        {
+          "name": "Circle-of-fourths progressions",
+          "why": "Roots falling in fifths is the engine of jazz harmony (Autumn Leaves is built from it).",
+          "how": "Practise the pattern Am7-Dm7-G7-Cmaj7-Fmaj7-Bm7b5-E7. Notice how the roots fall by a fifth each time.",
+          "check": "You can hear and predict where a falling-fifths sequence is going."
+        },
+        {
+          "name": "Secondary dominants (V7 of anything)",
+          "why": "Any chord can have its own dominant in front of it. Spotting these stops you playing the key's scale over a chord that is not in the key.",
+          "how": "Take a simple tune and label every chord as V7/x. Then play the Lydian Dominant or altered scale over it.",
+          "check": "You can spot a secondary dominant by ear when it goes past."
+        },
+        {
+          "name": "Lydian Dominant and the bVII7 'backdoor'",
+          "why": "The sound of a wide-open dominant. Learn Jazz Standards points specifically at this for There Is No Greater Love.",
+          "how": "Over any 7#11 or a bVII7 resolving to I, use Lydian Dominant (melodic minor a fifth up). Compare it to plain Mixolydian and hear the raised 4th.",
+          "check": "You can tell a 7#11 from a plain 7 without looking."
+        },
+        {
+          "name": "Harmonic major and the IVm6 sound",
+          "why": "When a minor ii-V resolves to a MAJOR 7 chord instead of a minor one (which happens in What Is This Thing Called Love), you need a scale that has both the b6 and the major 3rd. That is harmonic major.",
+          "how": "Dm7b5-G7-Cmaj7, but play b6 to 5 over the C. Hear the appoggiatura.",
+          "check": "You can play over a minor ii-V that lands on a major chord without a wrong note."
+        },
+        {
+          "name": "Guide tones and voice leading",
+          "why": "Good solos follow the 3rds and 7ths of the chords - those two notes define the harmony. Everything else is decoration.",
+          "how": "Solo using ONLY 3rds and 7ths, connecting them by the smallest possible move (a half step or a whole step).",
+          "check": "You can play a whole tune with just guide tones and it sounds like the harmony."
+        },
+        {
+          "name": "Enclosures and approach notes",
+          "why": "The bebop trick for making a target note sound intentional instead of accidental.",
+          "how": "To land on a target, play the note above it, then the note below it, then the target. Start with 3rds.",
+          "check": "You can enclose any chord tone on demand."
+        },
+        {
+          "name": "Melodic minor modes as a toolbox",
+          "why": "One parent scale, six modes, and most of the modern jazz sound. mDecks builds its whole scale course on this idea (major / melodic minor / harmonic minor as the three sources).",
+          "how": "Learn all seven modes of C melodic minor against their chords (CmMaj7, Dsusb9, EbM7#5, F7#11, G7b13, Am7b5, B7alt).",
+          "check": "Given an altered or #11 chord you can name the melodic minor mode instantly."
+        }
+      ],
+      "scales": [
+        "lydian_dominant",
+        "mixolydian_b6",
+        "altered",
+        "locrian_n2",
+        "melodic_minor",
+        "harmonic_major",
+        "harmonic_minor",
+        "phrygian_dominant",
+        "diminished_wh",
+        "diminished_hw",
+        "whole_tone",
+        "bebop_dominant"
+      ],
+      "songs": [
+        {
+          "title": "Autumn Leaves",
+          "composer": "Joseph Kosma",
+          "year": 1945,
+          "key": "G minor / Bb major",
+          "form": "32-bar AABC",
+          "teaches": [
+            "Circle-of-fourths motion in a relative major/minor pair",
+            "Major AND minor ii-V-I in one tune",
+            "Voice leading across a long form",
+            "The single best tune for learning to improvise over moving changes"
+          ],
+          "listen": "Cannonball Adderley 'Somethin' Else' 1958 - Miles and Cannonball."
+        },
+        {
+          "title": "There Is No Greater Love",
+          "composer": "Isham Jones",
+          "year": 1936,
+          "key": "Bb",
+          "form": "32-bar AABA",
+          "teaches": [
+            "AABA where the A section is Bb and the B section goes to the relative minor (Gm)",
+            "Dominant II chords - the II7 - and the Lydian Dominant scale that fits them",
+            "Playing lyrically over a ballad"
+          ],
+          "listen": "Miles Davis 'Prestige' 1955/1956 versions."
+        },
+        {
+          "title": "What Is This Thing Called Love",
+          "composer": "Cole Porter",
+          "year": 1929,
+          "key": "C",
+          "form": "32-bar AABA",
+          "teaches": [
+            "A textbook tour of major AND minor ii-V-Is",
+            "The harmonic major scale: one minor ii-V resolves to a major 7th rather than a minor 7th",
+            "A form used as the basis for countless bebop heads (Hot House)"
+          ],
+          "listen": "Any bebop reading, then compare with the original ballad feel."
+        },
+        {
+          "title": "Doxy",
+          "composer": "Sonny Rollins",
+          "year": 1954,
+          "key": "Bb",
+          "form": "32-bar contrafact on 'Ja-Da'",
+          "teaches": [
+            "A tune made ENTIRELY of dominant chords - a Mixolydian, blues scale and minor pentatonic workout",
+            "Playing over a chord quality that never resolves",
+            "Contrafacts: new melodies over an existing form"
+          ],
+          "listen": "Sonny Rollins 'Moving Out' 1954."
+        },
+        {
+          "title": "Lester Leaps In",
+          "composer": "Lester Young",
+          "year": 1939,
+          "key": "Bb",
+          "form": "32-bar AABA (rhythm changes)",
+          "teaches": [
+            "Rhythm changes - the single most common form in jazz after the blues",
+            "AABA at speed",
+            "Linear, melodic bebop phrasing in the Lester Young style"
+          ],
+          "listen": "Count Basie / Lester Young 1939."
+        },
+        {
+          "title": "My Foolish Heart",
+          "composer": "Victor Young",
+          "year": 1949,
+          "key": "Bb",
+          "form": "32-bar ABAC",
+          "teaches": [
+            "ABAC form (a different shape from AABA)",
+            "Ballad playing: long notes, space, patience",
+            "Playing a tune slowly enough that every note is exposed"
+          ],
+          "listen": "Bill Evans 'Waltz for Debby' 1961."
+        },
+        {
+          "title": "Satin Doll",
+          "composer": "Duke Ellington",
+          "year": 1953,
+          "key": "C",
+          "form": "32-bar AABA",
+          "teaches": [
+            "A jam-session staple - you WILL be called on this one",
+            "ii-V chains and secondary dominants in a very typical Ellington/Strayhorn shape",
+            "Playing a tune everyone else knows by heart"
+          ],
+          "listen": "Duke Ellington 1953."
+        },
+        {
+          "title": "Blue Trane",
+          "composer": "John Coltrane",
+          "year": 1957,
+          "key": "Eb minor",
+          "form": "12-bar minor blues",
+          "teaches": [
+            "A minor blues with a very strong melodic theme",
+            "Blues + minor ii-V-i in one tune",
+            "Building a long solo from a small idea"
+          ],
+          "listen": "John Coltrane 'Blue Train' 1957."
+        }
+      ]
+    },
+    {
+      "id": "modern",
+      "n": 5,
+      "name": "Modern Language",
+      "goal": "Add the vocabulary that makes you sound like a player rather than a student: bebop lines, substitutions, upper structures, and playing outside on purpose.",
+      "skills": [
+        {
+          "name": "Bebop scales and eighth-note lines",
+          "why": "The bebop scale exists so chord tones land on strong beats while you run continuous eighths - it solves a rhythmic problem.",
+          "how": "Bebop dominant over every dominant chord, ascending and descending, all keys. Then play continuous eighths for 8 bars without stopping.",
+          "check": "You can play 8 bars of unbroken swinging eighth notes that still outline the harmony."
+        },
+        {
+          "name": "Tritone substitution",
+          "why": "The cheapest, most effective reharmonisation in jazz - swapping a V7 for the dominant a tritone away, which shares the same 3rd and 7th (inverted).",
+          "how": "Wherever a tune has G7, play Db7 instead. Same guide tones, chromatic bass.",
+          "check": "You can swap any V7 for its tritone sub on demand."
+        },
+        {
+          "name": "Upper structure triads",
+          "why": "A fast route to sophisticated altered sounds: play a simple triad over a complicated chord.",
+          "how": "Over C7, try a D major triad (gives 9, #11, 13). Over Cmaj7, try a D triad.",
+          "check": "You can generate an interesting sound over any dominant from a triad you already know."
+        },
+        {
+          "name": "Diminished and whole-tone colour",
+          "why": "The go-to tension sounds over a dominant chord that is about to resolve.",
+          "how": "Whole tone over 7#5, whole-half diminished over 7b9. Remember: only 3 diminished and 2 whole-tone scales exist in all of music.",
+          "check": "You can add a splash of each over a dominant without losing your place."
+        },
+        {
+          "name": "Playing outside (and getting back in)",
+          "why": "The sound of modern jazz. But the skill is not going out - it is arriving back in a way that sounds deliberate.",
+          "how": "Play a phrase a half step above the harmony, then resolve down to a chord tone. Then a whole step. Then a minor third.",
+          "check": "You can leave the key and return in a way that sounds intentional."
+        },
+        {
+          "name": "Transcribing solos",
+          "why": "The single highest-value activity in jazz. Not reading a transcription - taking it off the record by ear. You absorb phrasing that cannot be notated.",
+          "how": "Pick 4-8 bars. Loop it slowly. Sing it, then play it. Then analyse the scale choices you just made.",
+          "check": "You have one solo you can play from memory, by ear, with the recording."
+        }
+      ],
+      "scales": [
+        "bebop_dominant",
+        "bebop_major",
+        "altered",
+        "lydian_dominant",
+        "diminished_wh",
+        "diminished_hw",
+        "whole_tone",
+        "melodic_minor",
+        "harmonic_minor"
+      ],
+      "songs": [
+        {
+          "title": "Cherokee",
+          "composer": "Ray Noble",
+          "year": 1938,
+          "key": "Bb",
+          "form": "32-bar AABA, fast",
+          "teaches": [
+            "The hardest standard form at speed - long ii-V chains through many keys",
+            "Rhythm changes' famous relative (Ko Ko)",
+            "Playing fast while still hearing the harmony"
+          ],
+          "listen": "Charlie Parker 'Ko Ko' 1945 - hear what he built on this form."
+        },
+        {
+          "title": "Confirmation",
+          "composer": "Charlie Parker",
+          "year": 1946,
+          "key": "F",
+          "form": "32-bar AABA",
+          "teaches": [
+            "Classic bebop melody and harmony in one tune",
+            "Parker's phrasing - long, flowing, unpredictable lines",
+            "Playing bebop heads as improvisation studies"
+          ],
+          "listen": "Charlie Parker 'Confirmation' 1946."
+        },
+        {
+          "title": "Stella by Starlight",
+          "composer": "Victor Young",
+          "year": 1944,
+          "key": "Bb",
+          "form": "32-bar ABAC",
+          "teaches": [
+            "Rich, chromatic harmony with many secondary dominants and modal shifts",
+            "Transcribing a great solo over a difficult tune (everyone's favourite: Miles 1958, or Hank Mobley)",
+            "Playing over harmony that does not sit in one key"
+          ],
+          "listen": "Miles Davis 'Jazz at the Plaza' 1958, then Bill Evans."
+        },
+        {
+          "title": "Giant Steps",
+          "composer": "John Coltrane",
+          "year": 1959,
+          "key": "Bb / Eb / G",
+          "form": "16-bar, three key centres a major third apart",
+          "teaches": [
+            "Coltrane changes: key centres a major 3rd apart (a 'cycle' rather than a circle)",
+            "The hardest study in targeting chord tones at speed",
+            "Telling yourself it is fine to be terrible at this for a while"
+          ],
+          "listen": "John Coltrane 'Giant Steps' 1959. Then try only the first 4 bars."
+        },
+        {
+          "title": "Nica's Dream",
+          "composer": "Horace Silver",
+          "year": 1956,
+          "key": "Bb minor",
+          "form": "32-bar",
+          "teaches": [
+            "Latin feel with a minor key centre and a moving form",
+            "Wide melodic intervals in a head",
+            "A tune that rewards a lot of space"
+          ],
+          "listen": "Horace Silver 'The Jazz Messengers' 1956."
+        },
+        {
+          "title": "Inner Urge",
+          "composer": "Joe Henderson",
+          "year": 1964,
+          "key": "varies",
+          "form": "32-bar",
+          "teaches": [
+            "Modern modal/harmonic writing - long stretches in Lydian and other modes",
+            "Playing over harmony that refuses to resolve",
+            "A transcription challenge"
+          ],
+          "listen": "Joe Henderson 'Inner Urge' 1964."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,454 @@
+#!/opt/homebrew/bin/python3
+"""End-to-end endpoint test for the RealBook Navigator app (no live server needed)."""
+import sys
+import time
+
+sys.path.insert(0, "/Users/jjohnson/Jazz/RealBook-App")
+from fastapi.testclient import TestClient  # noqa: E402
+
+import server  # noqa: E402
+
+c = TestClient(server.app)
+fails = []
+
+
+def check(name, ok, extra=""):
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}{('  ' + extra) if extra else ''}")
+    if not ok:
+        fails.append(name)
+
+
+# ---------------------------------------------------------------- index
+r = c.get("/api/index")
+j = r.json()
+check("GET /api/index", r.status_code == 200 and j["total"] > 0, f"{j['total']} tunes")
+inst = j["instrument"]
+check("instrument resolved", bool(inst), f"inst={inst}")
+
+names = {i["key"] for i in j.get("instruments", [])}
+check("instrument list present", {"C", "Bb", "Eb", "F", "BassClef"} <= names,
+      f"{len(names)} instruments")
+
+rb1 = next(b for b in j["books"] if b["key"] == "rb1")
+check("rb1 pages reported", rb1.get("pages") == 446, f"pages={rb1.get('pages')}")
+
+# every advertised instrument must actually resolve to indexed books
+for i in j.get("instruments", []):
+    if not i["available"]:
+        continue
+    ri = c.get("/api/index", params={"inst": i["key"]}).json()
+    check(f"inst {i['key']} serves tunes", ri["total"] > 0 and ri["instrument"] == i["key"],
+          f"{ri['total']} tunes")
+
+# ---------------------------------------------------------------- search
+r = c.get("/api/search", params={"q": "blue bossa", "inst": inst})
+res = r.json()["results"]
+check("search 'blue bossa'", bool(res) and "BLUE BOSSA" in res[0]["title"].upper(),
+      f"top={res[0]['title'] if res else None!r} pdf={res[0]['pdf_page'] if res else None}")
+check("blue bossa maps to rb1 pdf 56",
+      any(x["book"] == "rb1" and x["pdf_page"] == 56 for x in res))
+
+r = c.get("/api/search", params={"q": "autumn leav", "inst": inst})
+res = r.json()["results"]
+check("fuzzy 'autumn leav'", bool(res) and "AUTUMN LEAVES" in res[0]["title"].upper(),
+      f"top={res[0]['title'] if res else None!r}")
+
+r = c.get("/api/search", params={"q": "all the things", "inst": inst})
+res = r.json()["results"]
+check("search 'all the things'", bool(res) and res[0]["pdf_page"] == 25,
+      f"top={res[0]['title'] if res else None!r} pdf={res[0]['pdf_page'] if res else None}")
+
+# ---------------------------------------------------------------- chart render
+r = c.get(f"/api/chart/{inst}/rb1/60")
+check(f"GET /api/chart/{inst}/rb1/60 → PNG",
+      r.status_code == 200 and r.content[:4] == b"\x89PNG", f"{len(r.content)} bytes")
+
+import subprocess  # noqa: E402
+try:
+    out = subprocess.run(
+        ["tesseract", "stdin", "stdout", "--psm", "6"],
+        input=r.content, capture_output=True, timeout=60,
+    ).stdout.decode("utf-8", "ignore")
+    ok = "53" in out
+    check("rendered rb1 p60 shows printed page 53", ok,
+          "matched" if ok else f"ocr saw: {out[:60]!r}")
+except Exception as e:
+    check("rendered rb1 p60 shows printed page 53", False, f"{e}")
+
+# ---------------------------------------------------------------- pdf extract
+r = c.get(f"/api/pdf/{inst}/rb1/60")
+check(f"GET /api/pdf/{inst}/rb1/60", r.status_code == 200 and r.content[:4] == b"%PDF",
+      f"{len(r.content)} bytes")
+
+r = c.get(f"/api/chart/{inst}/rb1/99999")
+check("chart out of range → 404", r.status_code == 404)
+
+r = c.get("/api/chart/ZZ/rb1/1")
+check("unknown instrument → 404", r.status_code == 404)
+
+# ---------------------------------------------------------------- misc
+r = c.get("/api/tracks", params={"title": "Blue Bossa"})
+j = r.json()
+check("GET /api/tracks", r.status_code == 200 and len(j["links"]) >= 3, f"{len(j['links'])} links")
+
+r = c.get("/api/jam")
+j = r.json()
+check("GET /api/jam", r.status_code == 200 and len(j["tiers"]) == 3,
+      f"{sum(len(t['tunes']) for t in j['tiers'])} tunes")
+
+r = c.get("/")
+check("GET / → HTML", r.status_code == 200 and "RealBook" in r.text)
+
+# ---------------------------------------------------------------- coach / voice
+r = c.get("/api/coach/status")
+j = r.json()
+check("GET /api/coach/status", r.status_code == 200 and "voice_ready" in j,
+      f"voice_ready={j.get('voice_ready')}")
+check("status never leaks a key", not any("sk-" in str(v) for v in j.values()))
+
+r = c.get("/api/coach/jev")
+j = r.json()
+check("GET /api/coach/jev", r.status_code == 200 and j.get("engine") in ("jev", "heuristic"),
+      f"engine={j.get('engine')}")
+check("turn gate is strict (no silent fallback)", j.get("strict") is True,
+      f"strict={j.get('strict')}")
+check("router hard-pins DeepSeek by exclusion", j.get("excluded_families", 0) >= 60,
+      f"{j.get('excluded_families')} families excluded")
+
+r = c.get("/api/coach/tools")
+_names = [t.get("name") for t in r.json().get("tools", [])]
+check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 25,
+      f"{len(_names)} tools")
+check("the coach can enumerate scale ids", "list_scales" in _names)
+check("the coach can reach the practice shelf",
+      "list_exercises" in _names and "open_exercise" in _names)
+check("the coach can search inside a book", "find_in_book" in _names)
+check("the coach can read the notes", "read_notation" in _names)
+check("the coach can search the books' text", "search_library" in _names)
+check("the coach can read a whole page", "read_page" in _names)
+check("the coach can show a fingering", "show_fingering" in _names)
+check("the coach can build a lesson plan", "make_lesson" in _names)
+check("the coach can browse by composer", "find_by_creator" in _names)
+check("the coach can read the changes", "get_changes" in _names)
+check("the coach can drill a key", "key_drill" in _names)
+check("the coach can plan a song", "song_plan" in _names)
+
+r = c.get("/api/coach/scales")
+_sc = r.json()
+check("GET /api/coach/scales", r.status_code == 200 and len(_sc.get("scales", [])) > 0,
+      f"{len(_sc.get('scales', []))} scales, {len(_sc.get('families', {}))} families")
+r = c.get("/api/coach/curriculum")
+_cu = r.json()
+check("GET /api/coach/curriculum",
+      r.status_code == 200 and len(_cu.get("levels", [])) == 5,
+      f"{len(_cu.get('levels', []))} levels")
+
+# The layer-2 turn gate: a question is addressed to the coach, a lone note is not.
+r = c.post("/api/coach/turn", json={"transcript": "what scale goes over a D minor seven", "state": {}})
+check("turn gate: a question gets through",
+      r.status_code == 200 and r.json().get("addressed_to_agent") is True)
+r = c.post("/api/coach/turn", json={"transcript": "Bb", "state": {}})
+check("turn gate: a lone note is dropped",
+      r.status_code == 200 and r.json().get("addressed_to_agent") is False)
+r = c.post("/api/coach/turn", json={"transcript": "", "state": {}})
+check("turn gate: silence is dropped",
+      r.status_code == 200 and r.json().get("addressed_to_agent") is False)
+
+# Realtime: 503 without a key. With a key it must hand out only an ephemeral
+# credential (ek_...) and never the long-lived API key.
+r = c.post("/api/realtime/session")
+if r.status_code == 200:
+    j = r.json()
+    check("POST /api/realtime/session mints ephemeral ek_ credential",
+          str(j.get("client_secret", "")).startswith("ek_"), 
+          f"prefix={str(j.get('client_secret'))[:3]}")
+    check("realtime response never leaks the long-lived key",
+          "sk-" not in r.text)
+else:
+    check("POST /api/realtime/session", r.status_code == 503, f"status {r.status_code}")
+
+# ------------------------------------------------- practice shelf (exercise books)
+r = c.get("/api/exercises")
+j = r.json()
+_cats = {x["key"]: x for x in j.get("categories", [])}
+check("GET /api/exercises", r.status_code == 200 and j.get("total", 0) > 0,
+      f"{j.get('total')} books")
+check("the shelf names all seven skills",
+      all(k in _cats for k in ("tone", "scales", "modes", "triads", "intervals", "rhythm", "theory")),
+      f"{len(_cats)} shelves")
+check("the theory shelf is its own home",
+      _cats.get("theory", {}).get("count", 0) > 0,
+      f"{_cats.get('theory', {}).get('count')} theory books")
+_items = j.get("items", [])
+check("no book is filed on two shelves at once",
+      len({(i["title"].strip().lower()) for i in _items}) == len(_items),
+      f"{len(_items)} items")
+check("every book carries its provenance",
+      all(("source_url" in i and "license" in i) for i in _items))
+check("every shelf item carries a page count",
+      bool(_items) and all(i.get("pages", 0) >= 1 for i in _items))
+_cat, _idx = (_items[0]["category"], _items[0]["idx"]) if _items else ("tone", 0)
+
+r = c.get(f"/api/exercise/chart/{_cat}/{_idx}/1")
+check("an exercise page renders", r.status_code == 200 and r.content[:4] == b"\x89PNG",
+      f"{len(r.content)} bytes")
+
+r = c.get(f"/api/exercise/pdf/{_cat}/{_idx}/1")
+check("an exercise page downloads", r.status_code == 200 and r.content[:4] == b"%PDF",
+      f"{len(r.content)} bytes")
+
+r = c.get(f"/api/exercise/chart/{_cat}/{_idx}/99999")
+check("exercise page out of range", r.status_code == 404)
+
+r = c.get("/api/exercise/chart/nope/0/1")
+check("unknown exercise shelf", r.status_code == 404)
+
+# Searching inside the books: it reports its own coverage so it can be honest.
+r = c.get("/api/exercise/find", params={"q": "overtone"})
+_j = r.json()
+check("searching inside the books answers", r.status_code == 200 and "coverage" in _j,
+      f"{_j.get('coverage')}")
+check("the finder admits what it cannot search",
+      _j["coverage"]["books_with_contents"] <= _j["coverage"]["books_total"])
+
+# With the contents layer built, a real query must reach inside the books.
+r = c.get("/api/exercise/find", params={"q": "minor scale"})
+_j2 = r.json()
+check("the finder reaches inside the books",
+      r.status_code == 200 and _j2["coverage"]["books_with_contents"] > 0 and _j2["matches"],
+      f"{_j2['coverage']['books_with_contents']}/{_j2['coverage']['books_total']} books, "
+      f"{len(_j2['matches'])} matches")
+
+r = c.get(f"/api/exercise/contents/{_cat}/{_idx}")
+_s = r.json().get("sections") or []
+check("a book lists its own contents",
+      r.status_code == 200 and _s and all(
+          isinstance(x.get("page"), int) and x["page"] >= 1 for x in _s),
+      f"{len(_s)} sections")
+
+r = c.get("/api/exercise/contents/nope/0")
+check("contents for an unknown book", r.status_code == 404)
+
+# ------------------------------------------------------------------ notation
+# Reading the music itself, not just the words. Uses the Berklee scale book,
+# which is already converted and cached on disk.
+_berk = next((x for x in _items
+              if x["category"] == "scales" and "berklee" in x["title"].lower()), None)
+if _berk:
+    r = c.get(f"/api/notation/scales/{_berk['idx']}/254")
+    _n = r.json()
+    check("a page of music can be read",
+          r.status_code == 200 and _n.get("ok") and _n.get("readable")
+          and _n.get("bars", 0) > 0
+          and all("n" in m and "notes" in m for m in _n.get("measures", [])),
+          f"{_n.get('bars')} bars, key {_n.get('key')}, {_n.get('confidence')}")
+    check("the reading says how sure it is",
+          bool(_n.get("confidence")) and bool(_n.get("source")),
+          f"{_n.get('confidence')} / {_n.get('source')}")
+
+    r = c.get(f"/api/exercise/chart/scales/{_berk['idx']}/254", params={"measure": 7})
+    check("a single bar can be zoomed to",
+          r.status_code == 200 and r.content[:4] == b"\x89PNG", f"{len(r.content)} bytes")
+
+    r = c.get(f"/api/exercise/chart/scales/{_berk['idx']}/254", params={"measure": 99999})
+    check("a bar that does not exist", r.status_code == 404)
+
+    r = c.get(f"/api/notation/scales/{_berk['idx']}/99999")
+    check("a page that does not exist", r.status_code == 404)
+else:
+    check("a page of music can be read", False, "Berklee scale book not on the shelf")
+
+# The reader must refuse, not invent. A drummer's book of rhythm-only staves has
+# no pitches at all, so the note reader used to fabricate notes for it.
+_syn = next((x for x in _items
+             if x["category"] == "rhythm" and "syncopation" in x["title"].lower()), None)
+if _syn:
+    r = c.get(f"/api/notation/rhythm/{_syn['idx']}/5")
+    _sy = r.json()
+    check("a rhythm-only page is refused, not invented",
+          r.status_code == 200 and _sy.get("readable") is False
+          and bool(_sy.get("reason")) and _sy.get("bars", 0) == 0,
+          f"reason: {_sy.get('reason')}")
+
+# A page laid out in two columns of tiny staves is not readable either.
+_two = next((x for x in _items
+             if x["category"] == "scales" and "12 keys" in x["title"].lower()), None)
+if _two:
+    r = c.get(f"/api/notation/scales/{_two['idx']}/3")
+    _tw = r.json()
+    check("a two-column page is refused in plain words",
+          r.status_code == 200 and _tw.get("readable") is False and bool(_tw.get("reason")),
+          f"reason: {_tw.get('reason')}")
+
+# A page with no music on it (front matter: a biography, a preface) is a real
+# answer, not an error.
+_ras = next((x for x in _items
+             if x["category"] == "tone" and "top-tones" in x["title"].lower()), None)
+if _ras:
+    r = c.get(f"/api/notation/tone/{_ras['idx']}/2")
+    _nn = r.json()
+    check("a page with no music explains itself",
+          r.status_code == 200 and _nn.get("ok") is False
+          and _nn.get("readable") is False and bool(_nn.get("reason")),
+          _nn.get("reason", ""))
+    _t0 = time.time()
+    c.get(f"/api/notation/tone/{_ras['idx']}/2")
+    check("that answer is remembered, not recomputed",
+          time.time() - _t0 < 1.0, f"{round((time.time()-_t0)*1000)} ms on the second ask")
+
+# ------------------------------------------------------------------ library text
+# Searching the words inside every indexed book - the "reference anything in
+# any PDF" layer. Returns real passages stamped with book + page.
+r = c.get("/api/library/search", params={"q": "tritone substitution", "limit": 3})
+_lib = r.json()
+_cov = _lib.get("coverage", {})
+check("the library text index answers",
+      r.status_code == 200 and _cov.get("books_indexed", 0) > 0,
+      f"{_cov.get('books_indexed')} of {_cov.get('books_total')} books indexed")
+check("the library search returns real passages",
+      bool(_lib.get("matches")) and all(m.get("snippet") for m in _lib["matches"]),
+      f"{len(_lib.get('matches', []))} passages")
+check("every passage knows its book and page",
+      all(m.get("book") and m.get("page") for m in _lib.get("matches", [])))
+
+r = c.get("/api/library/search", params={"q": "zzzqqqxyznonsense"})
+check("the library search admits when it finds nothing",
+      r.status_code == 200 and len(r.json().get("matches", [])) == 0)
+
+r = c.get("/api/library/search", params={"q": "scale", "cat": "scales", "limit": 5})
+_s = r.json()
+check("the library search can be narrowed to a shelf",
+      r.status_code == 200 and all(m["category"] == "scales" for m in _s.get("matches", [])),
+      f"{len(_s.get('matches', []))} hits")
+
+# ------------------------------------------------------------------ fingering
+r = c.get("/api/fingering")
+_f = r.json()
+check("the fingering chart lists notes",
+      r.status_code == 200 and len(_f.get("notes", [])) > 0,
+      f"{len(_f.get('notes', []))} notes, {(_f.get('range') or {}).get('low')}-{(_f.get('range') or {}).get('high')}")
+r = c.get("/api/fingering/C4")
+check("a note's fingering renders as an SVG",
+      r.status_code == 200 and r.headers.get("content-type", "").startswith("image/svg+xml")
+      and r.content[:5] == b"<svg ",
+      f"{len(r.content)} bytes")
+r = c.get("/api/fingering/Zz9")
+check("a note with no fingering is refused", r.status_code == 404)
+
+# ------------------------------------------------------- composers / artists
+r = c.get("/api/creators", params={"inst": "Eb"})
+_cr = r.json()
+check("the library can be browsed by creator",
+      r.status_code == 200 and _cr.get("total", 0) > 0,
+      f"{_cr.get('total')} creators")
+check("the creator list is ranked by how much we hold",
+      bool(_cr.get("creators")) and _cr["creators"][0]["tunes"] >= _cr["creators"][-1]["tunes"])
+r = c.get("/api/creator/Miles Davis", params={"inst": "Eb"})
+_md = r.json()
+check("a creator brings up all their works",
+      r.status_code == 200 and _md.get("name") == "Miles Davis" and len(_md.get("tunes", [])) > 0,
+      f"{_md.get('total_tunes')} tunes")
+check("their tunes know their book and page",
+      all(t.get("book") and "book_label" in t for t in _md.get("tunes", [])))
+check("their tunes point at real charts",
+      all((t.get("pdf_page") is not None) == bool(t.get("valid")) for t in _md.get("tunes", [])))
+r = c.get("/api/creator/Yellowjackets", params={"inst": "Eb"})
+check("spellings merge onto one creator",
+      r.status_code == 200 and r.json().get("name") == "The Yellowjackets")
+r = c.get("/api/creator/NoSuchComposerXyz", params={"inst": "Eb"})
+check("a creator we do not hold is refused", r.status_code == 404)
+r = c.get("/api/creators", params={"inst": "BassClef"})
+check("the creator browse admits bass clef has no credits",
+      r.status_code == 200 and all(x["tunes"] == 0 for x in r.json().get("creators", [])))
+
+# ------------------------------------------------------------------ lesson plan
+r = c.get("/api/plan", params={"topic": "Bb blues"})
+_p = r.json()
+check("a lesson plan is assembled",
+      r.status_code == 200 and _p.get("root") == "Bb" and bool(_p.get("steps")),
+      f"root={_p.get('root')} {len(_p.get('songs', []))} songs, {len(_p.get('scales', []))} scales")
+check("the plan names real songs and scales",
+      bool(_p.get("songs")) and bool(_p.get("scales")))
+r = c.get("/api/plan", params={"topic": "autumn leaves"})
+check("free text is not mistaken for a key",
+      r.status_code == 200 and r.json().get("root") is None)
+r = c.get("/api/plan", params={"key": "Gm"})
+check("a minor key request reads as minor",
+      r.status_code == 200 and r.json().get("root") == "G" and r.json().get("minor") is True)
+
+# A long, natural question that no single page contains verbatim must still find
+# the related pages (the exact-AND then broad-OR fallback), and must say which.
+r = c.get("/api/library/search",
+          params={"q": "how do I use upper structure triads over a dominant chord", "limit": 3})
+_b = r.json()
+check("a natural question still finds pages",
+      r.status_code == 200 and bool(_b.get("matches")),
+      f"{len(_b.get('matches', []))} hits, mode={_b.get('match_mode')}")
+check("the search says whether a match is exact or broad",
+      _b.get("match_mode") in ("exact", "broad", "none"))
+
+# Reading a whole page, not just a snippet: search finds the pages, read_page
+# reads them fully so the coach can understand a passage and build a lesson.
+r = c.get("/api/library/search", params={"q": "tritone substitution", "limit": 1})
+_hit = (r.json().get("matches") or [None])[0]
+if _hit and _hit.get("idx") is not None:
+    r = c.get(f"/api/library/page/{_hit['category']}/{_hit['idx']}/{_hit['page']}")
+    _pg = r.json()
+    check("a whole page can be read back",
+          r.status_code == 200 and _pg.get("has_text") and len(_pg.get("text", "")) > 100,
+          f"{_pg.get('chars')} chars from {_pg.get('book')}")
+    check("the page knows its book", bool(_pg.get("book")))
+    r = c.get(f"/api/library/page/{_hit['category']}/{_hit['idx']}/99999")
+    check("a page past the end is refused", r.status_code == 404)
+    r = c.get(f"/api/library/page/{_hit['category']}/9999/1")
+    check("an unknown book is refused", r.status_code == 404)
+else:
+    check("a whole page can be read back", False, "no search hit to read")
+
+# ------------------------------------------------------------------ changes
+r = c.get("/api/keydrill", params={"key": "E flat"})
+_k = r.json()
+check("a key drill spells the key",
+      r.status_code == 200 and _k.get("root") == "Eb" and len(_k.get("notes") or []) == 7,
+      f"{len(_k.get('notes') or [])} notes, {','.join(_k.get('accidentals') or [])}")
+check("every note of the key has a fingering",
+      all(n.get("has_fingering") for n in (_k.get("notes") or [])))
+r = c.get("/api/keydrill", params={"key": "zzz"})
+check("a key that is not a key is refused", r.status_code == 404)
+r = c.get("/api/songplan", params={"title": "autumn leaves"})
+_sp = r.json()
+check("a song plan comes back",
+      r.status_code == 200 and bool(_sp.get("title")),
+      f"{_sp.get('title')} · {_sp.get('key')} · {len(_sp.get('steps') or [])} steps")
+
+r = c.get("/api/harmony")
+_h = r.json()
+check("the machine-read changes are listed",
+      r.status_code == 200 and _h.get("read", 0) > 0,
+      f"{_h.get('read')} pages read, {_h.get('with_chords')} with chords")
+_books = _h.get("books") or {}
+_one = next((b for b, v in _books.items() if v.get("with_chords")), None)
+if _one:
+    r = c.get(f"/api/harmony/{_one}/60")
+    if r.status_code == 200:
+        _ch = r.json()
+        check("a page of changes reads back",
+              bool(_ch.get("chords")) and bool(_ch.get("chord_line")),
+              f"{len(_ch.get('chords'))} chords, key {_ch.get('key')}")
+        check("the changes admit they were machine read",
+              "machine read" in (_ch.get("source") or "").lower())
+    else:
+        check("a page with no changes is refused", r.status_code == 404)
+else:
+    check("a page of changes reads back", False, "no book has changes yet")
+r = c.get("/api/harmony/rb1/99999")
+check("a page past the end is refused", r.status_code == 404)
+r = c.get("/api/library/search", params={"q": "DMAJ7", "limit": 3})
+_j = r.json()
+check("the book search can also find changes", r.status_code == 200 and "changes" in _j)
+
+print()
+if fails:
+    print(f"{len(fails)} FAILING: {fails}")
+    sys.exit(1)
+print("ALL PASS")

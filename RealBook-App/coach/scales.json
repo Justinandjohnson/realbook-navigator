@@ -1,0 +1,292 @@
+{
+  "_note": "Jazz scale/mode library. 'steps' is the interval recipe from the root (W=whole, H=half). 'degrees' are the scale degrees in order. 'chords' lists the chord symbols this scale is the default choice over. 'tell' is the one-line 'why it sounds like that' the tutor leads with. Alto sax written pitch is a major 6th above concert (written Eb = concert Gb).",
+  "families": {
+    "major": "The Major scale and its 7 modes. Home base. Major, Dorian and Mixolydian alone cover most chords in the standard repertoire.",
+    "melodic_minor": "Jazz minor. The 7 modes of the ascending melodic minor scale. This is where most of the 'modern jazz' colours live - altered, Lydian dominant, half-diminished.",
+    "harmonic_minor": "The 7 modes of the harmonic minor scale. Exotic, darker colours. Comes up in minor ii-V-i, Latin and 'Spanish' flavoured tunes.",
+    "symmetric": "Scales built from repeating interval patterns rather than a parent scale. Diminished, whole tone, augmented. Used over dominant chords for tension.",
+    "blues_pentatonic": "The sounds that made jazz sound like jazz. Essential from day one.",
+    "bebop": "Major-scale-based scales with a chromatic passing note added so you can land on the beat with chord tones."
+  },
+  "scales": [
+    {
+      "id": "ionian", "family": "major", "degree": 1,
+      "name": "Major / Ionian",
+      "steps": "W W H W W W H",
+      "degrees": ["1","2","3","4","5","6","7"],
+      "chords": ["maj7","maj6","Cmaj7"],
+      "tell": "The sound of 'happy' and 'resolved'. It is the yardstick everything else is measured against.",
+      "use": "The I chord in major keys, and the tonic of the key. In Fly Me to the Moon most of the tune is just C major.",
+      "tip": "Practise it in all 12 keys before anything else. Dorian and Mixolydian are the same seven notes starting from a different doorstep.",
+      "yt": "C major scale alto saxophone"
+    },
+    {
+      "id": "dorian", "family": "major", "degree": 2,
+      "name": "Dorian",
+      "steps": "W H W W W H W",
+      "degrees": ["1","2","b3","4","5","6","b7"],
+      "chords": ["min7","m7","Dm7"],
+      "tell": "A minor scale with a bright 6th. Sad but not tragic - the 'cool jazz' minor.",
+      "use": "The default for the ii chord in a major ii-V-I, and for modal tunes like So What, Impressions, Little Sunflower.",
+      "tip": "C major and D Dorian are the same seven notes. Learn them as a pair - that pairing is 90% of how you'll actually think while playing.",
+      "yt": "D dorian scale alto saxophone"
+    },
+    {
+      "id": "phrygian", "family": "major", "degree": 3,
+      "name": "Phrygian",
+      "steps": "H W W W H W W",
+      "degrees": ["1","b2","b3","4","5","b6","b7"],
+      "chords": ["min7","sus4b9","m7b9"],
+      "tell": "That flattened 2nd right next to the root is the 'Spanish / flamenco' bite.",
+      "use": "A minor chord that wants to sit still, or a chord that is functioning as a IV of a minor key. Common over a E7susb9 in flamenco-jazz.",
+      "tip": "Play the b2 as a lean, don't camp on it. The tension is the juice - resolve it down to the root.",
+      "yt": "E phrygian alto saxophone"
+    },
+    {
+      "id": "lydian", "family": "major", "degree": 4,
+      "name": "Lydian",
+      "steps": "W W W H W W H",
+      "degrees": ["1","2","3","#4","4?","5","6","7"],
+      "chords": ["maj7","maj7#11","Fmaj7"],
+      "tell": "Major with a raised 4th - floating, dreamy, unresolved. The 'film score' major.",
+      "use": "The IV chord in a major key, any maj7#11, and the opening of tunes that never quite land (often used over the last chord of a modal tune).",
+      "tip": "The #4 wants to rise to the 5. Play it as a passing colour, land on the 3rd or 5th.",
+      "yt": "F lydian scale alto saxophone"
+    },
+    {
+      "id": "mixolydian", "family": "major", "degree": 5,
+      "name": "Mixolydian",
+      "steps": "W W H W W H W",
+      "degrees": ["1","2","3","4","5","6","b7"],
+      "chords": ["7","dom7","G7"],
+      "tell": "Major with a flattened 7th - the sound of a dominant chord. Bluesy major, no leading tone.",
+      "use": "Every plain dominant chord in a blues or standard. Doxy is made entirely of dominant chords, so it is a Mixolydian workout.",
+      "tip": "Blues scales live inside Mixolydian. Once you know Mixolydian you can slide the b3 and b5 in for blues colour.",
+      "yt": "G mixolydian scale alto saxophone"
+    },
+    {
+      "id": "aeolian", "family": "major", "degree": 6,
+      "name": "Aeolian / Natural Minor",
+      "steps": "W H W W H W W",
+      "degrees": ["1","2","b3","4","5","b6","b7"],
+      "chords": ["min7","m7","m6"],
+      "tell": "The plain sad minor. Compare to Dorian: Dorian's bright 6th is what you lose.",
+      "use": "The vi chord, and minor key centres in rock/pop-flavoured jazz.",
+      "tip": "In real jazz you rarely play Aeolian for long - the b6 usually gets pulled to the 7 to make a harmonic minor sound.",
+      "yt": "A aeolian natural minor alto saxophone"
+    },
+    {
+      "id": "locrian", "family": "major", "degree": 7,
+      "name": "Locrian",
+      "steps": "H W W H W W W",
+      "degrees": ["1","b2","b3","4","b5","b6","b7"],
+      "chords": ["m7b5","half-diminished","ø7"],
+      "tell": "The fully unstable minor. Nothing wants to resolve in it, which is exactly why it works as a passing chord.",
+      "use": "The ii chord of a minor ii-V-i (e.g. Dm7b5 in Dm7b5 - G7 - Cm7).",
+      "tip": "Almost always you're better off using Locrian #2 (from melodic minor) - it is the same but with a natural 2nd, which sounds less lumpy in a ii-V-i.",
+      "yt": "B locrian scale alto saxophone"
+    },
+
+    {
+      "id": "melodic_minor", "family": "melodic_minor", "degree": 1,
+      "name": "Melodic Minor / Jazz Minor",
+      "steps": "W H W W W W H",
+      "degrees": ["1","2","b3","4","5","6","7"],
+      "chords": ["minMaj7","mMaj7","m6"],
+      "tell": "Minor with a raised 6th AND 7th. The bridge between minor and major - it has the dark 3rd but an almost-major top half.",
+      "use": "A minor chord that acts as a tonic (minMaj7), and minor 6 chords. It is also the parent of the most useful modes in modern jazz.",
+      "tip": "This one parent scale gives you SIX hugely important modes. Learning melodic minor is really learning those modes.",
+      "yt": "C melodic minor scale alto saxophone"
+    },
+    {
+      "id": "dorian_b2", "family": "melodic_minor", "degree": 2,
+      "name": "Dorian b2 / Phrygian natural 6",
+      "steps": "H W W W W H W",
+      "degrees": ["1","b2","b3","4","5","6","b7"],
+      "chords": ["sus4b9","susb9"],
+      "tell": "Phrygian with a warm major 6th instead of the cold b6.",
+      "use": "Sus4b9 chords - a very modern, 'Herbie Hancock' sound. Also the 4th mode over a minor chord that wants a bite.",
+      "tip": "Hear it as Phrygian wearing a hat. The natural 6 against the b2 is a beautiful, unusual interval.",
+      "yt": "D dorian b2 scale alto saxophone"
+    },
+    {
+      "id": "lydian_augmented", "family": "melodic_minor", "degree": 3,
+      "name": "Lydian Augmented",
+      "steps": "W W W W H W H",
+      "degrees": ["1","2","3","#4","#5","6","7"],
+      "chords": ["maj7#5","Maj7#5"],
+      "tell": "Major with BOTH a raised 4th and a raised 5th. Weightless, disoriented, gorgeous.",
+      "use": "maj7#5 chords only. A signature chord in Wayne Shorter / Herbie Hancock writing.",
+      "tip": "The #5 is the tension - it wants to climb to the 7 or fall to the 5. Don't sit on it.",
+      "yt": "Eb lydian augmented scale alto saxophone"
+    },
+    {
+      "id": "lydian_dominant", "family": "melodic_minor", "degree": 4,
+      "name": "Lydian Dominant / Lydian b7",
+      "steps": "W W W H W H W",
+      "degrees": ["1","2","3","#4","5","6","b7"],
+      "chords": ["7#11","7b5","dom7#11"],
+      "tell": "A dominant 7 with a raised 4th. The sound of a chord that is pulling hard but is also wide-eyed.",
+      "use": "Any dominant 7#11, the bVII7 in a minor tune, and the classic 'backdoor' dominant. Learn Jazz Standards points at this for There Is No Greater Love's II7 chords.",
+      "tip": "Same notes as a melodic minor scale starting on the 4th. If you know your melodic minor modes you already own this.",
+      "yt": "F lydian dominant scale alto saxophone"
+    },
+    {
+      "id": "mixolydian_b6", "family": "melodic_minor", "degree": 5,
+      "name": "Mixolydian b6 / Aeolian Dominant",
+      "steps": "W W H W H W W",
+      "degrees": ["1","2","3","4","5","b6","b7"],
+      "chords": ["7b13","7b6"],
+      "tell": "Dominant 7 with a flattened 6th - a dark, brooding dominant that sounds like it belongs to a minor key.",
+      "use": "V7 in a minor key that resolves to a minor chord, and 7b13 chords generally.",
+      "tip": "The b6 is a downward pull: b6 to 5 is the classic move. A great sound over the V7 of a minor ii-V-i.",
+      "yt": "G mixolydian b6 scale alto saxophone"
+    },
+    {
+      "id": "locrian_n2", "family": "melodic_minor", "degree": 6,
+      "name": "Locrian #2 / Half-Diminished",
+      "steps": "W H W H W W W",
+      "degrees": ["1","2","b3","4","b5","b6","b7"],
+      "chords": ["m7b5","ø7"],
+      "tell": "Locrian with a natural 2nd instead of the b2. Same function, much prettier.",
+      "use": "The ii chord in a minor ii-V-i. This is the modern go-to where older players used plain Locrian.",
+      "tip": "Compare it directly against plain Locrian on the same chord - hearing the 2nd change from b2 to natural is a five-second lesson that sticks.",
+      "yt": "D locrian sharp 2 scale alto saxophone"
+    },
+    {
+      "id": "altered", "family": "melodic_minor", "degree": 7,
+      "name": "Altered / Super Locrian",
+      "steps": "H W H W W W W",
+      "degrees": ["1","b2","b3","b4","b5","b6","b7"],
+      "chords": ["7alt","7#9b13","7b9#11"],
+      "tell": "Every note that can be altered, altered. Maximum tension on a dominant chord, dying to resolve.",
+      "use": "The V7 of a minor ii-V-i, and any 7alt chord. The single most useful 'modern' sound over a dominant.",
+      "tip": "Seven notes, all of them a half-step away from something in the target chord. That is literally why it sounds like it's about to explode into the next chord.",
+      "yt": "G altered scale alto saxophone"
+    },
+
+    {
+      "id": "harmonic_minor", "family": "harmonic_minor", "degree": 1,
+      "name": "Harmonic Minor",
+      "steps": "W H W W H W+ H",
+      "degrees": ["1","2","b3","4","5","b6","7"],
+      "chords": ["minMaj7","mMaj7"],
+      "tell": "Minor with a big augmented jump between the b6 and the 7. That jump is the 'exotic' sound.",
+      "use": "Minor key centres with a raised 7th, and as the parent of the Phrygian Dominant and harmonic major sounds.",
+      "tip": "That 1.5-step gap between b6 and 7 is what gives it the Middle-Eastern / flamenco flavour.",
+      "yt": "A harmonic minor scale alto saxophone"
+    },
+    {
+      "id": "phrygian_dominant", "family": "harmonic_minor", "degree": 5,
+      "name": "Phrygian Dominant / Spanish Phrygian",
+      "steps": "H W+ H W H W W",
+      "degrees": ["1","b2","3","4","5","b6","b7"],
+      "chords": ["7b9","7b9b13","7b13"],
+      "tell": "The flamenco chord scale. Dominant 7 with a b2, b6 and b7 - pure Spain.",
+      "use": "V7b9 resolving to a minor chord. Instant 'Black Orpheus', 'Spain', 'Nardis' flavour.",
+      "tip": "The b2 falls to the 1 and the 3 is right there - the b2-1 and 3-b2 moves are the whole language.",
+      "yt": "E phrygian dominant scale alto saxophone"
+    },
+    {
+      "id": "harmonic_major", "family": "harmonic_minor", "degree": 6,
+      "name": "Harmonic Major",
+      "steps": "W W H W H W+ H",
+      "degrees": ["1","2","3","4","5","b6","7"],
+      "chords": ["maj7","mMaj7"],
+      "tell": "Major with a flattened 6th. It is to major what harmonic minor is to minor.",
+      "use": "Learn Jazz Standards flags this for What Is This Thing Called Love - a minor ii-V that resolves to a MAJOR 7th chord. That IVm6 / b6-maj7 sound is harmonic major territory.",
+      "tip": "Rare but instantly recognisable. The b6 to 5 appoggiatura over a major chord is the giveaway.",
+      "yt": "C harmonic major scale alto saxophone"
+    },
+
+    {
+      "id": "whole_tone", "family": "symmetric", "degree": 0,
+      "name": "Whole Tone",
+      "steps": "W W W W W W",
+      "degrees": ["1","2","3","#4","#5","b7"],
+      "chords": ["7#5","aug7","7+"],
+      "tell": "Six notes, every step the same size. No home, all floating - a cartoon 'falling' sound.",
+      "use": "Dominant 7#5 chords, and as a quick splash of colour over any dominant.",
+      "tip": "Only two whole-tone scales exist (they repeat every whole step), so there is very little to learn - and it sounds impressive.",
+      "yt": "whole tone scale alto saxophone"
+    },
+    {
+      "id": "diminished_wh", "family": "symmetric", "degree": 0,
+      "name": "Diminished (Whole-Half)",
+      "steps": "W H W H W H W H",
+      "degrees": ["1","2","b3","4","b5","b6","6","b7"],
+      "chords": ["7b9","dim7","7b9b13"],
+      "tell": "Eight notes in repeating whole-half steps. Symmetrical, so it repeats every minor 3rd.",
+      "use": "Dominant 7b9 chords. The classic 'take the train' sound leading into the next chord.",
+      "tip": "Because it repeats every minor 3rd you only need THREE diminished scales to cover all 12 keys. Learn the shapes, not the keys.",
+      "yt": "diminished whole half scale alto saxophone"
+    },
+    {
+      "id": "diminished_hw", "family": "symmetric", "degree": 0,
+      "name": "Diminished (Half-Whole) / Dominant Diminished",
+      "steps": "H W H W H W H W",
+      "degrees": ["1","b9","#9","3","#11","5","13","b7"],
+      "chords": ["7b9","7#9","7b9#11"],
+      "tell": "Same eight notes as whole-half, started a half-step lower. Over a dominant chord it spells out all the alterations at once.",
+      "use": "Dominant chords with a b9 or #9 - especially a V7b9 in a minor ii-V-i.",
+      "tip": "The killer feature: the top four notes are a major triad a tritone away from the root. Free upper-structure idea.",
+      "yt": "half whole diminished scale alto saxophone"
+    },
+
+    {
+      "id": "major_pentatonic", "family": "blues_pentatonic", "degree": 0,
+      "name": "Major Pentatonic",
+      "steps": "W W m3 W m3",
+      "degrees": ["1","2","3","5","6"],
+      "chords": ["maj7","maj6","7"],
+      "tell": "Five notes, no half steps - almost impossible to play something ugly.",
+      "use": "Major and dominant chords. A safe melodic starting point over the I chord of a blues.",
+      "tip": "Great for beginners because any order works. Use it to build confidence, then add the b3 and b5 for blues.",
+      "yt": "C major pentatonic alto saxophone"
+    },
+    {
+      "id": "minor_pentatonic", "family": "blues_pentatonic", "degree": 0,
+      "name": "Minor Pentatonic",
+      "steps": "m3 W W m3 W",
+      "degrees": ["1","b3","4","5","b7"],
+      "chords": ["min7","7"],
+      "tell": "The rock/blues backbone. Five notes that fit almost any chord if you place them right.",
+      "use": "Minor chords, and over dominant chords for a gritty sound. Doxy and the blues tunes are built for it.",
+      "tip": "Minor pentatonic a whole tone BELOW a major chord's root sounds great (Bb minor pentatonic over C7).",
+      "yt": "A minor pentatonic alto saxophone"
+    },
+    {
+      "id": "blues", "family": "blues_pentatonic", "degree": 0,
+      "name": "Blues Scale (minor pentatonic + b5)",
+      "steps": "m3 W H H m3 W",
+      "degrees": ["1","b3","4","b5","5","b7"],
+      "chords": ["7","min7","blues"],
+      "tell": "Minor pentatonic with the 'blue note' (b5) inserted. THAT note is why the blues sounds like the blues.",
+      "use": "Every blues, and most standards, used as a flavouring. Cold Duck Time uses blues scale on F7 and Bb7.",
+      "tip": "The b5 is a passing note, not a landing note. Play it on the way past, land on the 4 or 5. This one rule fixes most beginner blues solos.",
+      "yt": "blues scale alto saxophone"
+    },
+    {
+      "id": "bebop_dominant", "family": "bebop", "degree": 0,
+      "name": "Bebop Dominant / Bebop Mixolydian",
+      "steps": "W W H W W H H W",
+      "degrees": ["1","2","3","4","5","6","b7","7"],
+      "chords": ["7","dom7"],
+      "tell": "Mixolydian with a chromatic note inserted between the b7 and the root.",
+      "use": "Any dominant chord where you want that rolling, swinging eighth-note bebop line.",
+      "tip": "The added note exists purely so your scale has EIGHT notes - which means if you start on the beat you land on a chord tone on the next beat, every time. It solves a counting problem, not a harmony problem.",
+      "yt": "bebop dominant scale alto saxophone"
+    },
+    {
+      "id": "bebop_major", "family": "bebop", "degree": 0,
+      "name": "Bebop Major",
+      "steps": "W W H W H H W W",
+      "degrees": ["1","2","3","4","5","#5","6","7"],
+      "chords": ["maj7","maj6"],
+      "tell": "Major scale with a #5 tucked in between the 5 and the 6.",
+      "use": "Major 7 and major 6 chords, for long flowing eighth-note lines.",
+      "tip": "Same trick as bebop dominant - the extra note keeps chord tones on strong beats while you run eighth notes.",
+      "yt": "bebop major scale alto saxophone"
+    }
+  ]
+}

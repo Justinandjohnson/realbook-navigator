@@ -1,0 +1,28 @@
+# --- book scans (copyrighted, and far too large for git) ---
+Exercises/
+RealBook-All/
+RealBook-Eb/
+_hunt/
+
+# --- derived data from those books ---
+Library/library.db
+Library/text/
+Library/chordai/
+Library/harmony_ai/
+Library/notation_ai/
+Library/musicxml/
+Library/models/
+Library/_tmp/
+
+# --- generated renders and caches ---
+RealBook-App/cache/
+**/__pycache__/
+*.pyc
+
+# --- secrets and logs ---
+keys.json
+.env
+*.log
+realbook_health.log
+
+*.out

@@ -1,0 +1,88 @@
+{
+  "note": "The tunes most often called at jam sessions, tiered so a player new to jamming can learn them in priority order. Concert-pitch keys (what a pianist or guitarist reads). Compiled from common jam-session repertoire lists: Jazzadvice top standards, Joe Gransden's jam list, Paul Dietrich's essential tiers, Sam Blakelock's NYC jam list, Mark Rapp's top 10, jazzschool.co.uk, standardrepertoire.com and theTuningNote.com.",
+  "tiers": [
+    {
+      "name": "Tier 1 — The absolute core",
+      "blurb": "If you only learn sixteen tunes, learn these. They get called constantly, in every city, and a jam will usually start with one of them.",
+      "tunes": [
+        { "title": "Autumn Leaves", "key": "Gm / Bb" },
+        { "title": "All of Me", "key": "C" },
+        { "title": "All the Things You Are", "key": "Ab" },
+        { "title": "Take the A Train", "key": "C" },
+        { "title": "Blue Bossa", "key": "Cm" },
+        { "title": "Satin Doll", "key": "C" },
+        { "title": "Fly Me to the Moon", "key": "C" },
+        { "title": "There Will Never Be Another You", "key": "Eb" },
+        { "title": "Have You Met Miss Jones", "key": "F" },
+        { "title": "Straight, No Chaser", "key": "F (blues)" },
+        { "title": "Billie's Bounce", "key": "F (blues)" },
+        { "title": "Now's the Time", "key": "F (blues)" },
+        { "title": "C Jam Blues", "key": "C (blues)" },
+        { "title": "So What", "key": "Dm" },
+        { "title": "Summertime", "key": "Am" },
+        { "title": "The Girl from Ipanema", "key": "F" }
+      ]
+    },
+    {
+      "name": "Tier 2 — Very common",
+      "blurb": "Called regularly. Learn these once the core sixteen are comfortable.",
+      "tunes": [
+        { "title": "On Green Dolphin Street", "key": "Eb" },
+        { "title": "It Could Happen to You", "key": "Eb" },
+        { "title": "Softly, as in a Morning Sunrise", "key": "Cm" },
+        { "title": "Alone Together", "key": "Dm" },
+        { "title": "Body and Soul", "key": "Db / Eb" },
+        { "title": "Days of Wine and Roses", "key": "F" },
+        { "title": "There Is No Greater Love", "key": "Bb" },
+        { "title": "Beautiful Love", "key": "Dm" },
+        { "title": "Doxy", "key": "Bb" },
+        { "title": "Four", "key": "Eb" },
+        { "title": "Oleo", "key": "Bb" },
+        { "title": "Solar", "key": "Cm" },
+        { "title": "Mr. P.C.", "key": "Cm" },
+        { "title": "Freddie Freeloader", "key": "Bb" },
+        { "title": "Maiden Voyage", "key": "Dm" },
+        { "title": "Cantaloupe Island", "key": "Fm" },
+        { "title": "Watermelon Man", "key": "Fm" },
+        { "title": "Recorda Me", "key": "Am" },
+        { "title": "Song for My Father", "key": "Fm" },
+        { "title": "St. Thomas", "key": "C" },
+        { "title": "Corcovado", "key": "Am" },
+        { "title": "How High the Moon", "key": "G" },
+        { "title": "Just Friends", "key": "F" },
+        { "title": "Misty", "key": "Eb" }
+      ]
+    },
+    {
+      "name": "Tier 3 — Great to know",
+      "blurb": "Turn up often enough and you'll want these too. Many are jam favourites at more advanced sessions.",
+      "tunes": [
+        { "title": "Stella by Starlight", "key": "Bbm" },
+        { "title": "My Funny Valentine", "key": "Cm" },
+        { "title": "In a Sentimental Mood", "key": "F" },
+        { "title": "Perdido", "key": "Bb" },
+        { "title": "Night and Day", "key": "Eb" },
+        { "title": "Cherokee", "key": "Bb" },
+        { "title": "I'll Remember April", "key": "G" },
+        { "title": "Yesterdays", "key": "Dm" },
+        { "title": "Tune Up", "key": "D" },
+        { "title": "Confirmation", "key": "F" },
+        { "title": "Donna Lee", "key": "Ab" },
+        { "title": "All Blues", "key": "G" },
+        { "title": "Nica's Dream", "key": "Bbm" },
+        { "title": "Wave", "key": "D" },
+        { "title": "Work Song", "key": "Fm" },
+        { "title": "Moanin'", "key": "Fm" },
+        { "title": "Mercy, Mercy, Mercy", "key": "Bb" },
+        { "title": "The Sidewinder", "key": "Fm" },
+        { "title": "Cold Duck Time", "key": "Ab" },
+        { "title": "Nardis", "key": "Em" },
+        { "title": "Black Orpheus", "key": "Am" },
+        { "title": "Night in Tunisia", "key": "Fm" },
+        { "title": "Footprints", "key": "Cm" },
+        { "title": "Impressions", "key": "Dm" },
+        { "title": "Rhythm-a-ning", "key": "Bb" }
+      ]
+    }
+  ]
+}

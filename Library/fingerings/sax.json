@@ -1,0 +1,568 @@
+{
+  "instrument": "saxophone",
+  "label": "Saxophone (written pitch — alto/tenor/baritone share these fingerings)",
+  "range": {
+    "low": "Bb3",
+    "high": "F6"
+  },
+  "source": {
+    "chart": "static/fingering/sax_chart_3x.png (Wikimedia 'Basic Fingerings for the Saxophone')",
+    "convention": "Filled/black glyphs in the chart = pressed (closed); hollow outlines = open (not pressed)."
+  },
+  "keys": {
+    "OCT": {
+      "side": "T",
+      "name": "Octave (thumb) key",
+      "desc": "Left thumb key; the octave vent. Pressed for the 2nd/3rd octave."
+    },
+    "L1": {
+      "side": "L",
+      "name": "Left hand 1 (index)",
+      "desc": "Left index main key (upper tone hole)."
+    },
+    "L2": {
+      "side": "L",
+      "name": "Left hand 2 (middle)",
+      "desc": "Left middle main key."
+    },
+    "L3": {
+      "side": "L",
+      "name": "Left hand 3 (ring)",
+      "desc": "Left ring main key (lower left tone hole)."
+    },
+    "G#": {
+      "side": "L",
+      "name": "G# (left pinky)",
+      "desc": "Left little-finger G# key (top of the left pinky table)."
+    },
+    "C#": {
+      "side": "L",
+      "name": "low C# (left pinky)",
+      "desc": "Left little-finger low C# key."
+    },
+    "B": {
+      "side": "L",
+      "name": "low B (left pinky)",
+      "desc": "Left little-finger low B key."
+    },
+    "Bb": {
+      "side": "L",
+      "name": "low Bb (left pinky)",
+      "desc": "Left little-finger low Bb key (bottom of the left pinky table)."
+    },
+    "pD": {
+      "side": "P",
+      "name": "D palm key",
+      "desc": "Left palm key D (outermost)."
+    },
+    "pEb": {
+      "side": "P",
+      "name": "Eb palm key",
+      "desc": "Left palm key Eb (topmost)."
+    },
+    "pF": {
+      "side": "P",
+      "name": "F palm key",
+      "desc": "Left palm key F (lower)."
+    },
+    "R1": {
+      "side": "R",
+      "name": "Right hand 1 (index)",
+      "desc": "Right index main key (upper right tone hole)."
+    },
+    "R2": {
+      "side": "R",
+      "name": "Right hand 2 (middle)",
+      "desc": "Right middle main key."
+    },
+    "R3": {
+      "side": "R",
+      "name": "Right hand 3 (ring)",
+      "desc": "Right ring main key (lower right tone hole)."
+    },
+    "Eb": {
+      "side": "R",
+      "name": "low Eb (right pinky)",
+      "desc": "Right little-finger low Eb key (upper right pinky key)."
+    },
+    "C": {
+      "side": "R",
+      "name": "low C (right pinky)",
+      "desc": "Right little-finger low C key (lower right pinky key)."
+    },
+    "bis": {
+      "side": "L",
+      "name": "bis Bb key",
+      "desc": "Small Bb key between the left index and middle main keys."
+    },
+    "sideBb": {
+      "side": "R",
+      "name": "side Bb key",
+      "desc": "Lower right-hand side key."
+    },
+    "sideC": {
+      "side": "R",
+      "name": "side C key",
+      "desc": "Middle right-hand side key."
+    },
+    "sideE": {
+      "side": "R",
+      "name": "E side key",
+      "desc": "Upper right-hand side key."
+    },
+    "sideF#": {
+      "side": "R",
+      "name": "high F# key",
+      "desc": "Fourth right-hand side key (high F#)."
+    }
+  },
+  "notes": {
+    "Bb3": {
+      "name": "Bb3",
+      "octave": 3,
+      "letter": "B",
+      "accidental": "b",
+      "label": "B♭3",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "R2",
+        "R3",
+        "Bb"
+      ]
+    },
+    "B3": {
+      "name": "B3",
+      "octave": 3,
+      "letter": "B",
+      "accidental": "",
+      "label": "B3",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "R2",
+        "R3",
+        "B"
+      ]
+    },
+    "C4": {
+      "name": "C4",
+      "octave": 4,
+      "letter": "C",
+      "accidental": "",
+      "label": "C4",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "R2",
+        "R3",
+        "C"
+      ]
+    },
+    "C#4": {
+      "name": "C#4",
+      "octave": 4,
+      "letter": "C",
+      "accidental": "#",
+      "label": "C♯4",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "R2",
+        "R3"
+      ]
+    },
+    "D4": {
+      "name": "D4",
+      "octave": 4,
+      "letter": "D",
+      "accidental": "",
+      "label": "D4",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "R2"
+      ]
+    },
+    "Eb4": {
+      "name": "Eb4",
+      "octave": 4,
+      "letter": "E",
+      "accidental": "b",
+      "label": "E♭4",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "R2",
+        "Eb"
+      ]
+    },
+    "E4": {
+      "name": "E4",
+      "octave": 4,
+      "letter": "E",
+      "accidental": "",
+      "label": "E4",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1"
+      ]
+    },
+    "F4": {
+      "name": "F4",
+      "octave": 4,
+      "letter": "F",
+      "accidental": "",
+      "label": "F4",
+      "keys": [
+        "L1",
+        "L2",
+        "L3"
+      ]
+    },
+    "F#4": {
+      "name": "F#4",
+      "octave": 4,
+      "letter": "F",
+      "accidental": "#",
+      "label": "F♯4",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R2"
+      ]
+    },
+    "G4": {
+      "name": "G4",
+      "octave": 4,
+      "letter": "G",
+      "accidental": "",
+      "label": "G4",
+      "keys": [
+        "L1",
+        "L2"
+      ]
+    },
+    "G#4": {
+      "name": "G#4",
+      "octave": 4,
+      "letter": "G",
+      "accidental": "#",
+      "label": "G♯4",
+      "keys": [
+        "L1",
+        "L2",
+        "G#"
+      ]
+    },
+    "A4": {
+      "name": "A4",
+      "octave": 4,
+      "letter": "A",
+      "accidental": "",
+      "label": "A4",
+      "keys": [
+        "L1"
+      ]
+    },
+    "Bb4": {
+      "name": "Bb4",
+      "octave": 4,
+      "letter": "B",
+      "accidental": "b",
+      "label": "B♭4",
+      "keys": [
+        "L1",
+        "R1"
+      ],
+      "alternates": [
+        {
+          "label": "bis Bb",
+          "keys": [
+            "L1",
+            "bis"
+          ]
+        },
+        {
+          "label": "side Bb",
+          "keys": [
+            "L1",
+            "sideBb"
+          ]
+        }
+      ]
+    },
+    "B4": {
+      "name": "B4",
+      "octave": 4,
+      "letter": "B",
+      "accidental": "",
+      "label": "B4",
+      "keys": []
+    },
+    "C5": {
+      "name": "C5",
+      "octave": 5,
+      "letter": "C",
+      "accidental": "",
+      "label": "C5",
+      "keys": [
+        "L1",
+        "L2"
+      ]
+    },
+    "C#5": {
+      "name": "C#5",
+      "octave": 5,
+      "letter": "C",
+      "accidental": "#",
+      "label": "C♯5",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "R2",
+        "R3"
+      ]
+    },
+    "D5": {
+      "name": "D5",
+      "octave": 5,
+      "letter": "D",
+      "accidental": "",
+      "label": "D5",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "R2",
+        "OCT"
+      ]
+    },
+    "Eb5": {
+      "name": "Eb5",
+      "octave": 5,
+      "letter": "E",
+      "accidental": "b",
+      "label": "E♭5",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "R2",
+        "Eb",
+        "OCT"
+      ]
+    },
+    "E5": {
+      "name": "E5",
+      "octave": 5,
+      "letter": "E",
+      "accidental": "",
+      "label": "E5",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "OCT"
+      ]
+    },
+    "F5": {
+      "name": "F5",
+      "octave": 5,
+      "letter": "F",
+      "accidental": "",
+      "label": "F5",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "OCT"
+      ]
+    },
+    "F#5": {
+      "name": "F#5",
+      "octave": 5,
+      "letter": "F",
+      "accidental": "#",
+      "label": "F♯5",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R2",
+        "OCT"
+      ]
+    },
+    "G5": {
+      "name": "G5",
+      "octave": 5,
+      "letter": "G",
+      "accidental": "",
+      "label": "G5",
+      "keys": [
+        "L1",
+        "L2",
+        "OCT"
+      ]
+    },
+    "G#5": {
+      "name": "G#5",
+      "octave": 5,
+      "letter": "G",
+      "accidental": "#",
+      "label": "G♯5",
+      "keys": [
+        "L1",
+        "L2",
+        "G#",
+        "OCT"
+      ]
+    },
+    "A5": {
+      "name": "A5",
+      "octave": 5,
+      "letter": "A",
+      "accidental": "",
+      "label": "A5",
+      "keys": [
+        "L1",
+        "OCT"
+      ]
+    },
+    "Bb5": {
+      "name": "Bb5",
+      "octave": 5,
+      "letter": "B",
+      "accidental": "b",
+      "label": "B♭5",
+      "keys": [
+        "L1",
+        "R1",
+        "OCT"
+      ]
+    },
+    "B5": {
+      "name": "B5",
+      "octave": 5,
+      "letter": "B",
+      "accidental": "",
+      "label": "B5",
+      "keys": [
+        "OCT"
+      ]
+    },
+    "C6": {
+      "name": "C6",
+      "octave": 6,
+      "letter": "C",
+      "accidental": "",
+      "label": "C6",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "R2",
+        "R3",
+        "C",
+        "OCT"
+      ]
+    },
+    "C#6": {
+      "name": "C#6",
+      "octave": 6,
+      "letter": "C",
+      "accidental": "#",
+      "label": "C♯6",
+      "keys": [
+        "L1",
+        "L2",
+        "L3",
+        "R1",
+        "R2",
+        "R3",
+        "OCT"
+      ]
+    },
+    "D6": {
+      "name": "D6",
+      "octave": 6,
+      "letter": "D",
+      "accidental": "",
+      "label": "D6",
+      "keys": [
+        "pD",
+        "OCT"
+      ]
+    },
+    "Eb6": {
+      "name": "Eb6",
+      "octave": 6,
+      "letter": "E",
+      "accidental": "b",
+      "label": "E♭6",
+      "keys": [
+        "pD",
+        "pEb",
+        "OCT"
+      ]
+    },
+    "E6": {
+      "name": "E6",
+      "octave": 6,
+      "letter": "E",
+      "accidental": "",
+      "label": "E6",
+      "keys": [
+        "pEb",
+        "sideE",
+        "OCT"
+      ]
+    },
+    "F6": {
+      "name": "F6",
+      "octave": 6,
+      "letter": "F",
+      "accidental": "",
+      "label": "F6",
+      "keys": [
+        "pF",
+        "sideE",
+        "OCT"
+      ]
+    },
+    "F#6": {
+      "name": "F#6",
+      "octave": 6,
+      "letter": "F",
+      "accidental": "#",
+      "label": "F♯6",
+      "keys": [
+        "pF",
+        "sideE",
+        "sideF#",
+        "OCT"
+      ]
+    }
+  }
+}
