@@ -4197,6 +4197,9 @@ window.Grid = Grid;
   const LETTERS = [['A','A'],['B','B'],['C','C'],['D','D'],['i','Intro'],['V','Verse'],['','clear']];
   const FORMATS = [['irealb','irealb:// URL'],['midi','MIDI'],['musicxml','MusicXML'],
                    ['setlist','Setlist text'],['audio','Band audio']];
+  // The MIDI export can write one player's part instead of the whole chart.
+  const PARTS = [['', 'the whole chart'], ['sax', 'my part (sax)'], ['bass', 'the bass'], ['piano', 'the piano']];
+  let partChoice = '';
 
   let chart = null, key = '', busy = false, sel = { bar: 0, cell: -1 }, lastUrl = '', lastError = '', loading = null;
 
@@ -4361,6 +4364,14 @@ window.Grid = Grid;
         '<h3>Export</h3>' +
         '<div class="row">' + FORMATS.map(([f, label]) =>
           '<button data-export="' + f + '">' + esc(label) + '</button>').join('') + '</div>' +
+        // The MIDI export can write one player's part instead of the whole
+        // chart: a single track of the changes in the player's own key, with
+        // no count-in, so it drops into another program ready to play over.
+        '<div class="row"><label class="cap">Your part <select id="ed-part">' +
+          PARTS.map(([v, label]) => '<option value="' + v + '">' + esc(label) + '</option>').join('') +
+          '</select></label><button id="ed-part-go">Export my part (MIDI)</button></div>' +
+        '<div class="cap" id="ed-partnote">A chart carries changes, not a melody, ' +
+          'so this is the tune\u2019s changes as one track in your own key \u2014 ready to load and play over.</div>' +
         '<div class="cap" id="ed-url"></div>' +
         '<div id="ed-status"></div>' +
         '<p class="ed-legend">Chord symbols are the format\u2019s own: a root, an optional quality ' +
@@ -4498,7 +4509,16 @@ window.Grid = Grid;
       })();
     });
 
-    pane.querySelectorAll('[data-export]').forEach(b2 => b2.addEventListener('click', () => exportAs(b2.dataset.export)));
+    pane.querySelectorAll('[data-export]').forEach(b2 => b2.addEventListener('click', () => {
+      partChoice = '';                       // a plain format writes the whole chart
+      exportAs(b2.dataset.export);
+    }));
+    // The part export: one player's part of the MIDI, in their own key.
+    const partGo = el('ed-part-go');
+    if (partGo) partGo.addEventListener('click', () => {
+      partChoice = (el('ed-part') || {}).value || '';
+      exportAs('midi');
+    });
 
     pane.querySelectorAll('.ed-cell').forEach(cell => cell.addEventListener('click', function(){
       selectCell(Number(cell.dataset.bar), Number(cell.dataset.cell));
@@ -4538,7 +4558,9 @@ window.Grid = Grid;
     try {
       const r = await fetch('/api/chart/export/' + fmt, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chart: chart }),
+        body: JSON.stringify(partChoice
+          ? { chart: chart, part: partChoice, instrument: 'C' }
+          : { chart: chart }),
       });
       if (!r.ok){
         const d = await r.json().catch(() => ({}));

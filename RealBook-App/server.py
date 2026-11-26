@@ -3686,7 +3686,12 @@ async def api_chart_export(fmt: str, request: Request):
             charts = body.get("charts")
             blob = _chart_export_fn(fmt, body.get("chart"), charts=charts)
         else:
-            blob = _chart_export_fn(fmt, body.get("chart"))
+            # A part names one player's part of the MIDI export - their own
+            # written key, a single track - so a horn player can load their
+            # changes rather than the whole band. The other formats ignore both.
+            blob = _chart_export_fn(fmt, body.get("chart"),
+                                    part=body.get("part"),
+                                    instrument=body.get("instrument"))
     except _chart_model.ChartError as e:
         raise HTTPException(400, str(e))
     stem = (_chart_model.from_json(body.get("chart"))["title"] or "chart"

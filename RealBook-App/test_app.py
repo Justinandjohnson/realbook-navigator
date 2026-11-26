@@ -1820,6 +1820,150 @@ check("an empty chart is refused plainly",
 _r = c.post("/api/chart/export/midi", json={"chart": {**_ch, "bars": "not a list"}})
 check("a chart whose bars are not a list is refused", _r.status_code == 400)
 
+# --------------------------------------------------------- one player's part (MIDI)
+# A horn player loads their own part into another program, not the whole band: the
+# tune's CHANGES, in their own written key, on one track, with no count-in to listen
+# through. A chart carries no melody, so the part is the changes - say so rather than
+# implying a transcribed solo.
+import struct as _struct  # noqa: E402  (already imported above; harmless rebinding)
+
+
+def _smf_tracks(blob):
+    """(format, track count, division, [track bytes]) from a Standard MIDI File."""
+    _fmt, _ntrks, _div = _struct.unpack(">HHH", blob[8:14])
+    out, i = [], 14
+    for _k in range(_ntrks):
+        if blob[i:i + 4] != b"MTrk":
+            raise ValueError("no MTrk at %d" % i)
+        _ln = _struct.unpack(">I", blob[i + 4:i + 8])[0]
+        out.append(blob[i + 8:i + 8 + _ln])
+        i += 8 + _ln
+    return _fmt, _ntrks, _div, out
+
+
+def _smf_events(track):
+    """(key signatures, markers, note-on pitches, program changes) from one track."""
+    keys, marks, notes, progs = [], [], [], []
+    i, n, status = 0, len(track), None
+    while i < n:
+        while i < n and track[i] & 0x80:      # delta-time VLQ
+            i += 1
+        i += 1
+        if i >= n:
+            break
+        b = track[i]
+        if b == 0xFF:                          # meta
+            i += 1
+            mt = track[i]
+            i += 1
+            ln = 0
+            while True:
+                cc = track[i]
+                i += 1
+                ln = (ln << 7) | (cc & 0x7F)
+                if not (cc & 0x80):
+                    break
+            data = track[i:i + ln]
+            i += ln
+            if mt == 0x59:
+                keys.append(list(data))
+            elif mt == 0x06:
+                marks.append(data.decode("utf-8", "replace"))
+        elif b in (0xF0, 0xF7):                # sysex
+            i += 1
+            ln = 0
+            while True:
+                cc = track[i]
+                i += 1
+                ln = (ln << 7) | (cc & 0x7F)
+                if not (cc & 0x80):
+                    break
+            i += ln
+        else:
+            if b & 0x80:
+                status = b
+                i += 1
+            hi = status & 0xF0
+            if hi in (0xC0, 0xD0):
+                if hi == 0xC0:
+                    progs.append(track[i])
+                i += 1
+            else:
+                if hi == 0x90 and track[i + 1] > 0:
+                    notes.append(track[i])
+                i += 2
+    return keys, marks, notes, progs
+
+
+from chartexport import theory as _theory  # noqa: E402
+from chartexport import model as _cmodel  # noqa: E402
+check("the exporter's instrument table is the server's own",
+      _theory.INSTRUMENT_INTERVAL == server._INSTRUMENT_INTERVAL,
+      f"{sorted(_theory.INSTRUMENT_INTERVAL)}")
+
+_r = c.post("/api/chart/export/midi", json={"chart": _ch})
+check("with no part the whole chart still writes four tracks",
+      _r.status_code == 200 and _smf_tracks(_r.content)[1] == 4,
+      f"{_smf_tracks(_r.content)[1]} tracks")
+
+_move = _theory.INSTRUMENT_INTERVAL["C"]
+_written_key = _theory.shift_symbol(_ch["key"], *_move)
+_want_fifths = _theory.fifths(_written_key, _ch["minor"]) & 0xFF
+_want_marker = _cmodel.canonical_chord(
+    _theory.shift_symbol(_ch["bars"][0]["cells"][0]["chord"], *_move))
+_want_cells = sum(len(b["cells"]) for b in _ch["bars"])
+
+_part = c.post("/api/chart/export/midi",
+               json={"chart": _ch, "part": "sax", "instrument": "C"})
+check("the sax part exports as its own file",
+      _part.status_code == 200 and _part.content[:4] == b"MThd"
+      and _ch["title"] in _part.headers.get("content-disposition", "")
+      and _part.headers.get("content-disposition", "").endswith('.mid"'),
+      _part.headers.get("content-disposition", ""))
+if _part.status_code == 200:
+    _pf, _pn, _pdiv, _ptracks = _smf_tracks(_part.content)
+    _pkeys, _pmarks, _pnotes, _pprogs = _smf_events(_ptracks[1])
+    _ckeys, _cmarks, _cnotes, _cprogs = _smf_events(_ptracks[0])
+    check("a part is a conductor plus exactly one musical track",
+          _pf == 1 and _pn == 2 and _pdiv == 480, f"fmt={_pf} tracks={_pn} div={_pdiv}")
+    check("only the part's track carries notes", len(_pnotes) > 0 and not _cnotes,
+          f"{len(_pnotes)} notes on the part track")
+    check("the part's program is the horn, not the click channel", _pprogs == [65],
+          f"programs {_pprogs}")
+    check("every bar says which change it is",
+          len(_pmarks) == _want_cells and _pmarks[0] == _want_marker,
+          f"{len(_pmarks)} markers, first {_pmarks[:1]} want {_want_marker!r}")
+    check("the conductor carries the part's own key signature",
+          bool(_ckeys) and _ckeys[0][0] == _want_fifths,
+          f"{_ckeys} want fifths {_want_fifths}")
+
+    _eb = c.post("/api/chart/export/midi",
+                 json={"chart": _ch, "part": "sax", "instrument": "Eb"})
+    _ebt = _smf_tracks(_eb.content)[3] if _eb.status_code == 200 else []
+    _ebkeys, _ebmarks, _ebnotes, _ebprog = _smf_events(_ebt[1]) if _ebt else ([], [], [], [])
+    _ck, _, _, _ = _smf_events(_ebt[0]) if _ebt else ([], [], [], [])
+    _eb_fifths = _theory.fifths(
+        _theory.shift_symbol(_ch["key"], *_theory.INSTRUMENT_INTERVAL["Eb"]),
+        _ch["minor"]) & 0xFF
+    check("an E flat horn reads its own key, not concert",
+          _eb.status_code == 200 and bool(_ck) and _ck[0][0] == _eb_fifths
+          and _eb_fifths != _want_fifths,
+          f"{_ck} want fifths {_eb_fifths}")
+    check("the markers are the written symbols",
+          bool(_ebmarks) and _ebmarks[0] != _pmarks[0], f"{_ebmarks[:2]} vs {_pmarks[:2]}")
+    check("every note moved up by the instrument's own interval",
+          len(_ebnotes) == len(_pnotes) and bool(_pnotes)
+          and all(e - c == 9 for e, c in zip(_ebnotes, _pnotes)),
+          f"{_pnotes} -> {_ebnotes}")
+
+check("a part this app does not write is refused in one sentence",
+      c.post("/api/chart/export/midi", json={"chart": _ch, "part": "flute"}).status_code == 400
+      and "sax" in c.post("/api/chart/export/midi",
+                          json={"chart": _ch, "part": "flute"}).json()["detail"])
+check("an instrument this app does not write for is refused in one sentence",
+      c.post("/api/chart/export/midi",
+             json={"chart": _ch, "part": "sax", "instrument": "Zz"}).status_code == 400)
+
 # ------------------------------------------------ the band track, present and absent
 _band = _Path(str(server._BAND))
 _band.mkdir(parents=True, exist_ok=True)

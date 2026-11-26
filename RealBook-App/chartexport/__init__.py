@@ -30,13 +30,18 @@ FILE_EXT = {"irealb": "irealb.txt", "midi": "mid", "musicxml": "musicxml",
             "setlist": "txt"}
 
 
-def export(fmt, chart, charts=None):
-    """The bytes for one format. ``charts`` (a list) is for the setlist only."""
+def export(fmt, chart, charts=None, part=None, instrument=None):
+    """The bytes for one format.
+
+    ``charts`` (a list) is for the setlist only. ``part`` and ``instrument``
+    are for the MIDI export: naming a part writes that one player's part, in
+    their own written key, on a single track rather than the whole band.
+    """
     fmt = str(fmt or "").strip().lower()
     if fmt == "irealb":
         return to_irealb(chart).encode("utf-8")
     if fmt == "midi":
-        return to_midi(chart)
+        return to_midi(chart, part=part, instrument=instrument)
     if fmt == "musicxml":
         return to_musicxml(chart).encode("utf-8")
     if fmt == "setlist":
