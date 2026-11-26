@@ -4,9 +4,11 @@ import os
 import sys
 import time
 
-# Test the copy of the app this file lives in, not a fixed path, so a worktree
-# checkout is tested rather than the main tree.
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Import the service that sits BESIDE this test file, not a fixed checkout path,
+# so the suite runs in a worktree as well as in the main tree.
+from pathlib import Path as _Path
+
+sys.path.insert(0, str(_Path(__file__).resolve().parent))
 from fastapi.testclient import TestClient  # noqa: E402
 
 import server  # noqa: E402
@@ -520,7 +522,7 @@ else:
 # The app ships no recordings; the player brings their own. One file per tune,
 # served back with byte ranges so an <audio> element can seek and loop inside it.
 import pathlib as _pl
-AUDIO_DIR = _pl.Path(__file__).resolve().parent / "audio"
+AUDIO_DIR = _pl.Path(server._AUDIO)
 TUNE = "zzz-selftest"
 c.delete(f"/api/audio/{TUNE}")             # start clean whatever a run left behind
 r = c.get(f"/api/audio/{TUNE}")
@@ -566,6 +568,163 @@ r = c.get(f"/api/audio/{TUNE}")
 check("the forgotten recording is gone", r.json().get("present") is False)
 check("the audio folder is left clean",
       not list(AUDIO_DIR.glob(TUNE + ".*")))
+
+# ------------------------------------------------------- your solo (record -> notes)
+# A synthesised monophonic horn line (no real horn is available on this machine)
+# goes through the whole pipeline: WAV -> Basic Pitch (ONNX) -> quantise -> MusicXML.
+# The note sequence is known, so it is checked against it.
+import json as _json  # noqa: E402
+import xml.etree.ElementTree as _ET  # noqa: E402
+
+sys.path.insert(0, str(_Path(__file__).resolve().parent / "eval"))
+try:
+    import solo_test_signal as _sig  # noqa: E402
+    _wavpath = _Path(str(server._SOLO)) / "_selftest_solo.wav"
+    _sig.write_wav(_wavpath)
+    WAV = _wavpath.read_bytes()
+    EXPECT = _sig.expected_names()
+    EXPECT_MIDI = _sig.expected_midis()
+    HAVE_SIG = True
+except Exception as _e:
+    WAV = b""
+    EXPECT = []
+    EXPECT_MIDI = []
+    HAVE_SIG = False
+    print(f"  (could not build the test signal: {_e})")
+
+check("the Basic Pitch model is vendored and small",
+      (server.APP / "solo" / "nmp.onnx").stat().st_size == 230444,
+      f"{(server.APP / 'solo' / 'nmp.onnx').stat().st_size} bytes")
+check("the model is Apache-2.0 (Spotify)",
+      "Apache License" in (server.APP / "solo" / "LICENSE").read_text()
+      and "Copyright 2022 Spotify AB" in (server.APP / "solo" / "LICENSE").read_text())
+check("the solo transcriber is available", server._solo_available() is True)
+
+
+def _solo(meta, wav=None):
+    body = WAV if wav is None else wav
+    r = c.post("/api/solo/start", content=body,
+               headers={"X-Solo-Meta": _json.dumps(meta)})
+    if r.status_code != 200:
+        return r, None
+    jid = r.json()["id"]
+    for _ in range(400):
+        s = c.get(f"/api/solo/status/{jid}").json()
+        if s.get("state") in ("done", "error"):
+            break
+        time.sleep(0.02)
+    return r, (s, c.get(f"/api/solo/result/{jid}").json())
+
+
+_BASE = {"tune": "SOLO SELFTEST", "instrument": "C", "book": "rb1", "page": 56,
+         "tempo": 120, "beats": 4, "mode": "time", "key": "Bb"}
+r, done = _solo(_BASE)
+check("a solo take is accepted and queued", r.status_code == 200 and r.json().get("id"),
+      r.json().get("url") if r.status_code == 200 else r.text[:80])
+if done:
+    _st, _res = done
+    check("the solo is transcribed to the played notes",
+          _st.get("state") == "done" and [n["midi"] for n in _res["notes"]] == [m for m in EXPECT_MIDI],
+          f"{_res.get('count')} notes: {' '.join(n['name'] for n in _res['notes'])}")
+    check("the notes are spelled in the tune's key",
+          _res.get("written_key") == "Bb major" and _res.get("fifths") == -2,
+          f"{_res.get('written_key')} fifths={_res.get('fifths')}")
+    check("the result names the model and its licence",
+          _res.get("model", {}).get("license") == "Apache-2.0"
+          and "Basic Pitch" in _res.get("model", {}).get("name", ""),
+          _res.get("model", {}).get("name"))
+    _xml = c.get(f"/api/solo/chart/{r.json()['id']}")
+    check("the solo is notated as MusicXML",
+          _xml.status_code == 200 and "<score-partwise" in _xml.text
+          and _xml.headers.get("content-type", "").startswith("application/vnd.recordare"),
+          f"{len(_xml.text)} bytes")
+    try:
+        _root = _ET.fromstring(_xml.text)
+        _pitched = [n for n in _root.findall(".//part/measure/note") if n.find("pitch") is not None]
+        _measures = _root.findall(".//part/measure")
+        _sums_ok = all(
+            sum(int(x.findtext("duration") or 0) for x in m.findall("note")) == 96
+            for m in _measures)
+        check("the notation parses and every measure is complete",
+              len(_pitched) >= len(EXPECT) and _sums_ok,
+              f"{len(_measures)} measures, {len(_pitched)} pitched notes (ties make more heads than notes)")
+        check("a note held across a barline is tied, not cut",
+              any(n.find("tie") is not None for n in _pitched)
+              and len(_root.findall('.//note/tie[@type="start"]')) == len(_root.findall('.//note/tie[@type="stop"]')),
+              f"{len(_root.findall('.//note/tie[@type=\"start\"]'))} ties")
+    except Exception as _e:
+        check("the notation parses and every measure is complete", False, str(_e))
+    _rng = c.get(f"/api/solo/audio/{r.json()['id']}", headers={"Range": "bytes=0-99"})
+    check("the recording plays back with byte ranges",
+          _rng.status_code == 206 and len(_rng.content) == 100,
+          _rng.headers.get("content-range"))
+    check("the transcriber reports a monophonic line, never overlapping notes",
+          all(_res["notes"][i]["start"] + _res["notes"][i]["ticks"] <= _res["notes"][i + 1]["start"]
+              for i in range(len(_res["notes"]) - 1)))
+else:
+    check("a solo take is accepted and queued", False, "no result")
+
+# Transposition: the same take written for an E flat instrument moves up a major 6th.
+r, done = _solo({**_BASE, "instrument": "Eb", "key": "G"})
+if done and done[0].get("state") == "done":
+    _res = done[1]
+    _concert = [n["midi"] for n in done[1]["notes"]]
+    check("a transposing instrument reads the solo in its own key",
+          _res.get("written_key") == "G major"
+          and [n["name"] for n in _res["notes"]] == ["D5", "E5", "G5", "A5", "B5", "A5", "G5", "E5", "D5"],
+          f"{_res.get('written_key')}: {' '.join(n['name'] for n in _res['notes'])}")
+else:
+    check("a transposing instrument reads the solo in its own key", False, "no result")
+
+# Free time keeps the played rhythm and says so.
+r, done = _solo({**_BASE, "mode": "free"})
+if done and done[0].get("state") == "done":
+    _xml = c.get(f"/api/solo/chart/{r.json()['id']}").text
+    check("free time is notated and marked as free",
+          done[1].get("mode") == "free" and "Free time" in _xml
+          and len(done[1]["notes"]) == len(EXPECT),
+          f"{done[1].get('count')} notes")
+else:
+    check("free time is notated and marked as free", False, "no result")
+
+# The bar map snaps "in time" onto the tune's grid and reports the tune's bar.
+_bars = [i * 0.5 for i in range(12)]
+r, done = _solo({**_BASE, "bars": _bars})
+if done and done[0].get("state") == "done":
+    check("in time snaps the line to the tune's bar map",
+          all(n.get("tune_bar") is not None for n in done[1]["notes"]),
+          "bars " + ",".join(str(n["tune_bar"]) for n in done[1]["notes"]))
+else:
+    check("in time snaps the line to the tune's bar map", False, "no result")
+
+# Refusals are clean and say why.
+check("a bad solo id is refused", c.get("/api/solo/status/nothex").status_code == 400)
+check("an unknown solo is refused", c.get("/api/solo/status/0123456789abcdef").status_code == 404)
+check("an empty take is refused",
+      c.post("/api/solo/start", content=b"", headers={"X-Solo-Meta": "{}"}).status_code == 400)
+check("unreadable metadata is refused",
+      c.post("/api/solo/start", content=WAV, headers={"X-Solo-Meta": "not json"}).status_code == 400)
+check("an unknown instrument is refused",
+      c.post("/api/solo/start", content=WAV,
+             headers={"X-Solo-Meta": _json.dumps({**_BASE, "instrument": "Kazoo"})}).status_code == 400)
+try:
+    _fresh = c.post("/api/solo/start", content=WAV,
+                    headers={"X-Solo-Meta": _json.dumps(_BASE)}).json()["id"]
+    check("a result is refused before the job is done",
+          c.get(f"/api/solo/result/{_fresh}").status_code == 409
+          and c.get(f"/api/solo/chart/{_fresh}").status_code == 404)
+except Exception as _e:
+    check("a result is refused before the job is done", False, str(_e))
+# A take at the wrong rate is a real answer, not a traceback.
+import wave as _wave  # noqa: E402
+_wrong = bytearray()
+with _wave.open(str(_Path(str(server._SOLO)) / "_wrongrate.wav"), "w") as _w:
+    _w.setnchannels(1); _w.setsampwidth(2); _w.setframerate(44100)
+    _w.writeframes(b"\x00\x00" * 44100)
+r, done = _solo(_BASE, wav=(_Path(str(server._SOLO)) / "_wrongrate.wav").read_bytes())
+check("a take that is not 22 050 Hz is refused in plain words",
+      done and done[0].get("state") == "error" and "22 050" in (done[0].get("error") or ""),
+      (done[0].get("error") if done else "no job")[:70])
 
 print()
 if fails:

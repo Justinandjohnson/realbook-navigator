@@ -305,6 +305,40 @@ input[type=search]::placeholder{color:var(--dim)}
   background:var(--glass-bg-strong); border:1px solid var(--glass-line); color:var(--tx);
   font:600 13.5px var(--font-round); cursor:pointer}
 .side .pick:active{transform:scale(.98)}
+/* ---------- your solo: a pane beside the page ----------
+   The solo is its own microphone and its own pane, so it never touches the
+   coach's gated mic or the reference panel. Same furniture as .side. */
+.solopane{display:none; width:44%; max-width:640px; overflow:auto; -webkit-overflow-scrolling:touch;
+  border-left:1px solid var(--glass-line); background:var(--glass-bg); padding:12px 12px 84px}
+.sheet.solo .solopane{display:block}
+.solopane h3{margin:0 0 10px; font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; font-weight:650}
+.solopane h4{margin:16px 0 8px; font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; font-weight:650}
+.solopane .cap{color:var(--dim); font-size:12px; line-height:1.5; margin:10px 0 0}
+.solopane .row{display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0 10px}
+.solopane button{border:1px solid var(--glass-line); background:var(--glass-bg-strong); color:var(--tx);
+  padding:9px 12px; border-radius:11px; font:600 13px var(--font-round); cursor:pointer}
+.solopane button:active{transform:scale(.97)}
+.solopane button:disabled{opacity:.4; cursor:default}
+.solopane button.rec.on{background:linear-gradient(150deg,#e5484d,#b3121a); color:#fff; border-color:transparent}
+.solopane select{background:var(--glass-bg-strong); color:var(--tx); border:1px solid var(--glass-line);
+  border-radius:10px; padding:8px 10px; font:600 13px var(--font-round)}
+#solo-score{background:#fff; border-radius:var(--r-sm); padding:10px 8px; min-height:64px; overflow:auto}
+#solo-score svg{display:block; max-width:100%; height:auto}
+.solopane .status{font-size:12.5px; color:var(--tx); margin:8px 0 0; min-height:1.2em; line-height:1.5}
+.solopane .licence{font-size:11px; color:var(--dim); margin:12px 0 0; line-height:1.5}
+.solopane .licence code{font-family:var(--font-mono)}
+@media (max-width:860px){
+  .solopane{
+    position:absolute; left:0; right:0; bottom:0; top:auto; z-index:7;
+    width:auto; max-width:none; max-height:78%;
+    border-left:0; border-top:1px solid var(--glass-line);
+    border-radius:20px 20px 0 0; background:var(--glass-bg-strong);
+    -webkit-backdrop-filter:blur(34px) saturate(160%);
+    backdrop-filter:blur(34px) saturate(160%);
+    box-shadow:0 -16px 48px rgba(0,0,0,.55);
+    padding:14px 14px calc(22px + env(safe-area-inset-bottom));
+  }
+}
 @media (max-width:860px){
   /* The reference panel slides UP over the chart instead of squeezing it, so
      the notes stay full size and the panel only covers them when you ask. */
@@ -870,6 +904,7 @@ input[type=search]::placeholder{color:var(--dim)}
   <header>
     <div class="title"><b id="sh-title"></b><i id="sh-meta"></i></div>
     <button class="iconbtn" id="sh-ann" title="annotate" aria-label="annotate">✏️</button>
+    <button class="iconbtn" id="sh-solo-btn" title="record your solo" aria-label="record your solo">🎤</button>
     <button class="iconbtn" id="sh-side-btn" title="reference panel" aria-label="reference panel">🎼</button>
     <button class="iconbtn" id="sh-zout" title="zoom out" aria-label="zoom out">−</button>
     <button class="iconbtn" id="sh-zin" title="zoom in" aria-label="zoom in">+</button>
@@ -881,6 +916,7 @@ input[type=search]::placeholder{color:var(--dim)}
   <div class="panes">
     <div class="body"><div class="chartwrap"><img id="sh-img" alt="lead sheet"><div class="syncbox" id="sh-syncbox"></div><div class="annlayer" id="sh-annlayer"></div></div></div>
     <aside class="side" id="sh-side"></aside>
+    <aside class="solopane" id="sh-solo"></aside>
   </div>
   <div class="ply" id="ply"></div>
   <div class="links" id="sh-links"></div>
@@ -4207,6 +4243,16 @@ window.Anno = Anno;
       halt();
     },
     get audio(){ return audio; },
+    // Point the one transport at a recording the app itself made (a solo take),
+    // rather than at a tune's attached file. Everything else - the A→B loop, the
+    // pitch-preserving slow-down, the play/pause - is the transport below,
+    // unchanged. This is the only addition the solo feature needs here.
+    playUrl(url){
+      try { audio.src = url; audio.playbackRate = rate; } catch (e) {}
+      has = true;
+      paint();
+      return audio.play().catch(() => {});
+    },
 
     // ---- the controls the coach drives as well as the player
     get tune(){ return tune; },
@@ -4684,6 +4730,288 @@ const FirstRun = (() => {
     check();
   });
   return { check, stop };
+})();
+
+/* ---------- your solo: record, transcribe, notate, practise ----------
+   A second microphone stream, owned here, never the coach's gated one. The take
+   is resampled to 22 050 Hz mono in the browser and posted to the server, which
+   transcribes it in the background (Basic Pitch, Apache-2.0). The notes come
+   back as MusicXML, rendered by the vendored OpenSheetMusicDisplay beside the
+   printed page. Playback is the EXISTING Player - Player.playUrl() is the one
+   thing added to it - so slow-down and looping are the same transport used for
+   any recording, not a second one. */
+(function(){
+  const btn = document.querySelector('#sh-solo-btn');
+  const pane = document.querySelector('#sh-solo');
+  if (!btn || !pane) return;
+
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  let stream = null, recorder = null, chunks = [], recording = false;
+  let result = null, osmd = null, osmdLoading = null, busy = false;
+
+  const P = () => window.Player;
+  const beatsPerBar = () => {
+    const b = window.Metro && Metro.beats;
+    return (b >= 2 && b <= 12) ? b : 4;
+  };
+
+  // The tempo the tune is actually at, when the player has mapped its bars: the
+  // median bar length and the beats per bar give it, so "in time" snaps to the
+  // tune's own grid rather than a guessed 120.
+  function mapTempo(){
+    const m = P() && P().mapHere;
+    if (!m || m.length < 2) return null;
+    const d = [];
+    for (let i = 1; i < m.length; i++){ const dt = m[i].t - m[i-1].t; if (dt > 0.1) d.push(dt); }
+    if (!d.length) return null;
+    d.sort((a, b) => a - b);
+    const med = d[Math.floor(d.length / 2)];
+    return Math.max(30, Math.min(320, Math.round(beatsPerBar() * 60 / med)));
+  }
+
+  async function tuneKey(){
+    if (!cur || !cur.book) return null;
+    try {
+      const parts = [`instrument=${encodeURIComponent(activeInst)}`];
+      const tname = cur.tune || cur.title;
+      if (activeInst !== 'Eb' && tname) parts.push(`title=${encodeURIComponent(tname)}`);
+      const page = cur.pdf_page != null ? cur.pdf_page : cur.page;
+      const d = await api(`/api/changes/${cur.book}/${page}?${parts.join('&')}`);
+      if (d && d.written_key){
+        return { key: d.written_key.replace(/\s+(major|minor)$/, ''), minor: /\bminor$/.test(d.written_key) };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function shell(){
+    pane.innerHTML =
+      '<h3>Your solo</h3>' +
+      '<p class="cap" id="solo-title">Record a solo over this tune and the app notates it.</p>' +
+      '<div class="row">' +
+        '<button id="solo-rec" class="rec">● Record</button>' +
+        '<select id="solo-mode" aria-label="quantisation">' +
+          '<option value="time">In time</option><option value="free">Free time</option>' +
+        '</select>' +
+        '<label class="cap" id="solo-loopwrap" style="display:none">' +
+          '<input type="checkbox" id="solo-loop"> loop region</label>' +
+      '</div>' +
+      '<div class="status" id="solo-status">Nothing recorded yet.</div>' +
+      '<div class="row" id="solo-play" style="display:none">' +
+        '<button id="solo-playbtn">▶ Play the take</button>' +
+      '</div>' +
+      '<div id="solo-score"></div>' +
+      '<p class="licence" id="solo-licence">Notated from the audio by <b>Basic Pitch</b> ' +
+        '(Apache-2.0, © 2022 Spotify AB), running locally.</p>';
+    document.querySelector('#solo-rec').addEventListener('click', () => recording ? stopRec() : startRec());
+    document.querySelector('#solo-playbtn').addEventListener('click', () => {
+      if (result && P()) P().playUrl(result.audio_url);
+    });
+    refreshLoopOption();
+  }
+
+  function refreshLoopOption(){
+    const wrap = document.querySelector('#solo-loopwrap');
+    if (!wrap) return;
+    const L = P() && P().loop;
+    const has = !!(L && L.a != null && L.b != null && L.b > L.a);
+    wrap.style.display = has ? '' : 'none';
+  }
+
+  function status(t){ const el = document.querySelector('#solo-status'); if (el) el.innerHTML = t; }
+  function title(t){ const el = document.querySelector('#solo-title'); if (el) el.innerHTML = t; }
+
+  function open(on){
+    const want = (on === undefined) ? !document.querySelector('#sheet').classList.contains('solo') : !!on;
+    document.querySelector('#sheet').classList.toggle('solo', want);
+    if (want){ if (!pane.innerHTML.trim()) shell(); refreshLoopOption(); }
+  }
+
+  // ---- capture
+  async function startRec(){
+    if (busy) return;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: {
+        echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } catch (e){
+      status('The microphone could not be opened: ' + esc(e && e.message));
+      return;
+    }
+    chunks = [];
+    const mime = (window.MediaRecorder && MediaRecorder.isTypeSupported('audio/webm;codecs=opus'))
+      ? 'audio/webm;codecs=opus' : '';
+    try { recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); }
+    catch (e){ status('This browser cannot record: ' + esc(e && e.message)); stopStream(); return; }
+    recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    recorder.onstop = finishRec;
+    recorder.start();
+    recording = true;
+    const b = document.querySelector('#solo-rec');
+    if (b){ b.classList.add('on'); b.textContent = '■ Stop'; }
+    status('Recording… play your solo, then press Stop.');
+  }
+
+  function stopStream(){
+    if (stream){ try { stream.getTracks().forEach(t => t.stop()); } catch (e) {} }
+    stream = null;
+  }
+
+  function stopRec(){
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+    recording = false;
+    const b = document.querySelector('#solo-rec');
+    if (b){ b.classList.remove('on'); b.textContent = '● Record'; }
+    stopStream();
+  }
+
+  function encodeWav(samples, sampleRate){
+    const n = samples.length;
+    const buf = new ArrayBuffer(44 + n * 2);
+    const v = new DataView(buf);
+    const wstr = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    wstr(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); wstr(8, 'WAVE');
+    wstr(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    wstr(36, 'data'); v.setUint32(40, n * 2, true);
+    let o = 44;
+    for (let i = 0; i < n; i++, o += 2){
+      let s = Math.max(-1, Math.min(1, samples[i]));
+      v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return buf;
+  }
+
+  // Decode the take, take the loop region when asked, and resample to 22 050 Hz
+  // mono in an OfflineAudioContext - so the server never ships a resampler.
+  async function takeAsWav(blob, region){
+    const decoded = await new Promise((res, rej) => {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      blob.arrayBuffer().then(ab => ctx.decodeAudioData(ab, b => { ctx.close(); res(b); },
+        e => { ctx.close(); rej(e); })).catch(rej);
+    });
+    const sr = decoded.sampleRate;
+    let start = 0, len = decoded.length;
+    if (region){ start = Math.max(0, Math.floor(region.a * sr)); len = Math.max(1, Math.floor((region.b - region.a) * sr)); }
+    const region_data = new Float32Array(len);
+    const nch = decoded.numberOfChannels;
+    for (let ch = 0; ch < nch; ch++){
+      const d = decoded.getChannelData(ch);
+      for (let i = 0; i < len; i++) region_data[i] += d[start + i] / nch;
+    }
+    const off = new OfflineAudioContext(1, Math.max(1, Math.round(len * 22050 / sr)), 22050);
+    const sb = off.createBuffer(1, len, sr);
+    sb.copyToChannel(region_data, 0);
+    const src = off.createBufferSource();
+    src.buffer = sb; src.connect(off.destination); src.start();
+    const rendered = await off.startRendering();
+    return encodeWav(rendered.getChannelData(0), 22050);
+  }
+
+  async function finishRec(){
+    if (busy) return;
+    busy = true;
+    try {
+      const blob = new Blob(chunks, { type: (recorder && recorder.mimeType) || 'audio/webm' });
+      chunks = [];
+      if (!blob.size){ status('That take was empty.'); return; }
+      const wantLoop = document.querySelector('#solo-loop') && document.querySelector('#solo-loop').checked;
+      const L = P() && P().loop;
+      const region = (wantLoop && L && L.a != null && L.b != null && L.b > L.a) ? { a: L.a, b: L.b } : null;
+      status('Preparing the take…');
+      const wav = await takeAsWav(blob, region);
+
+      const mode = (document.querySelector('#solo-mode') || {}).value || 'time';
+      const k = await tuneKey();
+      const m = P() && P().mapHere;
+      const tempo = mapTempo() || 120;
+      const meta = {
+        tune: (cur && cur.title) || '', instrument: activeInst,
+        book: cur && cur.book, page: cur && (cur.pdf_page != null ? cur.pdf_page : cur.page),
+        tempo, beats: beatsPerBar(), mode,
+        key: k ? k.key : null, minor: k ? k.minor : false,
+        bars: m ? m.map(b => b.t) : null,
+        loop: region,
+      };
+      status('Sending the take…');
+      const res = await fetch('/api/solo/start', {
+        method: 'POST', body: wav,
+        headers: { 'X-Solo-Meta': encodeURIComponent(JSON.stringify(meta)) },
+      });
+      if (!res.ok){ status('The take was refused: HTTP ' + res.status); return; }
+      const job = await res.json();
+      status('Transcribing…');
+      const done = await waitFor(job.id);
+      if (!done) return;
+      result = done;
+      title('Your solo — ' + esc(done.tune || (cur && cur.title) || 'untitled'));
+      document.querySelector('#solo-play').style.display = '';
+      status('<b>' + done.count + '</b> note' + (done.count === 1 ? '' : 's') +
+             ' · ' + (done.mode === 'free' ? 'free time' : 'in time') +
+             (done.written_key ? ' · ' + esc(done.written_key) : '') + '.');
+      await render(done);
+    } catch (e){
+      status('The take could not be transcribed: ' + esc(e && e.message));
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function waitFor(id){
+    for (let i = 0; i < 900; i++){
+      let s;
+      try { s = await api('/api/solo/status/' + id); } catch (e){ await sleep(500); continue; }
+      if (s.state === 'error'){ status('The transcriber failed: ' + esc(s.error)); return null; }
+      if (s.state === 'done'){ return await api('/api/solo/result/' + id); }
+      await sleep(400);
+    }
+    status('The transcription is taking too long.');
+    return null;
+  }
+
+  // OpenSheetMusicDisplay's UMD build puts the module namespace on
+  // window.opensheetmusicdisplay; the renderer class is a member of it.
+  function osmdClass(){
+    const m = window.opensheetmusicdisplay || window.OpenSheetMusicDisplay;
+    return (m && m.OpenSheetMusicDisplay) ? m.OpenSheetMusicDisplay : m;
+  }
+
+  function loadOSMD(){
+    if (osmdClass()) return Promise.resolve(osmdClass());
+    if (!osmdLoading){
+      osmdLoading = new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = '/static/vendor/opensheetmusicdisplay.min.js';
+        s.onload = () => res(osmdClass());
+        s.onerror = () => rej(new Error('the notation renderer could not be loaded'));
+        document.head.appendChild(s);
+      });
+    }
+    return osmdLoading;
+  }
+
+  async function render(done){
+    try {
+      const OSMD = await loadOSMD();
+      const el = document.querySelector('#solo-score');
+      if (!osmd) osmd = new OSMD(el, { autoResize: true, backend: 'svg', drawingParameters: 'compacttight' });
+      const xml = await (await fetch(done.chart_url)).text();
+      await osmd.load(xml);
+      osmd.render();
+    } catch (e){
+      const el = document.querySelector('#solo-status');
+      status((el ? el.innerHTML + ' ' : '') +
+        '<br>The notation could not be drawn: ' + esc(e && e.message));
+    }
+  }
+
+  if (btn) btn.addEventListener('click', () => open());
+  window.Solo = { open, get result(){ return result; }, render, _takeAsWav: takeAsWav };
+
+  // The loop region checkbox appears as soon as a loop is set while the pane is up.
+  document.addEventListener('click', () => { if (document.querySelector('#sheet').classList.contains('solo')) refreshLoopOption(); });
 })();
 
 boot();

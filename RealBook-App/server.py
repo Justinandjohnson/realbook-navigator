@@ -1869,6 +1869,503 @@ def api_audio_delete(tune: str):
     return {"tune": tune, "present": False, "removed": len(hits)}
 
 
+# ------------------------------------------------------------------ solo chart
+#
+# A player records a solo over a tune and the app notates it. The capture is a
+# second microphone stream in the browser, opened by the solo recorder and never
+# touching the coach's gated one; the take is resampled to 22 050 Hz mono there
+# and posted here as a WAV. The horn line is turned into notes in a worker
+# THREAD inside this process, so the player keeps practising while it runs.
+#
+# The note model is Spotify's Basic Pitch (Apache-2.0) - its published ONNX
+# model, 225 KB, run through onnxruntime with a numpy-only port (see solo/). It
+# takes raw 22 050 Hz audio (the harmonic CQT is inside the graph) and returns
+# note events, which is exactly a monophonic horn line. It is small enough to
+# ship inside the PyInstaller sidecar and carries no copyleft. One model, no
+# fallback: when it is not installed the route says so.
+
+_SOLO = _data_root("REALBOOK_SOLO", _SIDE / "solo_takes")
+_SOLO.mkdir(parents=True, exist_ok=True)
+MAX_SOLO = 120 * 1024 * 1024                 # a solo take, not a broadcast
+_SOLO_ID = re.compile(r"^[0-9a-f]{16}$")
+_SOLO_MODEL = {
+    "name": "Basic Pitch (ICASSP 2022)",
+    "license": "Apache-2.0",
+    "copyright": "Copyright 2022 Spotify AB",
+    "source": "https://github.com/spotify/basic-pitch",
+    "runtime": "onnxruntime",
+}
+
+if str(APP / "solo") not in sys.path:
+    sys.path.insert(0, str(APP / "solo"))
+try:
+    import transcribe as solo_transcribe    # Basic Pitch, ONNX + numpy (Apache-2.0)
+except Exception:
+    solo_transcribe = None
+
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+_SOLO_JOBS = {}                                # id -> record (mirrored to disk)
+_SOLO_LOCK = threading.Lock()
+_SOLO_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="solo")
+
+# The notation is laid out in a uniform measure of `beats` beats. DIV ticks per
+# quarter note; every snap and every note value is an integer number of ticks.
+_SOLO_DIV = 24                                 # ticks per beat (quarter note)
+# Standard note values (ticks, name, dotted), longest first.
+_SOLO_VALUES = [
+    (96, "whole", 0), (72, "half", 1), (48, "half", 0), (36, "quarter", 1),
+    (24, "quarter", 0), (18, "eighth", 1), (12, "eighth", 0), (9, "16th", 1),
+    (6, "16th", 0), (3, "32nd", 0),
+]
+_SOLO_SNAP_TIME = 6                            # in time: nearest 16th
+_SOLO_SNAP_FREE = 3                            # free time: nearest 32nd (no bar snap)
+
+_SOLO_SHARPS = "FCGDAEB"
+_SOLO_FLATS = "BEADGCF"
+_SOLO_SPELL_CACHE = {}
+
+
+def _solo_available():
+    return solo_transcribe is not None and solo_transcribe.available()
+
+
+def _solo_job_path(job_id):
+    return _SOLO / (job_id + ".json")
+
+
+def _solo_audio_path(job_id):
+    return _SOLO / (job_id + ".wav")
+
+
+def _solo_save(rec):
+    try:
+        _solo_job_path(rec["id"]).write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _solo_get(job_id):
+    if not _SOLO_ID.match(job_id or ""):
+        raise HTTPException(400, "bad solo id")
+    with _SOLO_LOCK:
+        rec = _SOLO_JOBS.get(job_id)
+    if rec is not None:
+        return rec
+    p = _solo_job_path(job_id)
+    if not p.exists():
+        raise HTTPException(404, "no such solo")
+    try:
+        rec = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        raise HTTPException(404, "no such solo")
+    with _SOLO_LOCK:
+        _SOLO_JOBS[job_id] = rec
+    return rec
+
+
+def _key_spell(fifths):
+    """pc -> (step, alter) for a key signature, built from the circle of fifths."""
+    if fifths in _SOLO_SPELL_CACHE:
+        return _SOLO_SPELL_CACHE[fifths]
+    acc = {}
+    if fifths > 0:
+        for L in _SOLO_SHARPS[:min(7, fifths)]:
+            acc[L] = 1
+    elif fifths < 0:
+        for L in _SOLO_FLATS[:min(7, -fifths)]:
+            acc[L] = -1
+    table = {}
+    for L in _LETTERS:
+        table[(_NAT[L] + acc.get(L, 0)) % 12] = (L, acc.get(L, 0))
+    _SOLO_SPELL_CACHE[fifths] = table
+    return table
+
+
+def _spell_pc(fifths, pc):
+    """One pitch class as (step, alter) in a key: diatonic when it can be, and a
+    plain sharp or flat when it cannot (sharps in a sharp key, flats otherwise)."""
+    table = _key_spell(fifths)
+    if pc in table:
+        return table[pc]
+    if fifths > 0:
+        for L in _LETTERS:
+            if (_NAT[L] + 1) % 12 == pc:
+                return (L, 1)
+    else:
+        for L in _LETTERS:
+            if (_NAT[L] - 1) % 12 == pc:
+                return (L, -1)
+    ltr, alt = _split_root(_CONCERT_MAJOR[pc])
+    return (ltr, alt)
+
+
+def _fifths_for(root, minor):
+    """Key signature (fifths) for a root that has already been canonicalised."""
+    if not root:
+        return 0
+    major = {"C": 0, "G": 1, "D": 2, "A": 3, "E": 4, "B": 5, "F#": 6, "C#": 7,
+             "F": -1, "Bb": -2, "Eb": -3, "Ab": -4, "Db": -5, "Gb": -6, "Cb": -7}
+    minor_map = {"A": 0, "E": 1, "B": 2, "F#": 3, "C#": 4, "G#": 5, "D#": 6, "A#": 7,
+                 "D": -1, "G": -2, "C": -3, "F": -4, "Bb": -5, "Eb": -6, "Ab": -7}
+    return (minor_map if minor else major).get(root, 0)
+
+
+def _decompose(ticks):
+    """A tick count as a list of standard note values, longest first."""
+    out = []
+    for v, name, dots in _SOLO_VALUES:
+        while ticks >= v:
+            out.append((v, name, dots))
+            ticks -= v
+    return out
+
+
+def _xml_esc(s):
+    return (str(s if s is not None else "")
+            .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;"))
+
+
+def _note_xml(midi, ticks, kind, dots, tie_stop=False, tie_start=False, rest=False, fifths=0):
+    """One <note>. `midi` is the written pitch; rests carry no pitch."""
+    if rest:
+        head = "<rest/>"
+    else:
+        pc = midi % 12
+        octave = midi // 12 - 1
+        step, alter = _spell_pc(fifths, pc)
+        head = "<pitch><step>%s</step>%s<octave>%d</octave></pitch>" % (
+            step, ("<alter>%d</alter>" % alter) if alter else "", octave)
+    parts = [head, "<duration>%d</duration>" % ticks]
+    if not rest:
+        if tie_stop:
+            parts.append('<tie type="stop"/>')
+        if tie_start:
+            parts.append('<tie type="start"/>')
+    parts.append("<type>%s</type>" % kind)
+    if dots:
+        parts.append("<dot/>")
+    if not rest and (tie_stop or tie_start):
+        tied = ""
+        if tie_stop:
+            tied += '<tied type="stop"/>'
+        if tie_start:
+            tied += '<tied type="start"/>'
+        parts.append("<notations>%s</notations>" % tied)
+    return "<note>%s</note>" % "".join(parts)
+
+
+def _musicxml(title, notes, beats, fifths, clef, tempo, free=False):
+    """A monophonic MusicXML 3.1 partwise score from quantised notes.
+
+    Each note is a dict {start, ticks, midi}. A note longer than what is left in
+    a measure is split and tied across the barline rather than silently cut.
+    """
+    measure_ticks = max(1, int(round(beats * _SOLO_DIV)))
+    pieces = []                                # (measure, offset, ticks, kind, dots, midi, p, total)
+    for n in notes:
+        cur = n["start"]
+        end = n["start"] + n["ticks"]
+        seg = []
+        while cur < end:
+            m = cur // measure_ticks
+            room = measure_ticks - (cur % measure_ticks)
+            take = min(room, end - cur)
+            seg.append((m, cur % measure_ticks, take))
+            cur += take
+        total = sum(len(_decompose(t)) for _, _, t in seg)
+        p = 0
+        for m, off, take in seg:
+            at = off
+            for v, kind, dots in _decompose(take):
+                pieces.append((m, at, v, kind, dots, n["midi"], p, total))
+                at += v
+                p += 1
+
+    n_measures = max(1, max((p[0] for p in pieces), default=0) + 1)
+    by_measure = {m: [] for m in range(n_measures)}
+    for m, at, v, kind, dots, midi, p, total in pieces:
+        by_measure[m].append((at, v, kind, dots, midi, p, total))
+
+    clef_xml = ("<clef><sign>F</sign><line>4</line></clef>" if clef == "bass"
+                else "<clef><sign>G</sign><line>2</line></clef>")
+
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" '
+           '"http://www.musicxml.org/dtds/partwise.dtd">',
+           '<score-partwise version="3.1">',
+           "<work><work-title>%s</work-title></work>" % _xml_esc(title),
+           "<identification><encoding><software>RealBook Navigator</software>"
+           "<encoding-date>%s</encoding-date></encoding></identification>" % time.strftime("%Y-%m-%d"),
+           '<part-list><score-part id="P1"><part-name>%s</part-name></score-part></part-list>'
+           % _xml_esc("Solo"),
+           '<part id="P1">']
+    for m in range(n_measures):
+        out.append('<measure number="%d">' % (m + 1))
+        if m == 0:
+            out.append("<attributes><divisions>%d</divisions>"
+                       "<key><fifths>%d</fifths></key>"
+                       "<time><beats>%d</beats><beat-type>4</beat-type></time>%s</attributes>"
+                       % (_SOLO_DIV, fifths, int(round(beats)), clef_xml))
+            if free:
+                out.append('<direction placement="above"><direction-type><words>Free time</words>'
+                           "</direction-type></direction>")
+        items = sorted(by_measure[m], key=lambda z: z[0])
+        pos = 0
+        for at, v, kind, dots, midi, p, total in items:
+            if at > pos:
+                for gv, gk, gd in _decompose(at - pos):
+                    out.append(_note_xml(0, gv, gk, gd, rest=True))
+            out.append(_note_xml(midi, v, kind, dots,
+                                 tie_stop=(p > 0), tie_start=(p < total - 1), fifths=fifths))
+            pos = at + v
+        if pos < measure_ticks:
+            for gv, gk, gd in _decompose(measure_ticks - pos):
+                out.append(_note_xml(0, gv, gk, gd, rest=True))
+        out.append("</measure>")
+    out.append("</part></score-partwise>")
+    return "".join(out)
+
+
+def _solo_mono(events, eps=0.02):
+    """Collapse overlapping activations to one line.
+
+    A horn plays one note at a time, so when the model reports two notes that
+    overlap in time - which it does for a strong harmonic of the note being
+    played, an octave up and quieter - only the stronger survives. This is the
+    monophonic rule, not a filter tuned to one take: the loudest activation wins
+    wherever two overlap.
+    """
+    kept = []
+    for e in sorted(events, key=lambda z: -float(z.get("amplitude", 0.0))):
+        clash = any(not (e["end"] <= k["start"] + eps or e["start"] >= k["end"] - eps) for k in kept)
+        if not clash:
+            kept.append(e)
+    kept.sort(key=lambda z: z["start"])
+    return kept
+
+
+def _solo_quantise(events, tempo, beats, mode, bars):
+    """Raw note events -> quantised notes on a tick grid.
+
+    "time" snaps each onset to the tune's beat grid - the per-bar time map when
+    one exists, else a uniform grid from the tempo - at a 16th. "free" keeps the
+    played rhythm on a 32nd grid and does not force it onto the tune's bars.
+    """
+    div = _SOLO_DIV
+    beat = 60.0 / max(1.0, float(tempo))
+    step = _SOLO_SNAP_TIME if mode == "time" else _SOLO_SNAP_FREE
+    measure = max(1, int(round(beats * div)))
+    bar_starts = None
+    if mode == "time" and bars and len(bars) >= 2:
+        bar_starts = [max(0.0, float(b)) / beat * div for b in bars]
+
+    out = []
+    prev_end = -1
+    for e in sorted(events, key=lambda z: z["start"]):
+        t = e["start"] / beat * div
+        d = max(step, (e["end"] - e["start"]) / beat * div)
+        tune_bar = None
+        if bar_starts:
+            i = len(bar_starts) - 1
+            for k in range(len(bar_starts) - 1):
+                if bar_starts[k] <= t < bar_starts[k + 1]:
+                    i = k
+                    break
+            local = t - bar_starts[i]
+            start = int(round(bar_starts[i] + round(local / step) * step))
+            tune_bar = i + 1
+        else:
+            start = int(round(t / step) * step)
+        dur = max(step, int(round(d / step) * step))
+        if start <= prev_end:                  # a horn is one line: no overlaps
+            start = prev_end + step
+        prev_end = start + dur
+        out.append({"start": start, "ticks": dur, "midi": int(e["midi"]),
+                    "amplitude": round(float(e.get("amplitude", 0.0)), 3),
+                    "tune_bar": tune_bar, "seconds": round(float(e["start"]), 3),
+                    "measure": start // measure + 1,
+                    "beat": round((start % measure) / div + 1, 2)})
+    return out
+
+
+def _solo_run(job_id):
+    """The worker: WAV -> notes -> quantised line -> MusicXML, then the record."""
+    with _SOLO_LOCK:
+        rec = _SOLO_JOBS.get(job_id) or {}
+        rec["state"] = "running"
+        _SOLO_JOBS[job_id] = rec
+    _solo_save(rec)
+    try:
+        import wave
+
+        import numpy as np
+
+        p = _solo_audio_path(job_id)
+        with wave.open(str(p)) as w:
+            sr = w.getframerate()
+            ch = w.getnchannels()
+            width = w.getsampwidth()
+            raw = w.readframes(w.getnframes())
+        if width != 2:
+            raise ValueError("the take must be 16-bit PCM")
+        x = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        if ch == 2:
+            x = x.reshape(-1, 2).mean(axis=1)
+        if sr != solo_transcribe.AUDIO_SAMPLE_RATE:
+            raise ValueError("the take must be 22 050 Hz mono")
+
+        events = solo_transcribe.transcribe(x, sr)
+        events = _solo_mono(events)
+        quant = _solo_quantise(events, rec.get("tempo") or 120, rec.get("beats") or 4,
+                               rec.get("mode") or "time", rec.get("bars") or None)
+
+        inst = rec.get("instrument") or "C"
+        steps, semis = _INSTRUMENT_INTERVAL.get(inst, (0, 0))
+        written_root = rec.get("written_key")
+        fifths = _fifths_for(written_root, bool(rec.get("minor"))) if written_root else 0
+        clef = "bass" if inst == "BassClef" else "treble"
+
+        for n in quant:                        # concert pitch -> written pitch
+            n["midi_written"] = n["midi"] + semis
+            step_l, alt = _spell_pc(fifths, n["midi_written"] % 12)
+            n["name"] = "%s%s%d" % (step_l, _acc_str(alt), n["midi_written"] // 12 - 1)
+
+        xml = _musicxml("Your solo \u2014 " + (rec.get("tune") or "untitled"),
+                        quant, rec.get("beats") or 4, fifths, clef,
+                        rec.get("tempo") or 120, free=(rec.get("mode") == "free"))
+
+        rec.update({
+            "state": "done", "count": len(quant), "notes": quant,
+            "musicxml": xml, "fifths": fifths, "clef": clef,
+            "written_key": (written_root + (" minor" if rec.get("minor") else " major")) if written_root else None,
+            "instrument_interval": {"steps": steps, "semitones": semis},
+            "model": _SOLO_MODEL,
+            "finished": int(time.time()),
+        })
+    except Exception as exc:                    # a real answer, never a traceback
+        rec.update({"state": "error", "error": str(exc), "finished": int(time.time())})
+    with _SOLO_LOCK:
+        _SOLO_JOBS[job_id] = rec
+    _solo_save(rec)
+
+
+@app.post("/api/solo/start")
+async def api_solo_start(request: Request):
+    """Take a recorded solo and queue its transcription.
+
+    The body is a 22 050 Hz mono 16-bit WAV; the metadata (tune, instrument,
+    tempo, beats, mode, the tune key the player reads, and the bar map when one
+    exists) rides in the `X-Solo-Meta` header as URI-encoded JSON (URI-encoding
+    because a header carries no non-ASCII). Returns at once.
+    """
+    if not _solo_available():
+        raise HTTPException(503, "the solo transcriber is not installed")
+    body = await request.body()
+    if not body or len(body) < 44:
+        raise HTTPException(400, "an empty take")
+    if len(body) > MAX_SOLO:
+        raise HTTPException(413, "that take is larger than 120 MB")
+    try:
+        meta = json.loads(urllib.parse.unquote(request.headers.get("x-solo-meta") or "{}"))
+    except Exception:
+        raise HTTPException(400, "the solo metadata was not readable")
+    if not isinstance(meta, dict):
+        raise HTTPException(400, "the solo metadata was not readable")
+
+    inst = str(meta.get("instrument") or "C")
+    if inst not in _INSTRUMENT_INTERVAL:
+        raise HTTPException(400, "unknown instrument %r" % inst)
+    mode = meta.get("mode") if meta.get("mode") in ("time", "free") else "time"
+    try:
+        tempo = float(meta.get("tempo") or 120)
+    except (TypeError, ValueError):
+        tempo = 120.0
+    tempo = min(320.0, max(30.0, tempo))
+    try:
+        beats = int(meta.get("beats") or 4)
+    except (TypeError, ValueError):
+        beats = 4
+    beats = min(12, max(1, beats))
+    bars = meta.get("bars")
+    bars = [float(b) for b in bars if isinstance(b, (int, float))] if isinstance(bars, list) else None
+    key_in = meta.get("key")
+    written_key = _canonical_key(str(key_in), bool(meta.get("minor"))) if key_in else None
+
+    job_id = uuid.uuid4().hex[:16]
+    rec = {
+        "id": job_id, "state": "queued", "created": int(time.time()),
+        "tune": str(meta.get("tune") or "")[:120], "instrument": inst,
+        "book": str(meta.get("book") or "")[:16], "page": meta.get("page"),
+        "tempo": tempo, "beats": beats, "mode": mode,
+        "written_key": written_key, "minor": bool(meta.get("minor")),
+        "bars": bars, "loop": meta.get("loop") if isinstance(meta.get("loop"), dict) else None,
+        "bytes": len(body),
+    }
+    _solo_audio_path(job_id).write_bytes(body)
+    with _SOLO_LOCK:
+        _SOLO_JOBS[job_id] = rec
+    _solo_save(rec)
+    _SOLO_POOL.submit(_solo_run, job_id)
+    return {"id": job_id, "state": "queued", "url": "/api/solo/status/" + job_id}
+
+
+@app.get("/api/solo/status/{job_id}")
+def api_solo_status(job_id: str):
+    """Is the job queued, running, done or failed - and the count when done."""
+    rec = _solo_get(job_id)
+    return {
+        "id": rec["id"], "state": rec.get("state"), "tune": rec.get("tune"),
+        "count": rec.get("count"), "mode": rec.get("mode"),
+        "error": rec.get("error"), "created": rec.get("created"),
+        "finished": rec.get("finished"),
+    }
+
+
+@app.get("/api/solo/result/{job_id}")
+def api_solo_result(job_id: str):
+    """The finished solo: the notes, the notation and the model's provenance."""
+    rec = _solo_get(job_id)
+    if rec.get("state") == "error":
+        return {"id": rec["id"], "state": "error", "error": rec.get("error"),
+                "tune": rec.get("tune")}
+    if rec.get("state") != "done":
+        raise HTTPException(409, "that solo is still being transcribed")
+    return {
+        "id": rec["id"], "state": "done", "tune": rec.get("tune"),
+        "instrument": rec.get("instrument"), "book": rec.get("book"), "page": rec.get("page"),
+        "tempo": rec.get("tempo"), "beats": rec.get("beats"), "mode": rec.get("mode"),
+        "written_key": rec.get("written_key"), "fifths": rec.get("fifths"),
+        "clef": rec.get("clef"), "count": rec.get("count"),
+        "notes": rec.get("notes") or [],
+        "model": rec.get("model"),
+        "chart_url": "/api/solo/chart/" + rec["id"],
+        "audio_url": "/api/solo/audio/" + rec["id"],
+    }
+
+
+@app.get("/api/solo/chart/{job_id}")
+def api_solo_chart(job_id: str):
+    """The solo's MusicXML, for OpenSheetMusicDisplay to render."""
+    rec = _solo_get(job_id)
+    if rec.get("state") != "done" or not rec.get("musicxml"):
+        raise HTTPException(404, "that solo has no notation yet")
+    return Response(rec["musicxml"], media_type="application/vnd.recordare.musicxml+xml")
+
+
+@app.get("/api/solo/audio/{job_id}")
+def api_solo_audio(job_id: str):
+    """The recording itself, with byte ranges so the player can seek and loop."""
+    rec = _solo_get(job_id)
+    p = _solo_audio_path(rec["id"])
+    if not p.exists():
+        raise HTTPException(404, "that solo's recording is gone")
+    return FileResponse(p, media_type="audio/wav")
+
+
 @app.get("/api/plan")
 def api_plan(topic: str = "", key: str = "", level: str = "", instrument: str = ""):
     """One lesson plan: the key, the songs that use it, the scales to know, and

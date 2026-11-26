@@ -17,6 +17,7 @@ Library/_tmp/
 # --- generated renders and caches ---
 cache/
 RealBook-App/cache/
+RealBook-App/solo_takes/
 **/__pycache__/
 *.pyc
 

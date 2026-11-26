@@ -17,8 +17,11 @@
 #   macOS:   /opt/homebrew/bin/python3 -m venv "$RB_VENV"
 #   Windows: python -m venv "$RB_VENV"
 # then, either platform, with that venv's own interpreter:
-#   Windows: "$RB_VENV/Scripts/python.exe" -m pip install pyinstaller pymupdf fastapi uvicorn
-#   macOS:   "$RB_VENV/bin/python"         -m pip install pyinstaller pymupdf fastapi uvicorn
+#   Windows: "$RB_VENV/Scripts/python.exe" -m pip install pyinstaller pymupdf fastapi uvicorn numpy onnxruntime
+#   macOS:   "$RB_VENV/bin/python"         -m pip install pyinstaller pymupdf fastapi uvicorn numpy onnxruntime
+#
+# `numpy` and `onnxruntime` are for the solo transcriber: Spotify's Basic Pitch
+# (Apache-2.0), run from the 225 KB ONNX model in `solo/`. Nothing else is added.
 #
 # On Windows this runs under Git Bash, so nothing here is cmd syntax. The paths
 # it hands to the native PyInstaller process are converted to Windows form with
@@ -64,8 +67,8 @@ else
 fi
 
 [ -x "$PY" ] || { echo "no usable venv python at $PY (set RB_VENV)"; exit 1; }
-"$PY" -c "import fitz, fastapi, uvicorn" || {
-  echo "the venv cannot see fitz/fastapi/uvicorn; create it with --system-site-packages"; exit 1; }
+"$PY" -c "import fitz, fastapi, uvicorn, numpy, onnxruntime" || {
+  echo "the venv cannot see fitz/fastapi/uvicorn/numpy/onnxruntime; create it with --system-site-packages"; exit 1; }
 
 cd "$APP"
 # PyInstaller's own --clean removes the workpath caches; --noconfirm overwrites
@@ -78,12 +81,14 @@ cd "$APP"
   --specpath "$(native "$APP")/build" \
   --add-data "$(native "$APP")/static:static" \
   --add-data "$(native "$APP")/coach:coach" \
+  --add-data "$(native "$APP")/solo:solo" \
   --add-data "$(native "$LIB")/fingerings:fingerings" \
   --paths "$(native "$LIB")" \
   --hidden-import notation \
   --hidden-import convert \
   --hidden-import notation_ai \
   --hidden-import fingering \
+  --hidden-import transcribe \
   --collect-binaries pymupdf \
   --collect-data pymupdf \
   --exclude-module torch \
@@ -97,7 +102,6 @@ cd "$APP"
   --exclude-module sklearn \
   --exclude-module cv2 \
   --exclude-module onnx \
-  --exclude-module onnxruntime \
   --exclude-module llama_index \
   --exclude-module pytest \
   --exclude-module IPython \
