@@ -88,3 +88,72 @@ def midi_note(root, offset, octave=4):
     if pc is None:
         return None
     return 12 * (octave + 1) + pc + offset
+
+
+# Which written key each player's instrument reads, as (diatonic steps,
+# semitones) above concert pitch. This is the app's own table: the audio routes
+# in server.py carry the same one, and a test asserts the two never drift.
+# A horn in E flat reads a minor third up, a B flat horn a major second up, an
+# F horn a perfect fifth up; a concert instrument (C, bass clef) does not move.
+INSTRUMENT_INTERVAL = {
+    "C": (0, 0),
+    "BassClef": (0, 0),
+    "Bb": (1, 2),
+    "Eb": (5, 9),
+    "F": (4, 7),
+}
+
+_LETTERS = ("C", "D", "E", "F", "G", "A", "B")
+_LETTER_PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def _shift_root(root, steps, semis):
+    """One root spelling into the key ``steps`` letters and ``semis`` up.
+
+    The new note is spelled by its LETTER first and then given whatever
+    accidental lands on the right pitch, so E flat moves to a written E flat
+    rather than to a D sharp. Anything that is not a note name is left alone.
+    """
+    letter, alter = step_alter(root)
+    if letter is None:
+        return root
+    pc = (pitch_class(root) + semis) % 12
+    li = (_LETTERS.index(letter) + steps) % 7
+    new_letter = _LETTERS[li]
+    acc = (pc - _LETTER_PC[new_letter]) % 12
+    if acc > 6:
+        acc -= 12
+    if acc == 1:
+        return new_letter + "#"
+    if acc == -1:
+        return new_letter + "b"
+    if acc == 2:
+        return new_letter + "##"
+    if acc == -2:
+        return new_letter + "bb"
+    return new_letter
+
+
+def shift_symbol(symbol, steps, semis):
+    """One chord symbol into the key ``steps`` letters and ``semis`` up.
+
+    The quality passes through verbatim; a slash bass note moves with the root.
+    A symbol that is not a chord (an empty cell, a rest) comes back unchanged,
+    so an exporter never invents a chord out of a blank.
+    """
+    if not symbol:
+        return symbol
+    head = symbol.split("/")[0]
+    root = head[:1] + (head[1:2] if head[1:2] in ("#", "b") else "")
+    quality = head[len(root):]
+    if pitch_class(root) is None:
+        return symbol
+    out = _shift_root(root, steps, semis)
+    if "/" in symbol:
+        _, _, bass = symbol.rpartition("/")
+        bhead = bass.split("/")[0]
+        broot = bhead[:1] + (bhead[1:2] if bhead[1:2] in ("#", "b") else "")
+        if pitch_class(broot) is None:
+            return out + quality + "/" + bass
+        return out + quality + "/" + _shift_root(broot, steps, semis) + bass[len(broot):]
+    return out + quality
