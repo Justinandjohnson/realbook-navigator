@@ -122,7 +122,7 @@ check("router hard-pins DeepSeek by exclusion", j.get("excluded_families", 0) >=
 
 r = c.get("/api/coach/tools")
 _names = [t.get("name") for t in r.json().get("tools", [])]
-check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 52,
+check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 57,
       f"{len(_names)} tools")
 check("the coach can enumerate scale ids", "list_scales" in _names)
 check("the coach can brief the page that is open", "brief_page" in _names)
@@ -1620,7 +1620,136 @@ for _tool in ("read_chart_grid", "edit_chord", "set_chart_key", "set_chart_feel"
               "edit_section", "export_chart"):
     check(f"the coach can {_tool}", _tool in _names)
 check("the tool list and the page's actions agree in count",
-      len(_names) == 52, f"{len(_names)} tools")
+      len(_names) == 57, f"{len(_names)} tools")
+
+# ------------------------------------------------ remote control (Claude drives the page)
+import threading as _th  # noqa: E402
+import json as _json     # noqa: E402
+import remote as _remote_mod  # noqa: E402
+
+_remote_mod.PING = 0.3
+_H = {"X-RealBook-Remote": "1"}
+_r = c.get("/api/remote/status")
+check("remote: status answers", _r.status_code == 200 and "pages_open" in _r.json())
+_r = c.post("/api/remote/command", json={"tool": "read_screen"})
+check("remote: a command without the header is refused", _r.status_code == 403)
+_r = c.post("/api/remote/command", json={"tool": "rm_rf"}, headers=_H)
+check("remote: a tool the coach doesn't have is refused", _r.status_code == 400)
+_r = c.post("/api/remote/command", json={"tool": "read_screen", "args": [1]}, headers=_H)
+check("remote: args must be an object", _r.status_code == 400)
+if c.get("/api/remote/status").json()["pages_open"] == 0:
+    _r = c.post("/api/remote/command", json={"tool": "read_screen"}, headers=_H)
+    check("remote: with no window open it says so", _r.status_code == 409, _r.json().get("detail", ""))
+
+
+import socket as _sock      # noqa: E402
+import urllib.request as _ur  # noqa: E402
+
+import uvicorn as _uv  # noqa: E402
+
+# A real server on a free port, so the page stand-ins below read a real event
+# stream (an in-process test client may buffer a never-ending stream).
+_s = _sock.socket()
+_s.bind(("127.0.0.1", 0))
+_port = _s.getsockname()[1]
+_s.close()
+_srv = _uv.Server(_uv.Config(server.app, host="127.0.0.1", port=_port, log_level="warning"))
+_th.Thread(target=_srv.run, daemon=True).start()
+_BASE = f"http://127.0.0.1:{_port}"
+for _ in range(100):
+    try:
+        _ur.urlopen(_BASE + "/api/remote/status", timeout=1).read()
+        break
+    except Exception:
+        time.sleep(0.05)
+
+
+def _post(path, body, headers=None):
+    req = _ur.Request(_BASE + path, data=_json.dumps(body).encode(), method="POST",
+                      headers={"Content-Type": "application/json", **(headers or {})})
+    try:
+        with _ur.urlopen(req, timeout=30) as resp:
+            return resp.status, _json.loads(resp.read())
+    except _ur.HTTPError as e:
+        return e.code, _json.loads(e.read() or b"{}")
+
+
+def _status():
+    return _json.loads(_ur.urlopen(_BASE + "/api/remote/status", timeout=5).read())
+
+
+def _fake_page(cid, answer, stop, seen):
+    """A stand-in for the browser page: listens on the stream, answers like Coach.act."""
+    with _ur.urlopen(_BASE + f"/api/remote/stream?client={cid}", timeout=60) as resp:
+        for raw in resp:
+            if stop.is_set():
+                return
+            line = raw.decode().strip()
+            if line.startswith("data: ") and line[6:].strip() not in ("", "{}"):
+                cmd = _json.loads(line[6:])
+                seen.append(cmd)
+                if answer:
+                    _post("/api/remote/result", {"id": cmd["id"], "client": cid,
+                                                 "result": {"ok": True, "echo": cmd["tool"],
+                                                            "args": cmd["args"]}})
+
+
+_stop = _th.Event()
+_seen_a, _seen_b = [], []
+_ta = _th.Thread(target=_fake_page, args=("page-a", True, _stop, _seen_a), daemon=True)
+_ta.start()
+for _ in range(50):
+    if _status()["pages_open"] >= 1:
+        break
+    time.sleep(0.05)
+_code, _j = _post("/api/remote/command", {"tool": "set_loop", "args": {"bars": "29-44"}}, _H)
+check("remote: the open page runs the command and the answer comes back",
+      _code == 200 and _j["result"] == {"ok": True, "echo": "set_loop", "args": {"bars": "29-44"}},
+      str(_j)[:120])
+_tb = _th.Thread(target=_fake_page, args=("page-b", True, _stop, _seen_b), daemon=True)
+_tb.start()
+for _ in range(50):
+    if _status()["pages_open"] >= 2:
+        break
+    time.sleep(0.05)
+_post("/api/remote/focus", {"client": "page-a", "visible": True})
+_na, _nb = len(_seen_a), len(_seen_b)
+_post("/api/remote/command", {"tool": "read_screen"}, _H)
+check("remote: with two windows only the one used last acts",
+      len(_seen_a) == _na + 1 and len(_seen_b) == _nb, f"a+{len(_seen_a) - _na} b+{len(_seen_b) - _nb}")
+_post("/api/remote/focus", {"client": "page-a", "visible": False})
+_post("/api/remote/focus", {"client": "page-b", "visible": True})
+_na, _nb = len(_seen_a), len(_seen_b)
+_post("/api/remote/command", {"tool": "read_screen"}, _H)
+check("remote: focusing the other window moves control to it",
+      len(_seen_b) == _nb + 1 and len(_seen_a) == _na, f"a+{len(_seen_a) - _na} b+{len(_seen_b) - _nb}")
+_code, _j = _post("/api/remote/result", {"id": "nope", "result": {}})
+check("remote: a stray answer is ignored", _code == 200 and _j["ok"] is False)
+_stop.set()
+
+_stop2 = _th.Event()
+_tc = _th.Thread(target=_fake_page, args=("page-mute", False, _stop2, []), daemon=True)
+_tc.start()
+time.sleep(0.3)
+_post("/api/remote/focus", {"client": "page-mute", "visible": True})
+_t0 = time.time()
+_code, _j = _post("/api/remote/command", {"tool": "read_screen", "timeout": 1}, _H)
+check("remote: a window that never answers times out plainly",
+      _code == 504 and time.time() - _t0 < 5, _j.get("detail", ""))
+_stop2.set()
+_srv.should_exit = True
+
+# ------------------------------------------------ drills (the app teaches by itself)
+for _tool in ("run_drill", "run_lesson", "drill_status", "stop_drill", "last_take"):
+    check(f"the coach can {_tool}", _tool in _names)
+_r = c.post("/api/drill/log", json={})
+check("drills: an empty result is refused", _r.status_code == 400)
+_r = c.post("/api/drill/log", json={"lesson": "test", "step": "E to D# slide", "type": "drill",
+                                     "passed": True, "tries": 2, "streak": 2, "needed": 2})
+check("drills: a result is saved with a time", _r.status_code == 200 and "at" in _r.json()["saved"])
+_r = c.get("/api/drill/log?limit=5")
+check("drills: the log reads back and counts passes",
+      _r.status_code == 200 and _r.json()["passed"] >= 1 and _r.json()["results"][-1]["step"] == "E to D# slide")
 
 print()
 if fails:

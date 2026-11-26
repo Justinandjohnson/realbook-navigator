@@ -2800,6 +2800,30 @@ window.Coach = {
           return { ok: true, format: r.format, wrote: r.name || r.url || 'the band track', bytes: r.bytes };
         }
 
+        case 'run_drill':
+        case 'run_lesson': {
+          if (!window.Drill) return { ok: false, error: 'Drills are not available.' };
+          if (Drill.status().running) return { ok: false, error: 'A lesson is already running. Stop it first.' };
+          const steps = name === 'run_drill' ? [args.drill || {}] : (Array.isArray(args.steps) ? args.steps : []);
+          if (!steps.length) return { ok: false, error: 'A lesson needs at least one step.' };
+          Drill.run(args.title || '', steps).catch(e => notice('Drill: ' + ((e && e.message) || e)));
+          return { ok: true, started: true, steps: steps.length,
+                   note: 'On screen now. The player presses Start once; after that it runs hands-free. Follow it with drill_status.' };
+        }
+
+        case 'drill_status':
+          if (!window.Drill) return { ok: false, error: 'Drills are not available.' };
+          return Object.assign({ ok: true }, Drill.status());
+
+        case 'stop_drill':
+          if (window.Drill) Drill.stop();
+          return { ok: true, stopped: true };
+
+        case 'last_take': {
+          const t = window.Drill ? Drill.lastTake() : null;
+          return t ? Object.assign({ ok: true }, t) : { ok: false, error: 'No take has been recorded yet.' };
+        }
+
         default:
           return { ok: false, error: `Unknown action "${name}"` };
       }
@@ -6232,6 +6256,401 @@ const FirstRun = (() => {
 
   if (btn) btn.addEventListener('click', () => open());
   loadStyles().then(() => { if (pane && pane.innerHTML.trim()) renderPanel(); });
+})();
+
+/* ---------- drills: the app teaches by itself ----------
+   A drill is one short exercise the app runs on its own:
+     1. show what to play, as notation you can hear;
+     2. count in, record exactly N bars (with or without the click);
+     3. transcribe the take (the same Basic Pitch path as "Your solo");
+     4. grade it against the drill's targets and show the take as notation with
+        a tick or a cross for each check;
+     5. go again, hands-free, until it passes enough times in a row.
+   A lesson is a list of drills and explanation cards. Whoever starts it - the
+   player, the voice coach or Claude through the remote control - only hands over
+   the plan; the app does the rest and logs every result to /api/drill/log. */
+(function(){
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const PC = {C:0,'C#':1,Db:1,D:2,'D#':3,Eb:3,E:4,'E#':5,Fb:4,F:5,'F#':6,Gb:6,G:7,'G#':8,Ab:8,A:9,'A#':10,Bb:10,B:11,Cb:11,'B#':0};
+  const STEP = {C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+  const NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  const SOUNDS = {Eb:-9, Bb:-14, C:0, BassClef:0};   // written -> sounding, in semitones
+  const DIV = {whole:8, half:4, quarter:2, eighth:1, 'dotted half':6, 'dotted quarter':3};
+
+  function parseNote(s){
+    const m = /^([A-Ga-g])([#b♯♭]?)(-?\d)?$/.exec(String(s || '').trim());
+    if (!m) return null;
+    const L = m[1].toUpperCase(), acc = m[2].replace('♯', '#').replace('♭', 'b');
+    const pc = PC[L + acc];
+    if (pc == null) return null;
+    const out = { pc, step: L, alter: acc === '#' ? 1 : acc === 'b' ? -1 : 0 };
+    if (m[3] != null) out.midi = (Number(m[3]) + 1) * 12 + STEP[L] + out.alter;
+    return out;
+  }
+
+  function norm(d){
+    d = Object.assign({}, d || {});
+    d.type = d.type === 'explain' ? 'explain' : 'drill';
+    d.title = String(d.title || (d.type === 'explain' ? 'Listen and look' : 'Drill'));
+    d.tempo = Math.max(40, Math.min(240, Number(d.tempo) || 80));
+    d.beats = Math.max(2, Math.min(7, Number(d.beats) || 4));
+    d.count_in = Math.max(0, Math.min(2, d.count_in == null ? 1 : Number(d.count_in)));
+    d.bars = Math.max(1, Math.min(16, Number(d.bars) || 4));
+    d.click = d.click !== false;
+    d.pass_streak = Math.max(1, Math.min(10, Number(d.pass_streak) || 3));
+    d.max_tries = Math.max(d.pass_streak, Math.min(20, Number(d.max_tries) || 8));
+    d.rest = Math.max(1, Math.min(15, Number(d.rest) || 3));
+    d.targets = Array.isArray(d.targets) ? d.targets : [];
+    d.example = Array.isArray(d.example) ? d.example : [];
+    return d;
+  }
+
+  // ---- notation: a few written notes -> MusicXML -> OpenSheetMusicDisplay
+  function xmlFor(ex, beats){
+    const per = beats * 2;
+    let measures = [], cur = [], used = 0;
+    for (const e of ex){
+      const d = DIV[e.d || e.dur || 'quarter'] || 2;
+      if (used + d > per && cur.length){ measures.push(cur); cur = []; used = 0; }
+      cur.push(Object.assign({}, e, { _d: d })); used += d;
+    }
+    if (cur.length) measures.push(cur);
+    const notes = m => m.map(e => {
+      const words = e.chord ? '<direction placement="above"><direction-type><words>' + esc(e.chord) +
+        '</words></direction-type></direction>' : '';
+      const type = (e.d || e.dur || 'quarter').replace('dotted ', '');
+      const dot = /dotted/.test(e.d || e.dur || '') ? '<dot/>' : '';
+      if (!e.n || e.n === 'r') return words + '<note><rest/><duration>' + e._d + '</duration><type>' + type + '</type>' + dot + '</note>';
+      const p = parseNote(e.n) || parseNote('B4');
+      const oct = p.midi != null ? Math.floor((p.midi - STEP[p.step] - p.alter) / 12) - 1 : 4;
+      return words + '<note><pitch><step>' + p.step + '</step>' + (p.alter ? '<alter>' + p.alter + '</alter>' : '') +
+        '<octave>' + oct + '</octave></pitch><duration>' + e._d + '</duration><type>' + type + '</type>' + dot +
+        (p.alter === 1 ? '<accidental>sharp</accidental>' : p.alter === -1 ? '<accidental>flat</accidental>' : '') + '</note>';
+    }).join('');
+    const body = measures.map((m, i) => '<measure number="' + (i + 1) + '">' + (i === 0 ?
+      '<attributes><divisions>2</divisions><key><fifths>0</fifths></key><time><beats>' + beats +
+      '</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>' : '') +
+      notes(m) + '</measure>').join('');
+    return '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="3.1"><part-list><score-part id="P1">' +
+      '<part-name></part-name></score-part></part-list><part id="P1">' + body + '</part></score-partwise>';
+  }
+  let osmdLoading = null;
+  function osmdClass(){
+    const m = window.opensheetmusicdisplay || window.OpenSheetMusicDisplay;
+    return (m && m.OpenSheetMusicDisplay) ? m.OpenSheetMusicDisplay : m;
+  }
+  function loadOSMD(){
+    if (osmdClass()) return Promise.resolve(osmdClass());
+    if (!osmdLoading){
+      osmdLoading = new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = '/static/vendor/opensheetmusicdisplay.min.js';
+        s.onload = () => res(osmdClass());
+        s.onerror = () => rej(new Error('the notation renderer could not be loaded'));
+        document.head.appendChild(s);
+      });
+    }
+    return osmdLoading;
+  }
+  async function drawXml(el, xml){
+    try {
+      const OSMD = await loadOSMD();
+      el.innerHTML = '';
+      const o = new OSMD(el, { autoResize: true, backend: 'svg', drawingParameters: 'compacttight', drawTitle: false });
+      await o.load(xml); o.render();
+    } catch (e){ el.innerHTML = '<p class="cap">Notation unavailable: ' + esc(e && e.message) + '</p>'; }
+  }
+
+  // ---- sound: hear the example at concert pitch
+  let actx = null;
+  function hear(ex, tempo){
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch (e){ return; }
+    if (actx.state === 'suspended') actx.resume();
+    const shift = SOUNDS[(typeof activeInst !== 'undefined' && activeInst) || 'Eb'] || 0;
+    const q = 60 / (tempo || 80) / 2;
+    let t = actx.currentTime + 0.08;
+    for (const e of ex){
+      const d = (DIV[e.d || e.dur || 'quarter'] || 2) * q;
+      const p = e.n && e.n !== 'r' ? parseNote(e.n) : null;
+      if (p && p.midi != null){
+        const o = actx.createOscillator(), g = actx.createGain();
+        o.type = 'triangle'; o.frequency.value = 440 * Math.pow(2, (p.midi + shift - 69) / 12);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 0.03);
+        g.gain.setValueAtTime(0.18, t + d * 0.8); g.gain.exponentialRampToValueAtTime(0.0001, t + d * 0.98);
+        o.connect(g).connect(actx.destination); o.start(t); o.stop(t + d);
+      }
+      t += d;
+    }
+  }
+
+  // ---- grading: the take's written notes against the drill's checks
+  function grade(d, take){
+    const beats = d.beats;
+    const notes = (take.notes || []).filter(n => n.midi_written >= 52 && n.midi_written <= 92);  // drop clicks and rumble
+    const pos = n => (Number(n.measure) - 1) * beats + (Number(n.beat) - 1);
+    const name = n => n.name || (NAMES[n.midi_written % 12] + (Math.floor(n.midi_written / 12) - 1));
+    const checks = [];
+    for (const t of d.targets){
+      const want = parseNote(t.note);
+      if (!want) continue;
+      const at = (Number(t.bar || 1) - 1) * beats + (Number(t.beat || 1) - 1);
+      const tol = t.tol != null ? Number(t.tol) : 0.75;
+      const near = notes.filter(n => Math.abs(pos(n) - at) <= tol).sort((a, b) => Math.abs(pos(a) - at) - Math.abs(pos(b) - at));
+      const hit = near.find(n => want.midi != null ? n.midi_written === want.midi : (n.midi_written % 12) === want.pc);
+      checks.push({ label: t.label || (t.note + ' on bar ' + (t.bar || 1) + ', beat ' + (t.beat || 1)), ok: !!hit,
+        got: hit ? (String(t.note).replace(/-?\d$/, '') + (Math.floor(hit.midi_written / 12) - 1)) + ' at bar ' + hit.measure + ', beat ' + Number(hit.beat).toFixed(1)
+                 : (near.length ? 'heard ' + name(near[0]) + ' there' : 'nothing there') });
+    }
+    if (Array.isArray(d.end_on) && d.end_on.length){
+      const ok = new Set(d.end_on.map(parseNote).filter(Boolean).map(p => p.pc));
+      const phrases = [];
+      let ph = [];
+      notes.forEach((n, i) => { if (i && pos(n) - pos(notes[i - 1]) > 1.5){ phrases.push(ph); ph = []; } ph.push(n); });
+      if (ph.length) phrases.push(ph);
+      const bad = phrases.filter(p => !ok.has(p[p.length - 1].midi_written % 12));
+      checks.push({ label: 'Every phrase ends on ' + d.end_on.join(' or '), ok: phrases.length > 0 && !bad.length,
+        got: phrases.length ? (phrases.length - bad.length) + ' of ' + phrases.length + ' phrases did' +
+          (bad.length ? ' (ended on ' + bad.map(p => name(p[p.length - 1])).join(', ') + ')' : '') : 'no phrases heard' });
+    }
+    if (Array.isArray(d.only) && d.only.length){
+      const ok = new Set(d.only.map(parseNote).filter(Boolean).map(p => p.pc));
+      const off = notes.filter(n => !ok.has(n.midi_written % 12));
+      checks.push({ label: 'Only ' + d.only.join(', '), ok: notes.length > 0 && off.length <= Math.floor(notes.length * 0.1),
+        got: off.length ? off.length + ' other note' + (off.length > 1 ? 's' : '') + ' (' + [...new Set(off.map(name))].slice(0, 4).join(', ') + ')' : 'all good' });
+    }
+    if (d.min_notes){
+      checks.push({ label: 'At least ' + d.min_notes + ' notes', ok: notes.length >= d.min_notes, got: notes.length + ' heard' });
+    }
+    if (!checks.length) checks.push({ label: 'You played something', ok: notes.length > 0, got: notes.length + ' notes heard' });
+    return { passed: checks.every(c => c.ok), checks, count: notes.length };
+  }
+
+  // ---- capture: exactly N bars, mic opened before the count so nothing is lost
+  async function capture(d){
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+      echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const mime = (window.MediaRecorder && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) ? 'audio/webm;codecs=opus' : '';
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    const chunks = [];
+    rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise(r => { rec.onstop = r; });
+    const beat = 60 / d.tempo;
+    const useClick = (d.click || d.count_in > 0) && window.Metro;
+    try {
+      if (useClick){ Metro.setBpm(d.tempo); Metro.setBeats(d.beats); Metro.setOn(true); }
+      for (let b = d.count_in * d.beats; b > 0; b--){
+        show({ status: 'Count in: ' + (d.count_in * d.beats - b + 1) });
+        await sleep(beat * 1000);
+      }
+      if (useClick && !d.click) Metro.setOn(false);
+      rec.start();
+      const total = d.bars * d.beats;
+      for (let b = 0; b < total; b++){
+        if (b % d.beats === 0) show({ status: 'Recording - bar ' + (b / d.beats + 1) + ' of ' + d.bars });
+        if (S.stop) break;
+        await sleep(beat * 1000);
+      }
+      await sleep(250);
+    } finally {
+      if (rec.state !== 'inactive') rec.stop();
+      if (useClick) Metro.setOn(false);
+      await stopped;
+      stream.getTracks().forEach(t => t.stop());
+    }
+    return new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+  }
+
+  async function transcribe(d, blob){
+    const wav = await window.Solo._takeAsWav(blob, null);
+    const meta = { tune: d.tune || (typeof cur !== 'undefined' && cur && cur.title) || d.title, instrument: (typeof activeInst !== 'undefined' && activeInst) || 'Eb',
+      book: null, page: null, tempo: d.tempo, beats: d.beats, mode: 'time', key: null, minor: false, bars: null, loop: null };
+    const res = await fetch('/api/solo/start', { method: 'POST', body: wav,
+      headers: { 'X-Solo-Meta': encodeURIComponent(JSON.stringify(meta)) } });
+    if (!res.ok) throw new Error('the take was refused (HTTP ' + res.status + ')');
+    const job = await res.json();
+    for (let i = 0; i < 600; i++){
+      const s = await (await fetch('/api/solo/status/' + job.id)).json();
+      if (s.state === 'error') throw new Error(s.error || 'the transcriber failed');
+      if (s.state === 'done') return await (await fetch('/api/solo/result/' + job.id)).json();
+      await sleep(400);
+    }
+    throw new Error('the transcription took too long');
+  }
+
+  // ---- the panel
+  const S = { running: false, stop: false, lesson: null, steps: [], i: -1, attempt: 0, streak: 0,
+              last: null, results: [], status: '', take: null, waiting: null };
+  let panel = null;
+  function ensurePanel(){
+    if (panel) return panel;
+    const st = document.createElement('style');
+    st.textContent = '#drill{position:fixed;right:calc(16px + env(safe-area-inset-right));bottom:calc(16px + env(safe-area-inset-bottom));' +
+      'width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;z-index:110;padding:16px 18px;border-radius:20px;' +
+      'background:var(--glass-bg-strong);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);border:1px solid var(--glass-line);' +
+      'box-shadow:0 14px 38px rgba(0,0,0,.5);color:var(--tx);font:14px var(--font)}' +
+      '#drill h3{margin:0 0 2px;font:600 16px var(--font-round)}#drill .cap{color:var(--dim);font-size:12.5px;margin:0}' +
+      '#drill .ex,#drill .tk{background:#fff;border-radius:12px;margin:10px 0;min-height:40px;overflow:hidden}' +
+      '#drill .st{margin:8px 0;font:500 14px var(--font-round);color:var(--amber)}#drill ul{list-style:none;padding:0;margin:6px 0}' +
+      '#drill li{margin:3px 0}#drill li.ok::before{content:"✓ ";color:var(--green)}#drill li.no::before{content:"✗ ";color:var(--red)}' +
+      '#drill .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}#drill button{font:500 13px var(--font-round);padding:7px 12px;border-radius:12px;' +
+      'border:1px solid var(--glass-line);background:rgba(255,255,255,.08);color:var(--tx);cursor:pointer}#drill button.go{background:var(--amber);color:#2a1d08;border:0}';
+    document.head.appendChild(st);
+    panel = document.createElement('section');
+    panel.id = 'drill';
+    panel.innerHTML = '<p class="cap" id="dr-where"></p><h3 id="dr-title"></h3><p id="dr-explain"></p>' +
+      '<div class="ex" id="dr-ex"></div><div class="row"><button id="dr-hear">▶ Hear it</button>' +
+      '<button class="go" id="dr-go">Start</button><button id="dr-skip">Skip</button><button id="dr-stop">Stop</button></div>' +
+      '<div class="st" id="dr-st"></div><ul id="dr-checks"></ul><div class="tk" id="dr-take" style="display:none"></div>';
+    document.body.appendChild(panel);
+    panel.querySelector('#dr-hear').onclick = () => { const d = S.steps[S.i]; if (d) hear(d.example, d.tempo); };
+    panel.querySelector('#dr-go').onclick = () => { if (S.waiting) { const w = S.waiting; S.waiting = null; w(); } };
+    panel.querySelector('#dr-skip').onclick = () => { S.skip = true; if (S.waiting) { const w = S.waiting; S.waiting = null; w(); } };
+    panel.querySelector('#dr-stop').onclick = () => stop();
+    return panel;
+  }
+  function show(o){
+    ensurePanel();
+    if (o.status != null){ S.status = o.status; panel.querySelector('#dr-st').textContent = o.status; }
+    if (o.checks){ panel.querySelector('#dr-checks').innerHTML = o.checks.map(c =>
+      '<li class="' + (c.ok ? 'ok' : 'no') + '">' + esc(c.label) + ' <span class="cap">(' + esc(c.got) + ')</span></li>').join(''); }
+  }
+  function waitClick(label){
+    ensurePanel();
+    const b = panel.querySelector('#dr-go');
+    b.style.display = ''; b.textContent = label || 'Start';
+    return new Promise(r => { S.waiting = () => { b.style.display = 'none'; r(); }; });
+  }
+
+  async function runStep(d){
+    S.attempt = 0; S.streak = 0; S.skip = false; S.last = null;
+    ensurePanel();
+    panel.querySelector('#dr-where').textContent = (S.lesson ? S.lesson + ' · ' : '') + 'step ' + (S.i + 1) + ' of ' + S.steps.length;
+    panel.querySelector('#dr-title').textContent = d.title;
+    panel.querySelector('#dr-explain').textContent = d.explain || d.text || '';
+    panel.querySelector('#dr-checks').innerHTML = '';
+    const tk = panel.querySelector('#dr-take'); tk.style.display = 'none'; tk.innerHTML = '';
+    const ex = panel.querySelector('#dr-ex');
+    ex.style.display = d.example.length ? '' : 'none';
+    panel.querySelector('#dr-hear').style.display = d.example.length ? '' : 'none';
+    if (d.example.length) await drawXml(ex, xmlFor(d.example, d.beats));
+    if (d.type === 'explain'){
+      show({ status: 'Read it, hear it, then press Next.' });
+      if (d.example.length && d.autoplay !== false) hear(d.example, d.tempo);
+      await waitClick('Next');
+      return { step: d.title, type: 'explain', done: !S.skip };
+    }
+    show({ status: d.bars + ' bars at ' + d.tempo + ' bpm. Press Start when the horn is up.' });
+    await waitClick('Start');
+    while (!S.stop && !S.skip && S.attempt < d.max_tries && S.streak < d.pass_streak){
+      S.attempt++;
+      let g;
+      try {
+        const blob = await capture(d);
+        if (S.stop) break;
+        show({ status: 'Listening to try ' + S.attempt + '…' });
+        const take = await transcribe(d, blob);
+        S.take = take;
+        g = grade(d, take);
+        tk.style.display = '';
+        drawXml(tk, await (await fetch(take.chart_url)).text());
+      } catch (e){
+        show({ status: 'That try could not be heard: ' + ((e && e.message) || e) + '.' });
+        g = null;
+        if (/Permission|NotAllowed|NotFound/i.test(String(e && (e.name || e.message)))) { S.stop = true; break; }
+      }
+      if (g){
+        S.streak = g.passed ? S.streak + 1 : 0;
+        S.last = { attempt: S.attempt, passed: g.passed, checks: g.checks, notes: g.count };
+        show({ checks: g.checks, status: (g.passed ? 'Yes! ' : 'Not yet. ') + S.streak + ' of ' + d.pass_streak + ' in a row' +
+          (S.streak >= d.pass_streak ? ' - passed.' : S.attempt < d.max_tries ? ' - again in ' + d.rest + ' s.' : '.') });
+      }
+      if (S.streak >= d.pass_streak || S.attempt >= d.max_tries || S.stop || S.skip) break;
+      await sleep(d.rest * 1000);
+    }
+    return { step: d.title, type: 'drill', passed: S.streak >= d.pass_streak, tries: S.attempt,
+             streak: S.streak, needed: d.pass_streak, skipped: !!S.skip, last: S.last };
+  }
+
+  async function run(title, steps){
+    if (S.running) throw new Error('a lesson is already running - stop it first');
+    if (!window.Solo || !window.Solo._takeAsWav) throw new Error('the solo recorder is not available');
+    S.running = true; S.stop = false; S.lesson = title || ''; S.steps = steps.map(norm); S.results = [];
+    try {
+      for (S.i = 0; S.i < S.steps.length && !S.stop; S.i++){
+        const r = await runStep(S.steps[S.i]);
+        S.results.push(r);
+        fetch('/api/drill/log', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.assign({ lesson: S.lesson, tune: S.steps[S.i].tune || null }, r)) }).catch(() => {});
+      }
+      const passed = S.results.filter(r => r.passed).length, drills = S.results.filter(r => r.type === 'drill').length;
+      show({ status: S.stop ? 'Stopped.' : 'Done: passed ' + passed + ' of ' + drills + ' drills.' });
+    } finally {
+      S.running = false;
+      const b = panel && panel.querySelector('#dr-go');
+      if (b){ b.style.display = ''; b.textContent = 'Close'; S.waiting = () => { panel.remove(); panel = null; }; }
+    }
+  }
+  function stop(){
+    S.stop = true;
+    if (S.waiting){ const w = S.waiting; S.waiting = null; w(); }
+    if (!S.running && panel){ panel.remove(); panel = null; }
+  }
+  function status(){
+    const d = S.steps[S.i] || null;
+    return { running: S.running, lesson: S.lesson, step: S.i + 1, steps: S.steps.length,
+      current: d ? { title: d.title, type: d.type, attempt: S.attempt, streak: S.streak, needed: d.pass_streak,
+                     waiting_for_player: !!S.waiting, status: S.status } : null,
+      last_try: S.last, results: S.results };
+  }
+  function lastTake(){
+    const t = S.take || (window.Solo && window.Solo.result);
+    if (!t) return null;
+    return { tune: t.tune, tempo: t.tempo, beats: t.beats, count: t.count, written_key: t.written_key,
+      notes: (t.notes || []).map(n => ({ bar: n.measure, beat: n.beat, note: n.name, written: n.midi_written })) };
+  }
+  window.Drill = { run, stop, status, lastTake, grade, xmlFor, _norm: norm };
+})();
+
+// ---------- remote control
+// Lets Claude (through the RealBook bridge on this Mac) use the very same menu
+// of actions as the voice coach - Coach.act - while this window is open. The
+// server sends each command to one window only: the one used last. Every action
+// shows a short notice, so the player always sees what was done for them.
+(function(){
+  if (!window.EventSource || !window.Coach) return;
+  const id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+           : ('p' + Date.now().toString(36) + Math.random().toString(36).slice(2));
+  let es = null, retry = 1000;
+  function post(path, body){
+    return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                         body: JSON.stringify(body) }).catch(() => {});
+  }
+  function focus(){
+    post('/api/remote/focus', { client: id, visible: document.visibilityState === 'visible' });
+  }
+  function connect(){
+    es = new EventSource('/api/remote/stream?client=' + encodeURIComponent(id));
+    es.addEventListener('hello', () => { retry = 1000; focus(); });
+    es.onmessage = async (ev) => {
+      let cmd = null;
+      try { cmd = JSON.parse(ev.data); } catch (e) { return; }
+      if (!cmd || !cmd.id || !cmd.tool) return;
+      if (cmd.tool !== 'read_screen' && typeof notice === 'function') notice('Claude: ' + cmd.tool.replace(/_/g, ' '));
+      let out;
+      try { out = await Coach.act(cmd.tool, cmd.args || {}); }
+      catch (e) { out = { ok: false, error: String((e && e.message) || e) }; }
+      post('/api/remote/result', { id: cmd.id, client: id, result: out === undefined ? null : out });
+    };
+    es.onerror = () => {
+      try { es.close(); } catch (e) {}
+      setTimeout(connect, retry);
+      retry = Math.min(retry * 2, 15000);
+    };
+  }
+  window.addEventListener('focus', focus);
+  document.addEventListener('visibilitychange', focus);
+  connect();
 })();
 
 boot();

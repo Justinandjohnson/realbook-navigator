@@ -4459,6 +4459,70 @@ COACH_TOOLS = [
     },
 ]
 
+# Drills: the app runs short exercises on its own - record, grade, repeat (see the
+# drills block in static/index.html and drills.py for the results log).
+_DRILL_SCHEMA = {
+    "type": "object",
+    "description": "One drill. Notes are WRITTEN pitch for the player's horn, e.g. 'D#5'; a note "
+                   "without an octave ('D#') matches any octave.",
+    "properties": {
+        "type": {"type": "string", "description": "'drill' (default) or 'explain' (a card to read and hear, no recording)"},
+        "title": {"type": "string"},
+        "explain": {"type": "string", "description": "one or two plain sentences: what to play and why"},
+        "example": {"type": "array", "description": "what to play, shown as notation and playable: "
+                    "[{n:'E5', d:'half', chord:'B7sus4'}, {n:'D#5', d:'half', chord:'BMaj7'}]; "
+                    "d is whole, half, quarter, eighth, dotted half or dotted quarter; n:'r' is a rest",
+                    "items": {"type": "object"}},
+        "tempo": {"type": "integer", "description": "BPM, 40-240 (default 80)"},
+        "beats": {"type": "integer", "description": "beats per bar (default 4)"},
+        "count_in": {"type": "integer", "description": "bars of count-in, 0-2 (default 1)"},
+        "bars": {"type": "integer", "description": "bars to record, 1-16 (default 4)"},
+        "click": {"type": "boolean", "description": "keep the metronome on while recording (default true)"},
+        "targets": {"type": "array", "description": "notes that must land in time: [{bar:3, beat:1, note:'D#5', tol:0.75, label:'D# on BMaj7'}]",
+                    "items": {"type": "object"}},
+        "end_on": {"type": "array", "items": {"type": "string"}, "description": "every phrase must end on one of these notes"},
+        "only": {"type": "array", "items": {"type": "string"}, "description": "use only these notes (10% slack)"},
+        "min_notes": {"type": "integer"},
+        "pass_streak": {"type": "integer", "description": "passes in a row to finish (default 3)"},
+        "max_tries": {"type": "integer", "description": "give up after this many tries (default 8)"},
+        "rest": {"type": "integer", "description": "seconds between tries (default 3)"},
+        "tune": {"type": "string", "description": "the tune this drill belongs to, for the log"},
+    },
+}
+COACH_TOOLS += [
+    {"type": "function", "function": {
+        "name": "run_drill",
+        "description": "Run one drill on its own: the app shows what to play (notation the player can hear), "
+                       "counts in, records exactly the bars asked for, transcribes the take, grades it against "
+                       "the targets, shows the take as notation with a tick or cross per check, and repeats "
+                       "hands-free until it passes pass_streak times in a row. The player presses Start once. "
+                       "Returns at once; follow it with drill_status.",
+        "parameters": {"type": "object", "properties": {"drill": _DRILL_SCHEMA, "title": {"type": "string"}},
+                       "required": ["drill"]}}},
+    {"type": "function", "function": {
+        "name": "run_lesson",
+        "description": "Run a lesson: a list of steps, each a drill or an 'explain' card, one after another, "
+                       "hands-free between tries. Every result is logged (GET /api/drill/log). Returns at once; "
+                       "follow it with drill_status.",
+        "parameters": {"type": "object", "properties": {
+            "title": {"type": "string"},
+            "steps": {"type": "array", "items": _DRILL_SCHEMA}}, "required": ["steps"]}}},
+    {"type": "function", "function": {
+        "name": "drill_status",
+        "description": "Where the running lesson or drill is: step, try, streak, the last try's checks "
+                       "(each with what was heard) and the results so far.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "stop_drill",
+        "description": "Stop the running lesson or drill now.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "last_take",
+        "description": "The notes of the most recent recorded take (a drill try or 'Your solo'): bar, beat "
+                       "and written note name for each.",
+        "parameters": {"type": "object", "properties": {}}}},
+]
+
 COACH_INSTRUCTIONS = """\
 You are the RealBook coach: a patient jazz teacher sitting next to an alto sax
 player who has the RealBook Navigator app open.
@@ -4596,6 +4660,13 @@ THE PLAYER
 They play alto sax and want to learn to improvise song by song. Assume they can
 read music and play the horn, but are new to jazz theory. Be warm, be brief, and
 always leave them with one specific thing to go and practise.
+
+DRILLS - LET THE APP LISTEN
+When they should play something specific, don't just describe it: build a short
+drill (run_drill) or a lesson (run_lesson). The app shows it as notation they can
+hear, counts them in, records, grades every try and repeats until they pass. Keep
+a drill small - 2 to 4 bars, one idea, a few clear targets - and follow it with
+drill_status to talk about what was heard.
 """
 
 
@@ -5035,6 +5106,17 @@ async def api_import_start(request: Request):
         body = {}
     src = (body or {}).get("source") if isinstance(body, dict) else None
     return BOOK_IMPORT.start(src)
+
+
+# ---------------------------------------------------------------- remote control
+# Claude, through the RealBook bridge on this Mac, drives the open page with the
+# same fixed menu of actions as the voice coach (see remote.py), and the app runs
+# drills and lessons on its own (see drills.py for the results log).
+import remote as _remote  # noqa: E402
+import drills as _drills  # noqa: E402
+
+app.include_router(_remote.make_router(lambda: [t["function"]["name"] for t in COACH_TOOLS]))
+app.include_router(_drills.make_router(_data_root("REALBOOK_DRILLS", _SIDE / "drills")))
 
 
 @app.get("/", response_class=HTMLResponse)
