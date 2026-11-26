@@ -983,6 +983,262 @@ else:
     check("with no loop the whole-tune alignment is unchanged", False, "no result")
 
 
+# ----------------------------------------------- separate the instruments
+# Meta AI's HT-Demucs 6-stem model exported to ONNX (MIT), on onnxruntime + numpy
+# alone - no PyTorch, no hosted service. A lead horn lands in "other" (measured
+# corr 0.79 on a synthesised mix), so "The horn" is an alias for that part. The
+# cleaned part feeds the EXISTING transcriber: no second notation path.
+import urllib.parse as _urlparse  # noqa: E402
+
+check("the instrument separator is available", server._isolate_available() is True)
+_parts = c.get("/api/isolate/parts")
+check("the separator names its six parts, the horn alias and the MIT model",
+      _parts.status_code == 200
+      and _parts.json().get("parts") == ["drums", "bass", "other", "vocals", "guitar", "piano"]
+      and _parts.json().get("horn") == "other"
+      and (_parts.json().get("model") or {}).get("license") == "MIT",
+      "HTTP %d" % _parts.status_code)
+
+_ISO = _Path(str(server._ISOLATE))
+_iso_wav = _ISO / "_selftest_iso.wav"
+_iso_t = _np.arange(int(2.0 * 44100), dtype=float) / 44100.0
+_iso_x = _np.clip(0.30 * _np.sin(2 * 3.141592653589793 * 440.0 * _iso_t)
+                  + 0.22 * _np.sin(2 * 3.141592653589793 * 82.41 * _iso_t), -1.0, 1.0)
+with _wave.open(str(_iso_wav), "wb") as _iw:
+    _iw.setnchannels(2)
+    _iw.setsampwidth(2)
+    _iw.setframerate(44100)
+    _iw.writeframes(_np.repeat((_iso_x * 32767.0).astype("<i2")[:, None], 2, axis=1).tobytes())
+_iso_body = _iso_wav.read_bytes()
+
+
+def _iso(meta, body=None):
+    _r = c.post("/api/isolate/start", content=body if body is not None else _iso_body,
+                headers={"X-Isolate-Meta": _urlparse.quote(_json.dumps(meta))})
+    if _r.status_code != 200:
+        return _r, None
+    _jid = _r.json()["id"]
+    _last = None
+    for _ in range(900):
+        _last = c.get("/api/isolate/status/" + _jid)
+        if _last.status_code != 200 or _last.json().get("state") in ("done", "error"):
+            break
+        time.sleep(0.05)
+    _st = _last.json() if _last is not None and _last.status_code == 200 else {}
+    _res = c.get("/api/isolate/result/" + _jid)
+    return _r, (_st, _res.json() if _res.status_code == 200 else {})
+
+
+_iso_meta = {"stem": "horn", "enhance": True, "tune": "ISOLATE SELFTEST",
+             "instrument": "Eb", "book": "rb1", "page": 40}
+_r, _done = _iso(_iso_meta)
+_iso_jid = _r.json().get("id", "0000000000000000") if _r.status_code == 200 else "0000000000000000"
+if _done and _done[0].get("state") == "done":
+    _res = _done[1]
+    check("the horn is separated and reported as the other part",
+          _res.get("stem") == "other",
+          "stem=%s" % _res.get("stem"))
+    check("every stem comes back with a level",
+          sorted((_res.get("levels") or {}).keys())
+          == ["bass", "drums", "guitar", "other", "piano", "vocals"],
+          str(sorted((_res.get("levels") or {}).keys())))
+    check("the enhancement says what it did", bool(_res.get("steps")),
+          str(_res.get("steps")))
+    check("the note says there is no saxophone stem",
+          "saxophone" in (_res.get("note") or ""),
+          str(_res.get("note")))
+    _iso_audio = c.get("/api/isolate/audio/%s/other" % _iso_jid)
+    check("the isolated part is served as a WAV",
+          _iso_audio.status_code == 200
+          and _iso_audio.content[:4] == b"RIFF" and _iso_audio.content[8:12] == b"WAVE",
+          "HTTP %d %d b" % (_iso_audio.status_code, len(_iso_audio.content)))
+else:
+    check("the horn is separated and reported as the other part", False, "no result")
+    check("every stem comes back with a level", False, "no result")
+    check("the enhancement says what it did", False, "no result")
+    check("the note says there is no saxophone stem", False, "no result")
+    check("the isolated part is served as a WAV", False, "no result")
+
+_r = c.post("/api/isolate/start", content=_iso_body, headers={"X-Isolate-Meta": "not json"})
+check("unreadable isolate metadata is refused in a sentence",
+      _r.status_code == 400 and "readable" in _r.json().get("detail", ""),
+      "HTTP %d %s" % (_r.status_code, _r.json().get("detail", "")))
+_r, _ = _iso({**_iso_meta, "stem": "saxophone"})
+check("a part the model does not make is refused",
+      _r.status_code == 400 and "unknown part" in _r.json().get("detail", ""),
+      "HTTP %d %s" % (_r.status_code, _r.json().get("detail", "")))
+_r = c.post("/api/isolate/start", content=b"", headers={"X-Isolate-Meta": "e30"})
+check("an empty recording is refused",
+      _r.status_code == 400 and "empty" in _r.json().get("detail", ""),
+      "HTTP %d" % _r.status_code)
+check("a job id that is not an id is refused",
+      c.get("/api/isolate/status/notahash").status_code == 400)
+check("an unknown job is a plain 404",
+      c.get("/api/isolate/status/0000000000000000").status_code == 404)
+check("a part that was never separated is a plain 404",
+      c.get("/api/isolate/audio/%s/piano" % _iso_jid).status_code == 404)
+check("a part that does not exist is refused",
+      c.get("/api/isolate/audio/%s/bagpipes" % _iso_jid).status_code == 400)
+_iso_saved = server.MAX_ISOLATE
+try:
+    server.MAX_ISOLATE = 1024
+    _r, _ = _iso(_iso_meta)
+    check("a recording over the cap is refused as too large",
+          _r.status_code == 413, "HTTP %d" % _r.status_code)
+finally:
+    server.MAX_ISOLATE = _iso_saved
+try:
+    _iso_wav.unlink()
+except OSError:
+    pass
+
+
+# ------------------------------------------------------- hear the changes
+# Our OWN chord recogniser (numpy alone: chromagram + chord templates + Viterbi).
+# No third-party model and no weights ship, because the strong public chord models
+# are CC BY-NC. The take is heard in concert pitch and printed in the player's own
+# written key by the same interval table the changes view uses.
+check("the chord recogniser is available", server._listen_available() is True)
+_list_info = c.get("/api/listen/info")
+check("the recogniser names its own MIT numpy model",
+      _list_info.status_code == 200
+      and (_list_info.json().get("model") or {}).get("runtime") == "numpy"
+      and (_list_info.json().get("model") or {}).get("license", "").startswith("MIT"),
+      "HTTP %d" % _list_info.status_code)
+check("the written-pitch move is the changes view's own",
+      server._shift_symbol("C-7", 5, 9) == "A-7", server._shift_symbol("C-7", 5, 9))
+
+_LIST_SR = server._listen_spec.SAMPLE_RATE
+
+
+def _list_bar(root_pc, secs=2.0, sr=None):
+    """One bar: a triad over its root an octave down, a synthesised changes test."""
+    sr = sr or _LIST_SR
+    t = _np.arange(int(secs * sr), dtype=float) / sr
+    x = _np.zeros_like(t)
+    for _semi in (0, 4, 7):
+        _f = 440.0 * 2.0 ** ((60 + root_pc + _semi - 69) / 12.0)
+        x = x + 0.26 * _np.sin(2 * 3.141592653589793 * _f * t)
+    _f0 = 440.0 * 2.0 ** ((60 + root_pc - 12 - 69) / 12.0)
+    x = x + 0.30 * _np.sin(2 * 3.141592653589793 * _f0 * t)
+    return _np.clip(x, -1.0, 1.0)
+
+
+_LIST = _Path(str(server._LISTEN))
+_list_wav = _LIST / "_selftest_listen.wav"
+_list_x = _np.concatenate([_list_bar(0), _list_bar(7)])          # C, then G
+with _wave.open(str(_list_wav), "wb") as _lw:
+    _lw.setnchannels(1)
+    _lw.setsampwidth(2)
+    _lw.setframerate(_LIST_SR)
+    _lw.writeframes((_list_x * 32767.0).astype("<i2").tobytes())
+_list_body = _list_wav.read_bytes()
+
+
+def _listen(meta, body=None):
+    _r = c.post("/api/listen/start", content=body if body is not None else _list_body,
+                headers={"X-Listen-Meta": _urlparse.quote(_json.dumps(meta))})
+    if _r.status_code != 200:
+        return _r, None
+    _jid = _r.json()["id"]
+    _last = None
+    for _ in range(900):
+        _last = c.get("/api/listen/status/" + _jid)
+        if _last.status_code != 200 or _last.json().get("state") in ("done", "error"):
+            break
+        time.sleep(0.05)
+    _st = _last.json() if _last is not None and _last.status_code == 200 else {}
+    _res = c.get("/api/listen/result/" + _jid)
+    return _r, (_st, _res.json() if _res.status_code == 200 else {})
+
+
+_list_meta = {"tune": "LISTEN SELFTEST", "instrument": "C", "book": "rb1",
+              "page": 40, "tempo": 120, "beats": 4, "bars": [0.0, 2.0]}
+_r, _done = _listen(_list_meta)
+_list_jid = _r.json().get("id", "0000000000000000") if _r.status_code == 200 else "0000000000000000"
+
+
+def _list_sym(d):
+    return [(ch.get("chord") if isinstance(ch, dict) else ch)
+            for ch in (d.get("chords") or [])]
+
+
+if _done and _done[0].get("state") == "done":
+    _res = _done[1]
+    check("the take is heard as one chord per bar",
+          _res.get("total") == 2, "total=%s" % _res.get("total"))
+    check("both bars are named", _res.get("named") == 2, str(_list_sym(_res)))
+    check("the key comes back in both pitches",
+          (_res.get("key") or {}).get("concert_name")
+          and (_res.get("key") or {}).get("written_name"),
+          str((_res.get("key") or {}).get("written_name")))
+    check("the note says an unjudged bar is left unnamed",
+          "left unnamed" in (_res.get("note") or ""),
+          str(_res.get("note"))[:90])
+    _lchart = c.get("/api/listen/chart/" + _list_jid)
+    check("the changes render as a chord chart",
+          _lchart.status_code == 200 and "<score-partwise" in _lchart.text
+          and _lchart.text.count("<harmony") == (_res.get("named") or 0),
+          "HTTP %d %d harmonies" % (_lchart.status_code, _lchart.text.count("<harmony")))
+    _r, _done_eb = _listen({**_list_meta, "instrument": "Eb", "tune": "LISTEN SELFTEST EB"})
+    _eb = _done_eb[1] if _done_eb and _done_eb[0].get("state") == "done" else {}
+    check("the E flat part prints the same changes moved",
+          _list_sym(_eb) and all(s != k for s, k in
+                                 zip(_list_sym(_eb), _list_sym(_res))),
+          "%s -> %s" % (_list_sym(_res), _list_sym(_eb)))
+else:
+    check("the take is heard as one chord per bar", False, "no result")
+    check("both bars are named", False, "no result")
+    check("the key comes back in both pitches", False, "no result")
+    check("the note says an unjudged bar is left unnamed", False, "no result")
+    check("the changes render as a chord chart", False, "no result")
+    check("the E flat part prints the same changes moved", False, "no result")
+
+_list_sil = _LIST / "_selftest_silent.wav"
+with _wave.open(str(_list_sil), "wb") as _sw:
+    _sw.setnchannels(1)
+    _sw.setsampwidth(2)
+    _sw.setframerate(_LIST_SR)
+    _sw.writeframes(_np.zeros(int(4.0 * _LIST_SR), dtype="<i2").tobytes())
+_r, _quiet = _listen({**_list_meta, "tune": "LISTEN SELFTEST SILENT"}, _list_sil.read_bytes())
+_q = _quiet[1] if _quiet and _quiet[0].get("state") == "done" else {}
+check("silence is left unnamed rather than guessed",
+      _q.get("named") == 0 and not any(_list_sym(_q)),
+      "named=%s" % _q.get("named"))
+
+_r = c.post("/api/listen/start", content=_list_body, headers={"X-Listen-Meta": "not json"})
+check("unreadable listen metadata is refused in a sentence",
+      _r.status_code == 400 and "readable" in _r.json().get("detail", ""),
+      "HTTP %d %s" % (_r.status_code, _r.json().get("detail", "")))
+_r, _ = _listen({**_list_meta, "instrument": "Zz"})
+check("an instrument the app does not have is refused",
+      _r.status_code == 400 and "unknown instrument" in _r.json().get("detail", ""),
+      "HTTP %d" % _r.status_code)
+_r = c.post("/api/listen/start", content=b"", headers={"X-Listen-Meta": "e30"})
+check("an empty take is refused",
+      _r.status_code == 400 and "empty" in _r.json().get("detail", ""),
+      "HTTP %d" % _r.status_code)
+check("a listen job id that is not an id is refused",
+      c.get("/api/listen/status/notahash").status_code == 400)
+check("an unknown listen job is a plain 404",
+      c.get("/api/listen/status/0000000000000000").status_code == 404)
+check("the chart of an unknown listen job is a plain 404",
+      c.get("/api/listen/chart/0000000000000000").status_code == 404)
+_list_saved = server.MAX_LISTEN
+try:
+    server.MAX_LISTEN = 1024
+    _r, _ = _listen(_list_meta)
+    check("a take over the cap is refused as too large",
+          _r.status_code == 413, "HTTP %d" % _r.status_code)
+finally:
+    server.MAX_LISTEN = _list_saved
+for _p in (_list_wav, _list_sil):
+    try:
+        _p.unlink()
+    except OSError:
+        pass
+
+
 # ------------------------------------------------------- the band (grid -> MIDI)
 # The arrangement engine turns a bar-gridded chart into a MIDI file with a COMPUTED
 # bar map; the browser renders it offline (SpessaSynth + GeneralUser GS) and posts the

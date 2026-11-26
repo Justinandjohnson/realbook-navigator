@@ -46,6 +46,16 @@ Each check SHALL show a tick or a cross and say what was heard.
 Tries SHALL repeat after `rest` seconds until `pass_streak` passes in a row or
 `max_tries`. A lesson SHALL then move to its next step.
 
+#### Scenario: Repeating until it is right
+
+- **WHEN** a drill sets a pass streak of 3 and the first try fails
+- **THEN** the app waits out the rest and starts the next try on its own, with no tap
+
+#### Scenario: A lesson moves on
+
+- **WHEN** a drill in a lesson reaches its pass streak
+- **THEN** the lesson starts its next step without the player doing anything
+
 ### Requirement: Results are logged
 
 Each finished step SHALL be appended to `/api/drill/log` (JSON lines, last 5000).

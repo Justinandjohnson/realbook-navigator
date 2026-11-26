@@ -70,6 +70,10 @@ fi
 "$PY" -c "import fitz, fastapi, uvicorn, numpy, onnxruntime" || {
   echo "the venv cannot see fitz/fastapi/uvicorn/numpy/onnxruntime; create it with --system-site-packages"; exit 1; }
 
+# The isolation model (the MIT HT-Demucs 6-stem ONNX, 136 MB) is not in git;
+# fetch it here so the bundle carries it and the app never downloads at runtime.
+"$SCRIPT_DIR/fetch-models.sh"
+
 cd "$APP"
 # PyInstaller's own --clean removes the workpath caches; --noconfirm overwrites
 # the output, so no manual recursive delete is needed here.
@@ -83,6 +87,7 @@ cd "$APP"
   --add-data "$(native "$APP")/coach:coach" \
   --add-data "$(native "$APP")/solo:solo" \
   --add-data "$(native "$LIB")/fingerings:fingerings" \
+  --add-data "$(native "$APP")/isolate/models:isolate/models" \
   --paths "$(native "$LIB")" \
   --hidden-import notation \
   --hidden-import convert \
@@ -93,6 +98,7 @@ cd "$APP"
   --hidden-import band \
   --hidden-import songbook \
   --hidden-import chartexport \
+  --hidden-import isolate \
   --collect-binaries pymupdf \
   --collect-data pymupdf \
   --exclude-module torch \

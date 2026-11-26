@@ -2803,6 +2803,561 @@ def api_solo_audio(job_id: str):
     return FileResponse(p, media_type="audio/wav")
 
 
+# --------------------------------------------------------------- the isolate
+#
+# A recording is separated into six stems by Meta AI's HT-Demucs 6-stem model,
+# exported to ONNX by StemSplit and MIT-licensed, running on onnxruntime + numpy
+# alone - the same shape as the solo transcriber, so no PyTorch ships. The stems
+# are drums, bass, other, vocals, guitar and piano. A lead horn lands in "other"
+# (measured, corr 0.79 on a synthesised mix), so "horn" is an alias for that stem
+# and the enhancement then keeps the line's own harmonics and drops what bleeds
+# into it. The cleaned stem is what the EXISTING solo route transcribes: this
+# section produces audio and adds no second notation path.
+
+_ISOLATE = _data_root("REALBOOK_ISOLATE", _SIDE / "isolate_takes")
+_ISOLATE.mkdir(parents=True, exist_ok=True)
+MAX_ISOLATE = 120 * 1024 * 1024
+_ISOLATE_ID = re.compile(r"^[0-9a-f]{16}$")
+_ISOLATE_MODEL = {
+    "name": "HT-Demucs 6-stem (htdemucs_6s), ONNX export",
+    "license": "MIT",
+    "copyright": "Meta AI (Demucs); ONNX export by StemSplit",
+    "source": "https://huggingface.co/StemSplitio/htdemucs-6s-onnx",
+    "runtime": "onnxruntime",
+}
+#: The parts the separator returns. "horn" is what the pane asks for when the
+#: user means "my line" - there is no saxophone stem, and a horn is in "other".
+_ISOLATE_STEMS = ("drums", "bass", "other", "vocals", "guitar", "piano")
+_ISOLATE_WANT = _ISOLATE_STEMS + ("horn",)
+
+if str(APP) not in sys.path:
+    sys.path.insert(0, str(APP))
+try:
+    import isolate as isolate_engine
+    import isolate.demucs_onnx as _isolate_sep
+    import isolate.enhance as _isolate_enh
+except Exception:
+    isolate_engine = None
+    _isolate_sep = None
+    _isolate_enh = None
+
+_ISOLATE_JOBS = {}
+_ISOLATE_LOCK = threading.Lock()
+_ISOLATE_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="isolate")
+
+
+def _isolate_available():
+    return isolate_engine is not None and isolate_engine.available()
+
+
+def _isolate_job_path(job_id):
+    return _ISOLATE / (job_id + ".json")
+
+
+def _isolate_audio_path(job_id):
+    return _ISOLATE / (job_id + ".in.wav")
+
+
+def _isolate_stem_path(job_id, stem):
+    return _ISOLATE / (job_id + "." + stem + ".wav")
+
+
+def _isolate_save(rec):
+    try:
+        _isolate_job_path(rec["id"]).write_text(
+            json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _isolate_get(job_id):
+    if not _ISOLATE_ID.match(job_id or ""):
+        raise HTTPException(400, "bad isolate id")
+    with _ISOLATE_LOCK:
+        rec = _ISOLATE_JOBS.get(job_id)
+    if rec is None:
+        p = _isolate_job_path(job_id)
+        if p.exists():
+            try:
+                rec = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                rec = None
+            if rec is not None:
+                with _ISOLATE_LOCK:
+                    _ISOLATE_JOBS[job_id] = rec
+    if rec is None:
+        raise HTTPException(404, "no such isolate")
+    return rec
+
+
+def _isolate_write_wav(path, x, sr):
+    """16-bit mono PCM - the shape the existing solo route already accepts."""
+    import wave
+
+    import numpy as np
+
+    a = np.clip(np.asarray(x, dtype=np.float32), -1.0, 1.0)
+    raw = (a * 32767.0).astype("<i2").tobytes()
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(int(sr))
+        w.writeframes(raw)
+
+
+def _isolate_run(job_id):
+    """The worker: recording -> six stems -> the one asked for -> enhanced."""
+    with _ISOLATE_LOCK:
+        rec = _ISOLATE_JOBS.get(job_id) or {}
+        rec["state"] = "running"
+        _ISOLATE_JOBS[job_id] = rec
+    _isolate_save(rec)
+    try:
+        import wave
+
+        import numpy as np
+
+        eng = isolate_engine
+        p = _isolate_audio_path(job_id)
+        with wave.open(str(p)) as w:
+            sr = w.getframerate()
+            ch = w.getnchannels()
+            width = w.getsampwidth()
+            raw = w.readframes(w.getnframes())
+        if width != 2:
+            raise ValueError("the recording must be 16-bit PCM")
+        x = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        if ch == 2:
+            x = x.reshape(-1, 2)
+        elif ch == 1:
+            x = x.reshape(-1, 1)
+        else:
+            raise ValueError("the recording must be mono or stereo")
+
+        if sr != eng.SAMPLE_RATE:                  # one sample rate from here on
+            mono = _isolate_enh.resample(x.mean(axis=1), sr, eng.SAMPLE_RATE)
+            x = mono.reshape(-1, 1)
+
+        mix = x.T.astype(np.float32)               # (channels, samples)
+        if mix.shape[0] == 1:
+            mix = np.repeat(mix, 2, axis=0)
+
+        stems = _isolate_sep.separate(mix, eng.SAMPLE_RATE, eng.model_path())
+        levels = {}
+        for name, part in stems.items():
+            a = _isolate_enh.to_mono(part)
+            rms = float(np.sqrt(np.mean(a * a))) if a.size else 0.0
+            levels[name] = round(20.0 * np.log10(max(rms, 1e-6)), 1)
+
+        wanted = rec.get("stem") or "horn"
+        if wanted == "horn":
+            wanted = "other"
+        if wanted not in stems:
+            raise ValueError("that part is not one this separator produces")
+        line = _isolate_enh.to_mono(stems[wanted])
+
+        steps = []
+        if rec.get("enhance"):
+            line, steps = _isolate_enh.enhance(line, eng.SAMPLE_RATE)
+
+        _isolate_write_wav(_isolate_stem_path(job_id, wanted), line, eng.SAMPLE_RATE)
+        note = "Isolated the %s part." % wanted
+        if wanted == "other":
+            note += (' The separator has no saxophone stem, so a horn lands in '
+                     '"other" and the enhancement then keeps its harmonics.')
+        # A part that came out quieter than what is around it cannot be fixed here,
+        # but saying nothing would let a mistaken reading pass as a clean one, so
+        # the same sentence the result already carries names it.
+        _others = {k: v for k, v in levels.items() if k != wanted}
+        if _others:
+            _loud = max(_others, key=_others.get)
+            _gap = _others[_loud] - levels.get(wanted, -999.0)
+            if _gap > 6.0:
+                note += (' The "%s" part is %.1f dB below "%s" here, so this may '
+                         'have kept more of the band than of your line.'
+                         % (wanted, _gap, _loud))
+        rec.update({
+            "state": "done",
+            "stem": wanted,
+            "seconds": round(len(line) / float(eng.SAMPLE_RATE), 2),
+            "steps": steps,
+            "levels": levels,
+            "note": note,
+            "model": _ISOLATE_MODEL,
+            "audio_url": "/api/isolate/audio/" + job_id + "/" + wanted,
+            "finished": int(time.time()),
+        })
+    except Exception as exc:
+        rec.update({"state": "error", "error": str(exc), "finished": int(time.time())})
+    with _ISOLATE_LOCK:
+        _ISOLATE_JOBS[job_id] = rec
+    _isolate_save(rec)
+
+
+@app.get("/api/isolate/parts")
+def api_isolate_parts():
+    """The parts the separator produces, and the honest name for a lead line."""
+    return {"available": _isolate_available(), "parts": list(_ISOLATE_STEMS),
+            "horn": "other", "model": _ISOLATE_MODEL}
+
+
+@app.post("/api/isolate/start")
+async def api_isolate_start(request: Request):
+    """Take a recording, separate it, keep one part, and enhance it."""
+    if not _isolate_available():
+        raise HTTPException(503, "the instrument separator is not installed")
+    body = await request.body()
+    if len(body) < 44:
+        raise HTTPException(400, "an empty recording")
+    if len(body) > MAX_ISOLATE:
+        raise HTTPException(413, "that recording is larger than 120 MB")
+    try:
+        meta = json.loads(urllib.parse.unquote(
+            request.headers.get("x-isolate-meta") or "{}"))
+    except ValueError:
+        raise HTTPException(400, "the isolate metadata was not readable")
+    if not isinstance(meta, dict):
+        raise HTTPException(400, "the isolate metadata was not readable")
+    wanted = str(meta.get("stem") or "horn").strip().lower()
+    if wanted not in _ISOLATE_WANT:
+        raise HTTPException(400, "unknown part %r" % wanted)
+    job_id = uuid.uuid4().hex[:16]
+    rec = {
+        "id": job_id,
+        "state": "queued",
+        "created": int(time.time()),
+        "stem": wanted,
+        "enhance": bool(meta.get("enhance")),
+        "tune": str(meta.get("tune") or "")[:120],
+        "instrument": str(meta.get("instrument") or "C"),
+        "book": str(meta.get("book") or "")[:16],
+        "page": meta.get("page"),
+        "bytes": len(body),
+    }
+    _isolate_audio_path(job_id).write_bytes(body)
+    with _ISOLATE_LOCK:
+        _ISOLATE_JOBS[job_id] = rec
+    _isolate_save(rec)
+    _ISOLATE_POOL.submit(_isolate_run, job_id)
+    return {"id": job_id, "state": "queued", "url": "/api/isolate/status/" + job_id}
+
+
+@app.get("/api/isolate/status/{job_id}")
+def api_isolate_status(job_id: str):
+    rec = _isolate_get(job_id)
+    return {
+        "id": rec.get("id"), "state": rec.get("state"), "stem": rec.get("stem"),
+        "tune": rec.get("tune"), "error": rec.get("error"),
+        "created": rec.get("created"), "finished": rec.get("finished"),
+    }
+
+
+@app.get("/api/isolate/result/{job_id}")
+def api_isolate_result(job_id: str):
+    rec = _isolate_get(job_id)
+    if rec.get("state") == "error":
+        return {"id": rec.get("id"), "state": "error",
+                "error": rec.get("error"), "tune": rec.get("tune")}
+    if rec.get("state") != "done":
+        raise HTTPException(409, "that recording is still being separated")
+    stem = rec.get("stem")
+    return {
+        "id": rec.get("id"), "state": "done", "tune": rec.get("tune"),
+        "instrument": rec.get("instrument"), "book": rec.get("book"),
+        "page": rec.get("page"), "stem": stem, "seconds": rec.get("seconds"),
+        "steps": rec.get("steps") or [], "levels": rec.get("levels") or {},
+        "note": rec.get("note"), "model": rec.get("model"),
+        "audio_url": "/api/isolate/audio/" + rec["id"] + "/" + str(stem),
+        "solo_url": "/api/solo/start",
+    }
+
+
+@app.get("/api/isolate/audio/{job_id}/{stem}")
+def api_isolate_audio(job_id: str, stem: str):
+    """The isolated part, 16-bit mono 44 100 - what the solo route transcribes."""
+    rec = _isolate_get(job_id)
+    if stem not in _ISOLATE_STEMS:
+        raise HTTPException(400, "unknown part %r" % stem)
+    p = _isolate_stem_path(rec["id"], stem)
+    if not p.exists():
+        raise HTTPException(404, "that part was not separated")
+    return FileResponse(p, media_type="audio/wav")
+
+
+# ------------------------------------------------------- hear the changes
+#
+# Our OWN chord recogniser (listen/), written against numpy alone: a chromagram,
+# chord templates, and a Viterbi pass over the bars. No PyTorch, no downloaded
+# weights, nothing whose licence would have to be checked before it could ship -
+# the strong public chord models are CC BY-NC, so the licence-safe route is our
+# own code. The take is heard in CONCERT pitch; the chords are then moved to the
+# player's written pitch by the SAME interval table the changes view uses. A bar
+# the recogniser cannot judge comes back unnamed, never guessed. The honest limit
+# travels with every result: a dense mix with drums and reverb is the hard case,
+# so the accuracy is modest and the chart editor is the fix loop.
+_LISTEN = _data_root("REALBOOK_LISTEN", _SIDE / "listen_takes")
+_LISTEN.mkdir(parents=True, exist_ok=True)
+MAX_LISTEN = 120 * 1024 * 1024
+_LISTEN_ID = re.compile(r"^[0-9a-f]{16}$")
+_LISTEN_MODEL = {
+    "name": "our own chord recogniser (chromagram + chord templates + Viterbi)",
+    "license": "MIT - this project's own code; no third-party model or weights",
+    "runtime": "numpy",
+}
+if str(APP) not in sys.path:
+    sys.path.insert(0, str(APP))
+try:
+    import listen as listen_engine
+    import listen.chords as _listen_chords
+    import listen.spectrum as _listen_spec
+except Exception:
+    listen_engine = None
+    _listen_chords = None
+    _listen_spec = None
+
+_LISTEN_JOBS = {}
+_LISTEN_LOCK = threading.Lock()
+_LISTEN_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="listen")
+
+
+def _listen_available():
+    return listen_engine is not None
+
+
+def _listen_job_path(job_id):
+    return _LISTEN / (job_id + ".json")
+
+
+def _listen_audio_path(job_id):
+    return _LISTEN / (job_id + ".wav")
+
+
+def _listen_save(rec):
+    try:
+        _listen_job_path(rec["id"]).write_text(
+            json.dumps(rec, ensure_ascii=False), "utf-8")
+    except OSError:
+        pass
+
+
+def _listen_get(job_id):
+    if not _LISTEN_ID.match(job_id or ""):
+        raise HTTPException(400, "bad listen id")
+    with _LISTEN_LOCK:
+        rec = _LISTEN_JOBS.get(job_id)
+    if rec is not None:
+        return rec
+    p = _listen_job_path(job_id)
+    if p.exists():
+        try:
+            return json.loads(p.read_text("utf-8"))
+        except (OSError, ValueError):
+            pass
+    raise HTTPException(404, "no such listen")
+
+
+def _listen_run(job_id):
+    """Hear the changes of one take, off the request thread."""
+    import wave as _w
+    import numpy as np
+    with _LISTEN_LOCK:
+        rec = _LISTEN_JOBS.get(job_id)
+    if rec is None:
+        return
+    rec["state"] = "running"
+    _listen_save(rec)
+    try:
+        with _w.open(str(_listen_audio_path(job_id)), "rb") as f:
+            sr = f.getframerate()
+            ch = f.getnchannels()
+            sw = f.getsampwidth()
+            raw = f.readframes(f.getnframes())
+        if sw != 2:
+            raise ValueError("the take must be 16-bit PCM")
+        if ch not in (1, 2):
+            raise ValueError("the take must be mono or stereo")
+        if sr != _listen_spec.SAMPLE_RATE:
+            raise ValueError("the take must be 22 050 Hz mono")
+        a = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+        if ch == 2:
+            a = a.reshape(-1, 2).mean(axis=1)
+
+        bars = rec.get("bars")
+        heard = _listen_chords.recognise(a, sr, bars)
+
+        # The audio is concert pitch; the app shows the player their written
+        # chords, which is the move the changes view already makes.
+        inst = rec.get("instrument") or "C"
+        steps, semis = _INSTRUMENT_INTERVAL.get(inst, (0, 0))
+        key = dict(heard.get("key") or {})
+        key["concert_name"] = key.get("name")
+        written_root = (int(key.get("root") or 0) + semis) % 12
+        key["written_root"] = written_root
+        key["written_name"] = _listen_chords.key_name(written_root, bool(key.get("minor")))
+
+        out_bars = []
+        for b in heard.get("bars") or []:
+            sym = b.get("chord")
+            out_bars.append({
+                "bar": b.get("bar"),
+                "chord": _shift_symbol(sym, steps, semis) if sym else None,
+                "concert": sym,
+                "confidence": b.get("confidence"),
+                "candidates": [_shift_symbol(c, steps, semis)
+                               for c in (b.get("candidates") or [])],
+            })
+        total = len(out_bars)
+        named = sum(1 for b in out_bars if b["chord"])
+
+        xml = _musicxml(
+            rec.get("tune") or "Changes", [], rec.get("beats") or 4,
+            _listen_chords.fifths_of(written_root, bool(key.get("minor"))),
+            "bass" if inst == "BassClef" else "treble",
+            rec.get("tempo") or 120,
+            chords={i: [(0, b["chord"])] for i, b in enumerate(out_bars) if b["chord"]},
+            measures=total or 1,
+        )
+
+        grid = None
+        book, page = rec.get("book"), rec.get("page")
+        if book and page is not None:
+            try:
+                g = _grid_read(book, page, inst, rec.get("tune") or "")
+                grid = {"book": g.get("book"), "page": g.get("page"),
+                        "page_read": g.get("page_read"), "title": g.get("title"),
+                        "bars": len(g.get("bars") or []), "key": g.get("key")}
+            except Exception as exc:                        # a refusal, not a crash
+                grid = {"refused": str(getattr(exc, "message", exc))}
+
+        used = ("the tune's own bar map" if bars
+                else "the take's own energy envelope")
+        note = ("Heard %d of %d bars and placed them on %s. Chords are what this "
+                "recogniser measured from the audio; a bar it could not judge is "
+                "left unnamed. A dense mix is hard - fix anything wrong in the "
+                "chart editor." % (named, total or 0, used))
+        if grid and grid.get("bars") is not None and grid.get("bars") != total:
+            note += (" The chart reads %d bars, this take %d, so check the bar "
+                     "count before trusting the alignment."
+                     % (grid["bars"], total))
+        rec.update({
+            "state": "done",
+            "key": key,
+            "chords": out_bars,
+            "named": named,
+            "total": total,
+            "measures": total,
+            "grid": grid,
+            "pitch": "written",
+            "xml": xml,
+            "note": note,
+            "model": _LISTEN_MODEL,
+            "seconds": round(len(a) / float(sr), 2),
+            "chart_url": "/api/listen/chart/" + job_id,
+            "finished": int(time.time()),
+        })
+    except Exception as exc:
+        rec.update({"state": "error", "error": str(exc), "finished": int(time.time())})
+    with _LISTEN_LOCK:
+        _LISTEN_JOBS[job_id] = rec
+    _listen_save(rec)
+
+
+@app.get("/api/listen/info")
+def api_listen_info():
+    """What the recogniser is, and whether it can run."""
+    return {"available": _listen_available(), "model": _LISTEN_MODEL}
+
+
+@app.post("/api/listen/start")
+async def api_listen_start(request: Request):
+    """Hear the changes of a take. The body is a 22 050 Hz mono WAV."""
+    if not _listen_available():
+        raise HTTPException(503, "the chord recogniser is not installed")
+    body = await request.body()
+    if len(body) < 44:
+        raise HTTPException(400, "an empty take")
+    if len(body) > MAX_LISTEN:
+        raise HTTPException(413, "that take is larger than 120 MB")
+    try:
+        meta = json.loads(urllib.parse.unquote(
+            request.headers.get("x-listen-meta") or "{}"))
+    except ValueError:
+        raise HTTPException(400, "the listen metadata was not readable")
+    if not isinstance(meta, dict):
+        raise HTTPException(400, "the listen metadata was not readable")
+    instrument = str(meta.get("instrument") or "C")
+    if instrument not in _INSTRUMENT_INTERVAL:
+        raise HTTPException(400, "unknown instrument %r" % instrument)
+    raw_bars = meta.get("bars")
+    bars = ([float(b) for b in raw_bars if isinstance(b, (int, float))]
+            if isinstance(raw_bars, list) else None)
+    try:
+        tempo = float(meta.get("tempo") or 120)
+    except (TypeError, ValueError):
+        tempo = 120.0
+    tempo = max(30.0, min(320.0, tempo))
+    try:
+        beats = int(meta.get("beats") or 4)
+    except (TypeError, ValueError):
+        beats = 4
+    beats = max(1, min(12, beats))
+    page_in = meta.get("page")
+    job_id = uuid.uuid4().hex[:16]
+    rec = {
+        "id": job_id, "state": "queued", "created": int(time.time()),
+        "tune": str(meta.get("tune") or "")[:120], "instrument": instrument,
+        "book": str(meta.get("book") or "")[:16],
+        "page": int(page_in) if isinstance(page_in, (int, float)) else None,
+        "tempo": tempo, "beats": beats, "bars": bars, "bytes": len(body),
+    }
+    _listen_audio_path(job_id).write_bytes(body)
+    with _LISTEN_LOCK:
+        _LISTEN_JOBS[job_id] = rec
+    _listen_save(rec)
+    _LISTEN_POOL.submit(_listen_run, job_id)
+    return {"id": job_id, "state": "queued", "url": "/api/listen/status/" + job_id}
+
+
+@app.get("/api/listen/status/{job_id}")
+def api_listen_status(job_id: str):
+    rec = _listen_get(job_id)
+    return {"id": rec.get("id"), "state": rec.get("state"), "tune": rec.get("tune"),
+            "named": rec.get("named"), "total": rec.get("total"),
+            "error": rec.get("error"), "created": rec.get("created"),
+            "finished": rec.get("finished")}
+
+
+@app.get("/api/listen/result/{job_id}")
+def api_listen_result(job_id: str):
+    rec = _listen_get(job_id)
+    if rec.get("state") == "error":
+        return {"id": rec.get("id"), "state": "error",
+                "error": rec.get("error"), "tune": rec.get("tune")}
+    if rec.get("state") != "done":
+        raise HTTPException(409, "that take is still being heard")
+    return {
+        "id": rec.get("id"), "state": "done", "tune": rec.get("tune"),
+        "instrument": rec.get("instrument"), "book": rec.get("book"),
+        "page": rec.get("page"), "tempo": rec.get("tempo"), "beats": rec.get("beats"),
+        "key": rec.get("key"), "pitch": rec.get("pitch"),
+        "chords": rec.get("chords") or [], "named": rec.get("named"),
+        "total": rec.get("total"), "measures": rec.get("measures"),
+        "grid": rec.get("grid"), "note": rec.get("note"), "model": rec.get("model"),
+        "seconds": rec.get("seconds"),
+        "chart_url": "/api/listen/chart/" + rec["id"],
+    }
+
+
+@app.get("/api/listen/chart/{job_id}")
+def api_listen_chart(job_id: str):
+    """The chord chart, as MusicXML. An unnamed bar prints no chord."""
+    rec = _listen_get(job_id)
+    if rec.get("state") != "done" or not rec.get("xml"):
+        raise HTTPException(404, "that take has no chart yet")
+    return Response(rec["xml"],
+                    media_type="application/vnd.recordare.musicxml+xml")
+
+
 # ------------------------------------------------------------------ the band
 #
 # The band is rendered to a FILE, not played by a second transport. The browser
