@@ -1,0 +1,52 @@
+name: Feature request
+description: Suggest a change or a new capability for RealBook Navigator.
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome. Describe the problem first — the what and the why — so the
+        best solution can be chosen rather than guessed.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do that is hard or impossible today?
+      placeholder: When I practise a ii–V–I I have to transpose the chart by hand every time…
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What would you like to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you have considered
+      description: Any workarounds, or other apps that do this well.
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of the app is this about?
+      options:
+        - Charts / lead sheets
+        - Practice tools (metronome, tuner, loop, tempo)
+        - Coach (the voice assistant)
+        - Desktop app / packaging
+        - Other
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true

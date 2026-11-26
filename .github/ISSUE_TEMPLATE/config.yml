@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea (discussion)
+    url: https://github.com/Justinandjohnson/realbook-navigator/discussions
+    about: Ask a question or float an idea that is not yet a concrete bug or feature.
+  - name: Security or secret leak
+    url: https://github.com/Justinandjohnson/realbook-navigator/security/advisories/new
+    about: Please report anything security-sensitive privately, not as a public issue.

@@ -1,0 +1,18 @@
+# RealBook Navigator — server runtime dependencies.
+#
+# The app is run directly (`/opt/homebrew/bin/python3 server.py`) or frozen into a
+# single-file sidecar with src-tauri/scripts/build-sidecar.sh. Until now this list
+# lived only in a comment inside that build script; it is recorded here so it is
+# explicit and so Dependabot can watch it (see .github/dependabot.yml).
+#
+# PyInstaller is a build-time-only tool and is intentionally NOT listed here; the
+# sidecar build installs it into a throwaway venv.
+
+fastapi>=0.115
+uvicorn>=0.30
+pymupdf>=1.24
+
+# Optional. Only imported at runtime when REALBOOK_SENTRY_DSN is set; see the
+# "crash reporting" block in server.py. Leave installed so the packaged sidecar
+# can report errors when an operator turns it on.
+sentry-sdk>=2.0

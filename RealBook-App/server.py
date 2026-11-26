@@ -121,6 +121,34 @@ from fastapi.staticfiles import StaticFiles
 
 from importer import BookImport
 
+# ------------------------------------------------------------- crash reporting
+#
+# Opt-in, additive crash/error reporting. The Sentry Python SDK is initialised
+# only when REALBOOK_SENTRY_DSN is set to a non-empty value. When it is unset -
+# the default, and how this app has always run - `sentry_sdk` is never imported,
+# never initialised, and every code path below behaves exactly as before.
+#
+# Where the DSN comes from: create a project of platform "Python / FastAPI" in
+# Sentry (sentry.io), then copy the project's "Client Keys (DSN)" value (it looks
+# like https://<key>@o<orgId>.ingest.sentry.io/<projectId>). Set THAT value as
+# REALBOOK_SENTRY_DSN in the environment (or in keys.json). It is a credential:
+# it is never written into the repository and never printed.
+#
+# One method, no fallback: reporting is genuinely on when the DSN is set and
+# genuinely off when it is not. If a DSN is set but the SDK is missing, the
+# server fails loudly and names the missing package rather than silently running
+# with reporting half-configured.
+SENTRY_DSN = (os.environ.get("REALBOOK_SENTRY_DSN") or "").strip()
+SENTRY_ACTIVE = False
+if SENTRY_DSN:
+    import sentry_sdk
+
+    # FastAPI/Starlette instrumentation is enabled automatically by the SDK, so
+    # an unhandled exception reaching a 5xx becomes a Sentry issue with the
+    # request attached. Errors only: no performance tracing is wanted here.
+    sentry_sdk.init(dsn=SENTRY_DSN, traces_sample_rate=0.0)
+    SENTRY_ACTIVE = True
+
 # ------------------------------------------------------------------- data paths
 #
 # The book PDFs, the practice Library and the exercise shelves are the player's

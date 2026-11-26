@@ -1,0 +1,40 @@
+# Dependency updates for every ecosystem this repository actually contains.
+#
+# pip     -> RealBook-App/requirements.txt (the FastAPI/PyMuPDF server)
+# cargo   -> RealBook-App/src-tauri/Cargo.toml (the Tauri desktop shell)
+#
+# There is deliberately NO "npm" entry: the repository has no package.json
+# (verified by a repo-wide search), so an npm updater would be a bot that never
+# runs. Add one here if a JS toolchain is ever introduced.
+#
+# Conflict guidance: no extra `registries:` or versioning strategy is needed; the
+# repo uses plain public PyPI and crates.io.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/RealBook-App"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "python"]
+    groups:
+      python-minor-and-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "cargo"
+    directory: "/RealBook-App/src-tauri"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "rust"]
+
+  # Keep the GitHub Actions used by the workflows current too.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels: ["dependencies", "ci"]

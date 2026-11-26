@@ -1,0 +1,41 @@
+# Hand a labelled issue to the coding agent.
+#
+# INERT UNTIL ENABLED. This workflow does nothing until BOTH:
+#   1. the repository secret ANTHROPIC_API_KEY exists, and
+#   2. an issue is given the "ai-fix" label.
+# See .github/AGENTS.md for the full loop and the one-time setup.
+#
+# The agent works in a branch and opens a pull request; it never pushes to
+# master. Nothing merges without a human approval.
+name: Claude Code (on label)
+
+on:
+  issues:
+    types: [labeled]
+
+jobs:
+  claude-on-label:
+    # Only the chosen label starts the agent.
+    if: github.event.label.name == 'ai-fix'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          label_trigger: "ai-fix"
+          # Give the agent the issue text as its instructions, and let it open a PR.
+          prompt: |
+            Fix the issue described below and open a pull request against master.
+            Keep the change additive and minimal, follow the repo's existing style,
+            and do not touch anything unrelated to this issue.
+
+            Repository: ${{ github.repository }}
+            Issue #${{ github.event.issue.number }}: ${{ github.event.issue.title }}
+
+            ${{ github.event.issue.body }}
+          claude_args: |
+            --max-turns 30
