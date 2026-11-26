@@ -63,7 +63,7 @@ jobs:
       # The action's revision is the rustup toolchain specifier, so this pins
       # the exact toolchain rather than "stable".
       - name: Install Rust 1.87.0
-        uses: dtolnay/rust-toolchain@1.87.0
+        uses: dtolnay/rust-toolchain@1.120.0
 
       # Node is used only to install the Tauri CLI; the app itself has no JS
       # build step (build.frontendDist points straight at ../static).
