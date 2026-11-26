@@ -120,6 +120,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from importer import BookImport
+from songbook import grid as songbook_grid
+from songbook import irealcodec as songbook_codec
+from songbook import store as chart_store
 
 # ------------------------------------------------------------- crash reporting
 #
@@ -1083,6 +1086,13 @@ def api_fingering(note: str, instrument: str = "saxophone"):
 # - "changes read from the page" - and never treated as the authority.
 
 HARMONY_AI = LIBRARY / "harmony_ai"
+# The computed bar grid for our own tunes: a NEW folder beside harmony_ai. The
+# harmony records themselves are only ever read by the grid.
+GRID_AI = _data_root("REALBOOK_GRID", LIBRARY / "grid_ai")
+# The player's own imported charts. Deliberately NOT under LIBRARY: the app's
+# first-run import rewrites files there and compares sizes, so user charts live
+# in the app data directory where nothing else writes.
+CHARTS = _data_root("REALBOOK_CHARTS", _app_data() / "charts")
 _HARMONY_CACHE = {}
 
 
@@ -1785,6 +1795,96 @@ def api_changes(book: str, page: int, key: str = "", instrument: str = "",
         "unclear": rec.get("unclear", 0), "notes": rec.get("notes"),
         "source": rec.get("source", "openai vision - machine read, check the chart"),
     }
+
+
+# ------------------------------------------------------------------ songbook
+#
+# The iReal Pro bridge, additive and beside everything else: import/export
+# charts through the irealb:// codec, keep the player's own charts in the app
+# data directory (never inside Library/, which the first-run import rewrites),
+# and serve an on-demand bar grid for our own scanned tunes.
+
+@app.get("/api/charts")
+def api_charts():
+    """Every stored chart, as a summary. Reports what is actually stored."""
+    return {"charts": chart_store.listing(CHARTS)}
+
+
+@app.post("/api/charts/import")
+async def api_charts_import(request: Request):
+    """Import a chart from an irealb:// string or payload.
+
+    Body: JSON {"irealb": "<irealb://... or bare payload>"}. The same chart
+    imported twice replaces rather than duplicates, because the id is derived
+    from the tune.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "the body must be JSON with an irealb value")
+    text = body.get("irealb") if isinstance(body, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(400, "the request needs a non-empty irealb value")
+    try:
+        saved = chart_store.import_chart(CHARTS, text)
+    except songbook_codec.CodecError as e:
+        raise HTTPException(400, str(e))
+    return {"imported": len(saved), "charts": saved}
+
+
+@app.get("/api/charts/{cid}")
+def api_chart_get(cid: str):
+    """One stored chart in full. A missing chart is said to be missing."""
+    try:
+        return chart_store.load(CHARTS, cid)
+    except chart_store.BadId:
+        raise HTTPException(400, "not a chart id")
+    except chart_store.Missing:
+        raise HTTPException(404, "no such chart")
+
+
+@app.get("/api/charts/{cid}/irealb")
+def api_chart_export(cid: str):
+    """A stored chart, exported back to irealb:// through the codec."""
+    try:
+        url = chart_store.export(CHARTS, cid)
+    except chart_store.BadId:
+        raise HTTPException(400, "not a chart id")
+    except chart_store.Missing:
+        raise HTTPException(404, "no such chart")
+    return {"id": cid, "irealb": url}
+
+
+@app.delete("/api/charts/{cid}")
+def api_chart_delete(cid: str):
+    """Forget a stored chart."""
+    try:
+        removed = chart_store.delete(CHARTS, cid)
+    except chart_store.BadId:
+        raise HTTPException(400, "not a chart id")
+    if not removed:
+        raise HTTPException(404, "no such chart")
+    return {"id": cid, "removed": True}
+
+
+@app.get("/api/grid/{book}/{page}")
+def api_grid(book: str, page: int):
+    """The bar grid for one scanned page, computed on demand and cached.
+
+    Computed from the same vision path the chord read uses, cached in its own
+    file under grid_ai/ (never in the harmony records). A page with no
+    machine-read chords, or one the vision path cannot grid, is refused.
+    """
+    if book not in BOOK_META:
+        raise HTTPException(404, "unknown book")
+    rec = (_harmony_book(book) or {}).get(str(page))
+    if rec is None or not (rec.get("chords") or []):
+        raise HTTPException(404, "no changes were read for that page")
+    pdf = _book_pdf("Eb", book)
+    try:
+        return songbook_grid.build_grid(book, page, pdf, rec, GRID_AI)
+    except songbook_grid.NoGrid as e:
+        raise HTTPException(422, f"no grid for this page: {e}")
 
 
 # -------------------------------------------------------------------- audio

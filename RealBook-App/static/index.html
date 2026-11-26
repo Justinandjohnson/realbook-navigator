@@ -428,6 +428,36 @@ input[type=search]::placeholder{color:var(--dim)}
   background:var(--glass-bg-strong); color:var(--tx); font:600 12.5px var(--font-round); cursor:pointer;
 }
 .annlayer .annbub button.go{background:linear-gradient(150deg,var(--amber),var(--amber-deep)); color:#20160a; border-color:transparent}
+/* ---------- the chord grid (the tune's bar grid, beside the scan) ----------
+   A view toggle swaps the scanned page for a plain DOM grid. Bars are laid out
+   four to a row exactly as the printed systems are, and each cell carries the
+   bar number it stands for, so a bar highlight and the follow highlight mark
+   the same bar here as on the page with no geometry of its own. */
+.gridpane{
+  display:none; width:100%; max-width:min(96vw, 940px);
+  max-height:calc(100dvh - 176px); overflow:auto;
+  padding:14px; border-radius:var(--r-sm);
+  background:var(--glass-bg-strong); border:1px solid var(--glass-line);
+  color:var(--tx); font:500 13px var(--font-round); line-height:1.3;
+}
+.sheet.grid .gridpane{display:block}
+.sheet.grid .chartwrap{display:none}
+/* No grid for this page: show the message but keep the scanned page available. */
+.sheet.gridmiss .gridpane{display:block}
+.gridpane h3{margin:0 0 8px; font:640 14.5px var(--font-round); letter-spacing:.03em}
+.gridpane .gnote{color:var(--dim); font-size:12.5px; line-height:1.45; margin:6px 0 12px}
+.gridrow{display:grid; grid-template-columns:2.4em repeat(4, minmax(0, 1fr)); gap:6px; margin-bottom:6px}
+.gridrow .rnum{font:600 11px var(--font-round); color:var(--dim); align-self:center; text-align:right; padding-right:2px}
+.gridbar{
+  position:relative; min-height:48px; border-radius:8px; padding:6px 5px 5px;
+  background:rgba(255,255,255,.045); border:1px solid var(--glass-line);
+  display:flex; align-items:center; justify-content:center; text-align:center;
+}
+.gridbar .chord{font:640 15px/1.25 var(--font-round); color:var(--tx); overflow-wrap:anywhere}
+.gridbar .sec{position:absolute; left:6px; top:2px; font:700 10px var(--font-round); color:var(--amber); letter-spacing:.06em}
+.gridbar.mark{background:rgba(111,208,140,.22); box-shadow:0 0 0 1.5px rgba(111,208,140,.85) inset}
+.gridbar.live{background:rgba(240,184,102,.20); box-shadow:0 0 0 1.5px rgba(240,184,102,.9) inset}
+.gridbar.empty .chord{color:var(--dim); font-weight:500}
 .annbar{
   position:fixed; left:50%; bottom:calc(84px + env(safe-area-inset-bottom)); transform:translateX(-50%);
   z-index:95; display:flex; align-items:center; gap:10px; max-width:min(94vw, 560px);
@@ -905,6 +935,7 @@ input[type=search]::placeholder{color:var(--dim)}
   <header>
     <div class="title"><b id="sh-title"></b><i id="sh-meta"></i></div>
     <button class="iconbtn" id="sh-ann" title="annotate" aria-label="annotate">✏️</button>
+    <button class="iconbtn" id="sh-view" title="chord grid" aria-label="chord grid" aria-pressed="false">▦</button>
     <button class="iconbtn" id="sh-solo-btn" title="record your solo" aria-label="record your solo">🎤</button>
     <button class="iconbtn" id="sh-band-btn" title="play with the band" aria-label="play with the band">🎹</button>
     <button class="iconbtn" id="sh-side-btn" title="reference panel" aria-label="reference panel">🎼</button>
@@ -916,7 +947,7 @@ input[type=search]::placeholder{color:var(--dim)}
     <button class="iconbtn" id="sh-close" aria-label="close">✕</button>
   </header>
   <div class="panes">
-    <div class="body"><div class="chartwrap"><img id="sh-img" alt="lead sheet"><div class="syncbox" id="sh-syncbox"></div><div class="annlayer" id="sh-annlayer"></div></div></div>
+    <div class="body"><div class="chartwrap"><img id="sh-img" alt="lead sheet"><div class="syncbox" id="sh-syncbox"></div><div class="annlayer" id="sh-annlayer"></div></div><div class="gridpane" id="sh-grid"></div></div>
     <aside class="side" id="sh-side"></aside>
     <aside class="solopane" id="sh-solo"></aside>
     <aside class="solopane bandpane" id="sh-band"></aside>
@@ -1031,6 +1062,9 @@ async function selectInst(key){
   });
 
   renderInstBar();
+  // If the chord grid is on, it must move to the new instrument's pitch with
+  // the scan; it reads activeInst, so re-reading it is the whole change.
+  if (window.Grid && window.Grid.isGrid()) window.Grid.build();
   run();
 }
 
@@ -1087,6 +1121,7 @@ async function openSheet(r){
   cur = { ...r };
   txKey = '';
   txSrc = '';
+  if (window.Grid) window.Grid.reset();
   $('#sheet').classList.add('open');
   document.body.style.overflow = 'hidden';
   await showPage();
@@ -1102,6 +1137,8 @@ async function showPage(){
 
   if (r.ex){
     // A page of a practice book, not a chart.
+    if (window.Grid) Grid.off();
+    const vbtn = $('#sh-view'); if (vbtn) vbtn.style.display = 'none';
     if (r._noted !== r.page){ r.notation = null; r.bar = 0; r._noted = r.page; }
     $('#sh-meta').textContent =
       `${r.author ? r.author + ' · ' : ''}page ${r.page} of ${r.pages}` +
@@ -1122,6 +1159,7 @@ async function showPage(){
 
   $('#sh-meta').textContent =
     `${r.book_label} · PDF page ${r.pdf_page}${r.printed_page ? ' (book p'+r.printed_page+')' : ''}`;
+  const vbtn = $('#sh-view'); if (vbtn) vbtn.style.display = '';
   img.src = `/api/chart/${activeInst}/${r.book}/${r.pdf_page}?dpi=170`;
   $('#sh-prev').disabled = r.pdf_page <= 1;
   $('#sh-next').disabled = r.pdf_page >= (PAGES[r.book] || 9999);
@@ -1218,6 +1256,9 @@ async function renderChanges(r){
   if (srcSel) srcSel.addEventListener('change', () => { txSrc = srcSel.value; renderChanges(r); });
   const sel = box.querySelector('#tx-key');
   if (sel) sel.addEventListener('change', () => { txKey = sel.value; renderChanges(r); });
+  // The grid reads its chords from this same call, so it moves with any change
+  // of instrument or key the scan follows.
+  if (window.Grid && Grid.isGrid()) Grid.build();
 }
 
 // The viewer serves two things — a chart from a Real Book, and a page from a
@@ -3490,6 +3531,9 @@ const Anno = (function(){
       d.appendChild(x);
       el.appendChild(d);
     });
+    // The grid marks the same bars the bands cover, through the same numbers -
+    // not a second geometry.
+    if (window.Grid) window.Grid.setMarks(rec.bands.map(function(b){ return { from: b.from, to: b.to }; }));
     rec.notes.forEach(function(n){
       const d = document.createElement('button');
       d.className = 'annnote' + (n.text ? '' : ' empty');
@@ -3790,6 +3834,162 @@ window.Anno = Anno;
   });
 })();
 
+// ---------- the chord grid: the tune's bar grid, beside the scanned page
+//
+// A view toggle swaps the scan for a DOM grid. The grid's bar structure comes
+// from /api/grid; its chords come from the very same /api/changes call the scan
+// uses, by position, so switching instrument moves the grid by exactly the
+// interval it moves the scan - there is no second transposition here.
+//
+// Bar highlighting reuses the existing paths rather than a second geometry:
+// Anno.highlightBars feeds markBars(), the player's follow highlight feeds
+// markLive(), and a cell is marked by the bar number it stands for - the number
+// those paths already speak in. Nothing here runs while the grid is not shown.
+const Grid = (function(){
+  let marks = [];     // [{from, to}] - the highlighted bar ranges
+  let live = 0;       // the bar the follow highlight is on, 0 = none
+
+  function pane(){ return document.querySelector('#sh-grid'); }
+  function sheetEl(){ return document.querySelector('#sheet'); }
+  function isGrid(){ const s = sheetEl(); return !!s && s.classList.contains('grid'); }
+
+  function message(msg){
+    const p = pane(); if (!p) return;
+    p.innerHTML = '<h3>Chord grid</h3><p class="gnote">' + esc(String(msg)) + '</p>';
+  }
+
+  // Three states: 'grid' (the grid is shown), 'miss' (there is no grid - the
+  // message is shown AND the scan stays available) and 'off'.
+  function setState(state){
+    const s = sheetEl(); if (!s) return;
+    s.classList.toggle('grid', state === 'grid');
+    s.classList.toggle('gridmiss', state === 'miss');
+    const btn = document.querySelector('#sh-view');
+    if (btn){
+      const on = state === 'grid';
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.title = on ? 'scanned page' : 'chord grid';
+    }
+  }
+  function fail(msg){ message(msg); setState('miss'); }
+
+  async function build(){
+    const p = pane(); if (!p) return false;
+    p.innerHTML = '<h3>Chord grid</h3><p class="gnote">Reading the bar grid\u2026</p>';
+    setState('grid');                       // the pane replaces the scan
+    const r = cur;
+    if (!r || !r.book){ fail('The chord grid is for a Real Book chart.'); return false; }
+    // The changes call resolves the E flat page the read covers and transposes
+    // to the instrument on screen - the exact path the scan's changes use.
+    let d;
+    try {
+      const parts = ['instrument=' + encodeURIComponent(activeInst)];
+      if (txKey) parts.push('key=' + encodeURIComponent(txKey));
+      if (txSrc) parts.push('src=' + encodeURIComponent(txSrc));
+      const tname = r.tune || r.title;
+      if (activeInst !== 'Eb' && tname) parts.push('title=' + encodeURIComponent(tname));
+      d = await api('/api/changes/' + r.book + '/' + r.pdf_page + '?' + parts.join('&'));
+    } catch (e){ fail('There are no changes for this page, so there is no grid.'); return false; }
+    if (!d || d.detail){ fail((d && d.detail) || 'There are no changes for this page, so there is no grid.'); return false; }
+    const ebp = d.page_read || r.pdf_page;
+    let g;
+    try { g = await api('/api/grid/' + r.book + '/' + ebp); }
+    catch (e){ fail('There is no bar grid for this page yet.'); return false; }
+    // A refusal from the route (a JSON detail) must never look like an empty
+    // reading: with no bars, the grid says so and the scan stays available.
+    if (!g || g.detail || !Array.isArray(g.bars) || !g.bars.length){
+      fail((g && g.detail) || 'There is no bar grid for this page yet.');
+      return false;
+    }
+    render(g, d);
+    return true;
+  }
+
+  function render(g, d){
+    const p = pane(); if (!p) return;
+    const bars = g.bars || [];
+    const secs = {};
+    (g.sections || []).forEach(s => { secs[Number(s.bar)] = s.label; });
+    const total = (g.cells || []).length;
+    const chords = (d && d.chords && d.chords.length === total) ? d.chords : null;
+    let ci = 0;
+    let html = '<h3>Chord grid' + (g.title ? ' · ' + esc(String(g.title)) : '') + '</h3>' +
+      '<p class="gnote">' + esc(String(g.time || '')) + ' \u00b7 ' + bars.length + ' bars' +
+      ' \u00b7 machine-read bars, chords from the page read \u2014 check the chart.</p>';
+    for (let i = 0; i < bars.length; i += 4){
+      html += '<div class="gridrow"><span class="rnum">' + (i + 1) + '</span>';
+      for (let j = i; j < Math.min(i + 4, bars.length); j++){
+        const b = bars[j];
+        const cs = (b.cells || []).map(c => chords ? chords[ci++] : c.chord);
+        const sec = secs[b.n] ? '<span class="sec">' + esc(String(secs[b.n])) + '</span>' : '';
+        html += '<div class="gridbar' + (cs.length ? '' : ' empty') + '" data-bar="' + b.n + '">' +
+          sec + '<span class="chord">' + esc(cs.join(' ') || '\u00b7') + '</span></div>';
+      }
+      html += '</div>';
+    }
+    p.innerHTML = html;
+    applyMarks();
+  }
+
+  function applyMarks(){
+    const p = pane(); if (!p) return;
+    p.querySelectorAll('.gridbar').forEach(b => {
+      const n = Number(b.dataset.bar);
+      b.classList.toggle('live', live > 0 && n === live);
+      b.classList.toggle('mark', marks.some(m => n >= m.from && n <= m.to));
+    });
+  }
+
+  // The same two entry points the existing paths already drive.
+  function markBars(from, to){
+    from = Number(from); to = Number(to == null ? from : to);
+    if (!(from > 0)) return;
+    marks.push({ from: Math.min(from, to), to: Math.max(from, to) });
+    if (isGrid()) applyMarks();
+  }
+  function setMarks(list){
+    marks = (list || []).filter(x => x && x.from)
+      .map(x => ({ from: Number(x.from), to: Number(x.to == null ? x.from : x.to) }));
+    if (isGrid()) applyMarks();
+  }
+  function markLive(n){
+    live = Number(n) || 0;
+    if (isGrid()) applyMarks();
+  }
+
+  async function toggle(){
+    const s = sheetEl(); if (!s) return;
+    // Off if the grid or its message is up; otherwise read the grid.
+    if (s.classList.contains('grid') || s.classList.contains('gridmiss')){
+      setState('off'); return;
+    }
+    if (cur && cur.ex){ notice('The chord grid is for a Real Book chart.'); return; }
+    await build();
+  }
+  function reset(){ marks = []; live = 0; const p = pane(); if (p) p.innerHTML = ''; }
+  function off(){ setState('off'); }
+
+  return {
+    toggle, build, reset, off, isGrid, markBars, setMarks, markLive,
+    get markedBars(){
+      const p = pane(); if (!p) return [];
+      return Array.from(p.querySelectorAll('.gridbar.mark')).map(b => Number(b.dataset.bar));
+    },
+    get liveBar(){
+      const p = pane(); if (!p) return 0;
+      const b = p.querySelector('.gridbar.live');
+      return b ? Number(b.dataset.bar) : 0;
+    },
+  };
+})();
+window.Grid = Grid;
+
+(function(){
+  const btn = document.querySelector('#sh-view');
+  if (btn) btn.addEventListener('click', function(){ Grid.toggle(); });
+})();
+
 // ---------- the player: the tune's own recording, slowed without moving pitch
 //
 // The app ships no recordings, so the player brings their own and it is kept
@@ -3869,6 +4069,7 @@ window.Anno = Anno;
     // stays off and the message says why.
     const onPage = mapFor == null || mapPage == null || String(mapFor) === String(mapPage);
     const i = ((sync || mapping) && onPage) ? barAt(audio.currentTime) : -1;
+    if (window.Grid) window.Grid.markLive(i < 0 ? 0 : i + 1);
     if (i < 0){ box.style.display = 'none'; return; }
     const b = map[i], nx = map[i + 1];
     // A bar runs to the next bar along; at the end of a line of music - or the

@@ -993,6 +993,99 @@ check("the GeneralUser GS bank is vendored, pinned by checksum and freely licens
 check("no vendor SoundFont, style pack or branding is vendored",
       not any(("irealsound" in p.name.lower()) or p.name.lower().endswith((".mid", ".m4a"))
               for p in _V.iterdir()))
+# ---------------------------------------------------------------- songbook
+# The irealb:// codec, the user chart store and the bar grid. The codec fixture
+# is built in-process so the test ships no vendor content.
+import json as _json2  # noqa: E402
+import tempfile as _tempfile  # noqa: E402
+
+_codec = server.songbook_codec
+_store = server.chart_store
+_grid = server.songbook_grid
+_model = __import__("songbook.model", fromlist=["model"])
+
+_chart = _model.Chart.from_dict({
+    "id": None, "title": "TEST TUNE", "composer": "ANON", "style": "Medium Swing",
+    "key": "Eb", "minor": False, "tempo": 132, "time": "4/4",
+    "sections": [{"label": "A", "bar": 0}],
+    "bars": [{"section": "A", "repeat": "start",
+              "cells": [{"beat": 0, "chord": "E-7"}, {"beat": 1, "chord": "A7"},
+                        {"beat": 2, "chord": "D^7", "alternate": "Eb^7/F"},
+                        {"beat": 3, "chord": "x"}],
+              "ending": None, "final": False, "rehearsal": "<Fine>"},
+             {"section": "A", "repeat": "end", "ending": 1,
+              "cells": [{"beat": 0, "chord": "C-7", "unclear": False}],
+              "final": True, "rehearsal": None}],
+})
+_url = _codec.encode(_chart)
+_back = _codec.decode(_url)
+check("codec: a chart round trips losslessly (decode(encode(c)) == c)",
+      _back.to_dict() == _chart.to_dict(),
+      f"{len(_back.bars)} bars, {len(_back.chord_sequence())} chords")
+check("codec: the bare payload form decodes to the same model",
+      _codec.decode(_codec.encode_payload(_chart)).to_dict() == _chart.to_dict())
+for _bad, _name in [("", "empty"), ("hello, not a chart", "garbage"),
+                    ("irealb://AAAA=BBBB=CCCC", "wrong sentinel")]:
+    try:
+        _codec.decode(_bad)
+        check(f"codec: {_name} input is refused", False, "did not refuse")
+    except _codec.CodecError:
+        check(f"codec: {_name} input is refused", True)
+
+# The store: use a throwaway charts folder so the user's real one is untouched.
+_real_charts = server.CHARTS
+server.CHARTS = _Path(_tempfile.mkdtemp()) / "charts"
+try:
+    r = c.post("/api/charts/import", json={"irealb": _url})
+    check("store: POST /api/charts/import stores a chart",
+          r.status_code == 200 and r.json()["imported"] == 1)
+    _cid = r.json()["charts"][0]["id"]
+    check("store: GET /api/charts lists it",
+          any(x["id"] == _cid for x in c.get("/api/charts").json()["charts"]))
+    check("store: GET /api/charts/{id} returns it in full",
+          c.get(f"/api/charts/{_cid}").json()["title"] == "TEST TUNE")
+    _ex = c.get(f"/api/charts/{_cid}/irealb").json()["irealb"]
+    check("store: export decodes to the same tune",
+          _codec.decode(_ex).title == "TEST TUNE")
+    c.post("/api/charts/import", json={"irealb": _url})
+    check("store: importing twice replaces, not duplicates",
+          len(c.get("/api/charts").json()["charts"]) == 1)
+    check("store: a missing chart is reported missing",
+          c.get("/api/charts/does-not-exist").status_code == 404)
+    check("store: a hostile id is refused",
+          c.get("/api/charts/a..b").status_code == 400)
+    check("store: a bad payload is refused plainly",
+          c.post("/api/charts/import", json={"irealb": "nonsense"}).status_code == 400)
+    check("store: DELETE removes it",
+          c.delete(f"/api/charts/{_cid}").status_code == 200
+          and c.get(f"/api/charts/{_cid}").status_code == 404)
+finally:
+    server.CHARTS = _real_charts
+
+# The bar grid: the same vision path, cached in grid_ai, harmony_ai untouched.
+import hashlib as _hashlib  # noqa: E402
+_harm = _Path(str(server.HARMONY_AI))
+_before = {p.name: (p.stat().st_size, int(p.stat().st_mtime),
+                    _hashlib.sha256(p.read_bytes()).hexdigest())
+           for p in sorted(_harm.glob("*.json"))}
+r = c.get("/api/grid/rb1/40")
+_bars = (r.json().get("bars") or []) if r.status_code == 200 else []
+_flat = (server._harmony_book("rb1") or {}).get("40", {})
+_after = {p.name: (p.stat().st_size, int(p.stat().st_mtime),
+                   _hashlib.sha256(p.read_bytes()).hexdigest())
+          for p in sorted(_harm.glob("*.json"))}
+check("grid: GET /api/grid/rb1/40 returns a bar grid",
+      r.status_code == 200 and len(_bars) == 32,
+      f"{len(_bars)} bars")
+check("grid: its cells hold the machine-read chords in order",
+      [x["chord"] for x in (r.json().get("cells") or [])] == list(_flat.get("chords") or [])
+      if r.status_code == 200 else False)
+check("grid: the harmony records are byte-identical before and after",
+      _before == _after)
+check("grid: an out-of-range page is refused",
+      c.get("/api/grid/rb1/99999").status_code == 404)
+check("grid: an unknown book is refused",
+      c.get("/api/grid/nope/1").status_code == 404)
 
 print()
 if fails:
