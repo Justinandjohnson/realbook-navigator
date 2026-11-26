@@ -5,7 +5,8 @@
 # PyInstaller cannot cross-compile, so this produces the sidecar for the host
 # platform only: on macOS it makes the aarch64-apple-darwin binary, and the same
 # script on Windows makes the x86_64-pc-windows-msvc one. The target-triple
-# suffix is what Tauri requires.
+# suffix is what Tauri requires, and on Windows the file also takes a `.exe`
+# extension - after the triple, as `realbook-server-<triple>.exe`.
 #
 # It must run inside a CLEAN virtualenv holding exactly the runtime packages -
 # PyInstaller, PyMuPDF, FastAPI and uvicorn - and nothing else. Building in a
@@ -13,16 +14,55 @@
 # libraries the app never imports (torch, pandas, boto3...) and bloats the
 # binary. Create it with:
 #
-#   /opt/homebrew/bin/python3 -m venv "$RB_VENV"
-#   "$RB_VENV/bin/python" -m pip install pyinstaller pymupdf fastapi uvicorn
+#   macOS:   /opt/homebrew/bin/python3 -m venv "$RB_VENV"
+#   Windows: python -m venv "$RB_VENV"
+# then, either platform, with that venv's own interpreter:
+#   Windows: "$RB_VENV/Scripts/python.exe" -m pip install pyinstaller pymupdf fastapi uvicorn
+#   macOS:   "$RB_VENV/bin/python"         -m pip install pyinstaller pymupdf fastapi uvicorn
+#
+# On Windows this runs under Git Bash, so nothing here is cmd syntax. The paths
+# it hands to the native PyInstaller process are converted to Windows form with
+# cygpath first, so Git Bash's argument translation has nothing left to rewrite.
 set -euo pipefail
 
-APP="/Users/jjohnson/Jazz/RealBook-App"
+# The repository, found from this script's own location (scripts/ -> src-tauri/
+# -> RealBook-App/ -> repo root), so the recipe works on any checkout and from
+# any working directory.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+APP="$REPO/RealBook-App"
+LIB="${REALBOOK_LIBRARY_SRC:-$REPO/Library}"
 VENV="${RB_VENV:-/private/var/folders/yw/tx9qqfxj45s_30c1whfw6fbm0000gr/T/opencode/rb-build/venv-clean}"
-LIB="${REALBOOK_LIBRARY_SRC:-/Users/jjohnson/Jazz/Library}"
 TRIPLE="$(rustc --print host-tuple)"
 
-PY="$VENV/bin/python"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;;
+  *)                    IS_WINDOWS=0 ;;
+esac
+
+# The venv layout differs: console scripts live in Scripts on Windows, bin
+# everywhere else, and only Windows has the .exe extension.
+if [ "$IS_WINDOWS" = 1 ]; then
+  PY="$VENV/Scripts/python.exe"
+  EXE=".exe"
+else
+  PY="$VENV/bin/python"
+  EXE=""
+fi
+
+# The PyInstaller process is a native (non-MSYS) program. Hand it paths already
+# in Windows form so Git Bash's path translation cannot alter them. The cygpath
+# check happens here, at the top level, not inside the function: a function body
+# runs in a subshell when it is called as $(native ...), where an `exit` would
+# only end the subshell and leave the argument empty.
+if [ "$IS_WINDOWS" = 1 ]; then
+  command -v cygpath >/dev/null 2>&1 || {
+    echo "cygpath is missing, so paths cannot be given to PyInstaller in Windows form"; exit 1; }
+  native() { cygpath -m "$1"; }
+else
+  native() { printf '%s' "$1"; }
+fi
+
 [ -x "$PY" ] || { echo "no usable venv python at $PY (set RB_VENV)"; exit 1; }
 "$PY" -c "import fitz, fastapi, uvicorn" || {
   echo "the venv cannot see fitz/fastapi/uvicorn; create it with --system-site-packages"; exit 1; }
@@ -33,13 +73,13 @@ cd "$APP"
 
 "$PY" -m PyInstaller --noconfirm --clean --onefile \
   --name realbook-server \
-  --distpath "$APP/build/sidecar-dist" \
-  --workpath "$APP/build/sidecar-work" \
-  --specpath "$APP/build" \
-  --add-data "$APP/static:static" \
-  --add-data "$APP/coach:coach" \
-  --add-data "$LIB/fingerings:fingerings" \
-  --paths "$LIB" \
+  --distpath "$(native "$APP")/build/sidecar-dist" \
+  --workpath "$(native "$APP")/build/sidecar-work" \
+  --specpath "$(native "$APP")/build" \
+  --add-data "$(native "$APP")/static:static" \
+  --add-data "$(native "$APP")/coach:coach" \
+  --add-data "$(native "$LIB")/fingerings:fingerings" \
+  --paths "$(native "$LIB")" \
   --hidden-import notation \
   --hidden-import convert \
   --hidden-import notation_ai \
@@ -70,9 +110,10 @@ cd "$APP"
   server.py
 
 OUT="$APP/src-tauri/binaries"
+SIDECAR="realbook-server-$TRIPLE$EXE"
 mkdir -p "$OUT"
-cp "$APP/build/sidecar-dist/realbook-server" "$OUT/realbook-server-$TRIPLE"
-chmod +x "$OUT/realbook-server-$TRIPLE"
+cp "$APP/build/sidecar-dist/realbook-server$EXE" "$OUT/$SIDECAR"
+chmod +x "$OUT/$SIDECAR"
 echo
-echo "sidecar -> $OUT/realbook-server-$TRIPLE"
-ls -lh "$OUT/realbook-server-$TRIPLE"
+echo "sidecar -> $OUT/$SIDECAR"
+ls -lh "$OUT/$SIDECAR"
