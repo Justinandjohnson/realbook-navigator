@@ -122,7 +122,7 @@ check("router hard-pins DeepSeek by exclusion", j.get("excluded_families", 0) >=
 
 r = c.get("/api/coach/tools")
 _names = [t.get("name") for t in r.json().get("tools", [])]
-check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 46,
+check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 52,
       f"{len(_names)} tools")
 check("the coach can enumerate scale ids", "list_scales" in _names)
 check("the coach can brief the page that is open", "brief_page" in _names)
@@ -1086,6 +1086,264 @@ check("grid: an out-of-range page is refused",
       c.get("/api/grid/rb1/99999").status_code == 404)
 check("grid: an unknown book is refused",
       c.get("/api/grid/nope/1").status_code == 404)
+# ---------------------------------------------------------------- chart editor
+#
+# The editor is one route: POST /api/chart/edit applies an operation to a chart
+# through the single implementation in chartexport/. These tests exercise the
+# real route, the real formats and the real refusals.
+
+_EVAL = _Path(__file__).resolve().parent / "eval"
+sys.path.insert(0, str(_EVAL))
+try:
+    import ireal_probe  # noqa: E402
+    import chart_editor_fixture as _fixtures  # noqa: E402
+except Exception as _e:                                    # pragma: no cover
+    ireal_probe = None
+    _fixtures = None
+    check("the editor's test helpers import", False, str(_e))
+
+r = c.get("/api/chart/ops")
+_ops = r.json()
+check("GET /api/chart/ops lists the edits and the exports",
+      r.status_code == 200 and "set_chord" in _ops["ops"] and "midi" in _ops["formats"],
+      f"{len(_ops['ops'])} ops, {len(_ops['formats'])} formats")
+
+_blank = c.post("/api/chart/edit", json={"op": "blank",
+                                         "args": {"title": "Editor Selftest", "key": "Bb",
+                                                  "bars": 8}})
+check("the editor makes a blank chart", _blank.status_code == 200
+      and _blank.json()["chart"]["key"] == "Bb" and len(_blank.json()["chart"]["bars"]) == 8,
+      f"{len(_blank.json()['chart']['bars'])} bars")
+_ch = _blank.json()["chart"]
+
+_r = c.post("/api/chart/edit", json={"op": "put_chord",
+                                     "chart": _ch,
+                                     "args": {"bar": 1, "cell": 1, "chord": "Bb^7"}})
+check("a chord goes into a cell", _r.status_code == 200
+      and _r.json()["chart"]["bars"][0]["cells"][0]["chord"] == "Bb^7")
+_ch = _r.json()["chart"]
+
+_r = c.post("/api/chart/edit", json={"op": "put_chord",
+                                     "chart": _ch,
+                                     "args": {"bar": 1, "cell": 2, "chord": "F7"}})
+_ch = _r.json()["chart"]
+check("a second chord adds and the bar re-spaces",
+      [(x["beat"], x["chord"]) for x in _ch["bars"][0]["cells"]] == [(1, "Bb^7"), (3, "F7")],
+      str([(x["beat"], x["chord"]) for x in _ch["bars"][0]["cells"]]))
+
+_r = c.post("/api/chart/edit", json={"op": "move_cell",
+                                     "chart": _ch,
+                                     "args": {"bar": 1, "cell": 1, "delta": 1}})
+check("a cell moves within its bar",
+      _r.status_code == 200 and [x["chord"] for x in _r.json()["chart"]["bars"][0]["cells"]] == ["F7", "Bb^7"])
+_ch = _r.json()["chart"]
+
+_r = c.post("/api/chart/edit", json={"op": "del_cell",
+                                     "chart": _ch,
+                                     "args": {"bar": 1, "cell": 2}})
+check("a cell is deleted", _r.status_code == 200
+      and [x["chord"] for x in _r.json()["chart"]["bars"][0]["cells"]] == ["F7"])
+_ch = _r.json()["chart"]
+
+_r = c.post("/api/chart/edit", json={"op": "set_chord",
+                                     "chart": _ch,
+                                     "args": {"bar": 1, "cell": 1, "chord": "C##7"}})
+check("a chord nobody can read is refused",
+      _r.status_code == 400 and "C##" in _r.json()["detail"], _r.json().get("detail", "")[:60])
+_r = c.post("/api/chart/edit", json={"op": "set_chord",
+                                     "chart": _ch,
+                                     "args": {"bar": 1, "cell": 1, "chord": "<script>"}})
+check("a chord that is not a symbol is refused", _r.status_code == 400)
+
+for _op, _args, _label in (
+        ("set_key", {"key": "F#", "minor": True}, "the key changes"),
+        ("set_tempo", {"tempo": 172}, "the tempo changes"),
+        ("set_style", {"style": "Bossa"}, "the style changes"),
+        ("set_time", {"time": [3, 4]}, "the time signature changes"),
+        ("set_section", {"bar": 5, "letter": "B"}, "a section starts at a bar"),
+        ("set_repeat", {"bar": 1, "repeat": "open"}, "a repeat is set"),
+        ("set_ending", {"bar": 8, "ending": 2}, "an ending is set"),
+        ("set_final", {"bar": 8, "final": True}, "the final barline is set"),
+):
+    _r = c.post("/api/chart/edit", json={"op": _op, "chart": _ch, "args": _args})
+    check(_label, _r.status_code == 200, _r.json().get("detail", ""))
+    if _r.status_code == 200:
+        _ch = _r.json()["chart"]
+check("the playful chart holds every change",
+      _ch["key"] == "F#" and _ch["minor"] and _ch["tempo"] == 172 and _ch["style"] == "Bossa"
+      and _ch["time"] == [3, 4] and _ch["bars"][4]["section"] == "B"
+      and _ch["bars"][0]["repeat"] == "open" and _ch["bars"][7]["ending"] == 2
+      and _ch["bars"][7]["final"] is True)
+
+_r = c.post("/api/chart/edit", json={"op": "add_bar", "chart": _ch, "args": {}})
+check("a bar is added", _r.status_code == 200 and len(_r.json()["chart"]["bars"]) == 9)
+_ch = _r.json()["chart"]
+_r = c.post("/api/chart/edit", json={"op": "del_bar", "chart": _ch, "args": {"bar": 9}})
+check("a bar is deleted", _r.status_code == 200 and len(_r.json()["chart"]["bars"]) == 8)
+_ch = _r.json()["chart"]
+
+# ------------------------------------------------ hostile input, all refused
+for _op, _args, _label in (
+        ("put_chord", {"bar": 0, "chord": "C7"}, "bar 0 is refused"),
+        ("put_chord", {"bar": 999, "chord": "C7"}, "a bar past the end is refused"),
+        ("set_chord", {"bar": 1, "cell": 99, "chord": "C7"}, "a cell past the end is refused"),
+        ("set_tempo", {"tempo": "fast"}, "a tempo that is words is refused"),
+        ("set_tempo", {"tempo": 100000}, "an absurd tempo is refused"),
+        ("set_time", {"time": [7, 3]}, "a time signature the format does not use is refused"),
+        ("set_section", {"bar": 1, "letter": "Z"}, "a section letter outside A-D is refused"),
+        ("set_key", {"key": "H"}, "a key that is not a note is refused"),
+):
+    _r = c.post("/api/chart/edit", json={"op": _op, "chart": _ch, "args": _args})
+    check(_label, _r.status_code == 400, f"HTTP {_r.status_code}")
+
+_r = c.post("/api/chart/edit", json={"op": "not_an_edit", "chart": _ch, "args": {}})
+check("an unknown edit is refused", _r.status_code == 400)
+_r = c.post("/api/chart/edit", content=b"not json",
+            headers={"Content-Type": "application/json"})
+check("an edit request that is not JSON is refused", _r.status_code == 400)
+_r = c.post("/api/chart/edit", json={"op": "set_tempo", "chart": {"title": "x"}, "args": {"tempo": 100}})
+check("a chart of the wrong shape is refused", _r.status_code == 400,
+      _r.json().get("detail", "")[:60])
+_r = c.post("/api/chart/edit", json={"op": "set_tempo", "chart": _ch, "args": {"tempo": 120, "bogus": 1}})
+check("an edit with an argument it does not take is refused", _r.status_code == 400)
+
+# ------------------------------------------------ the five exports
+_r = c.post("/api/chart/export/irealb", json={"chart": _ch})
+check("the chart exports as an irealb:// URL",
+      _r.status_code == 200 and _r.content.startswith(b"irealb://")
+      and _r.headers.get("content-disposition", "").endswith('.irealb.txt"'),
+      f"{len(_r.content)} bytes")
+if _r.status_code == 200 and ireal_probe:
+    _url = _r.content.decode("utf-8")
+    _back = ireal_probe.decode(_url)
+    _same = ([x["chord"] for b in _back["bars"] for x in b["cells"]]
+             == [x["chord"] for b in _ch["bars"] for x in b["cells"]])
+    check("the URL reads back as the same chart",
+          _same and _back["key"] == _ch["key"] and _back["tempo"] == _ch["tempo"]
+          and _back["time"] == _ch["time"] and _back["title"] == _ch["title"],
+          f"{_back['title']!r} {_back['key']} {len(_back['bars'])} bars")
+
+_r = c.post("/api/chart/export/midi", json={"chart": _ch})
+check("the chart exports as a Standard MIDI File",
+      _r.status_code == 200 and _r.content[:4] == b"MThd"
+      and _r.headers.get("content-type") == "audio/midi",
+      f"{len(_r.content)} bytes, {_r.content[:4]!r}")
+if _r.status_code == 200:
+    import struct as _struct
+    _fmt, _ntrks, _div = _struct.unpack(">HHH", _r.content[8:14])
+    check("the MIDI is format 1, has tracks and a real division",
+          _fmt == 1 and _ntrks >= 2 and _div == 480, f"fmt={_fmt} tracks={_ntrks} div={_div}")
+    _again = c.post("/api/chart/export/midi", json={"chart": _ch})
+    check("the same chart gives the same MIDI bytes", _again.content == _r.content)
+
+_r = c.post("/api/chart/export/musicxml", json={"chart": _ch})
+check("the chart exports as MusicXML 3.1",
+      _r.status_code == 200 and "<score-partwise" in _r.text
+      and _r.headers.get("content-type", "").startswith("application/vnd.recordare"),
+      f"{len(_r.content)} bytes")
+if _r.status_code == 200:
+    try:
+        _root = _ET.fromstring(_r.text)
+        _measures = _root.findall(".//part/measure")
+        _harms = _root.findall(".//harmony")
+        _chords = [x["chord"] for b in _ch["bars"] for x in b["cells"]]
+        check("the notation parses, one measure per bar, a harmony per chord",
+              len(_measures) == len(_ch["bars"]) and len(_harms) == len(_chords)
+              and _root.find(".//key/fifths").text is not None,
+              f"{len(_measures)} measures, {len(_harms)} harmonies")
+    except Exception as _e:
+        check("the notation parses, one measure per bar, a harmony per chord", False, str(_e))
+
+_r = c.post("/api/chart/export/setlist", json={"chart": _ch})
+check("the chart exports as setlist text",
+      _r.status_code == 200 and len(_r.text.splitlines()) == 1 and "172" in _r.text,
+      _r.text.strip()[:60])
+_r = c.post("/api/chart/export/setlist",
+            json={"charts": [_ch, {**_ch, "title": "Caf\u00e9 \u00c0 Gogo", "tempo": 96}]})
+check("a setlist of several tunes survives unicode",
+      _r.status_code == 200 and len(_r.text.splitlines()) == 2
+      and "Caf\u00e9 \u00c0 Gogo" in _r.text, _r.text.replace("\n", " | ")[:80])
+
+_r = c.post("/api/chart/export/pdf", json={"chart": _ch})
+check("a format this app does not offer is refused", _r.status_code == 400)
+_r = c.post("/api/chart/export/midi", json={"chart": {"title": "empty"}})
+check("an empty chart is refused plainly",
+      _r.status_code == 400 and "key" in _r.json()["detail"], _r.json().get("detail", "")[:60])
+_r = c.post("/api/chart/export/midi", json={"chart": {**_ch, "bars": "not a list"}})
+check("a chart whose bars are not a list is refused", _r.status_code == 400)
+
+# ------------------------------------------------ the band track, present and absent
+_band = _Path(str(server._BAND))
+_band.mkdir(parents=True, exist_ok=True)
+_r = c.get("/api/band/Editor Selftest")
+check("a tune with no band track says so", _r.status_code == 200
+      and _r.json()["present"] is False, _r.json().get("reason", "")[:50])
+check("an absent band track is a plain 404, not an empty file",
+      c.get("/api/band/Editor Selftest/audio").status_code == 404)
+
+_bw = bytearray()
+with _wave.open(str(_band / "Editor Selftest.wav"), "w") as _w:
+    _w.setnchannels(1); _w.setsampwidth(2); _w.setframerate(22050)
+    _w.writeframes(b"\x00\x00" * 2205)
+_r = c.get("/api/band/Editor Selftest")
+check("a band track that exists is reported",
+      _r.status_code == 200 and _r.json()["present"] is True, f"{_r.json().get('bytes')} bytes")
+_r = c.get("/api/band/Editor Selftest/audio")
+check("the band track is served as audio",
+      _r.status_code == 200 and _r.content[:4] == b"RIFF" and len(_r.content) > 44
+      and _r.headers.get("content-type") in ("audio/wav", "audio/x-wav"),
+      f"{len(_r.content)} bytes {_r.headers.get('content-type')}")
+try:
+    (_band / "Editor Selftest.wav").unlink()
+except OSError:
+    pass
+_r = c.get("/api/band/../etc/passwd/audio")
+check("a band name that tries to climb out is refused",
+      _r.status_code in (404, 400))
+
+# ------------------------------------------------ the format, proved on vendor data
+if _fixtures and ireal_probe:
+    for _name, _chart in _fixtures.all_fixtures().items():
+        try:
+            _url = c.post("/api/chart/export/irealb", json={"chart": _chart}).content.decode("utf-8")
+            _back = ireal_probe.decode(_url)
+            _ok = ([x["chord"] for b in _back["bars"] for x in b["cells"]]
+                   == [x["chord"] for b in _chart["bars"] for x in b["cells"]])
+            check(f"the {_name} fixture round trips through the URL", _ok,
+                  f"{len(_url)} chars, {len(_back['bars'])} bars")
+        except Exception as _e:
+            check(f"the {_name} fixture round trips through the URL", False, str(_e))
+
+    _fx = _Path.home() / "Documents" / "irealpro-research" / "decoded-playlists.json"
+    if _fx.exists():
+        import json as _json2
+        import re as _re2
+        import urllib.parse as _up
+        _entries = _json2.loads(_fx.read_text())[:400]
+        _parsed = _good = 0
+        for _e in _entries:
+            try:
+                _m = ireal_probe.from_plain(_e["chart"])
+            except Exception:
+                continue
+            _parsed += 1
+            _rt = ireal_probe.decode(
+                c.post("/api/chart/export/irealb", json={"chart": _m}).content.decode("utf-8"))
+            if ([x["chord"] for b in _rt["bars"] for x in b["cells"]]
+                    == [x["chord"] for b in _m["bars"] for x in b["cells"]]):
+                _good += 1
+        check("real vendor charts re-encode and read back identically",
+              _parsed >= 380 and _good == _parsed, f"{_good}/{_parsed} of {len(_entries)}")
+    else:
+        check("real vendor charts re-encode and read back identically", True,
+              "fixture not on disk (skipped)")
+
+# ------------------------------------------------ the coach drives the editor
+for _tool in ("read_chart_grid", "edit_chord", "set_chart_key", "set_chart_feel",
+              "edit_section", "export_chart"):
+    check(f"the coach can {_tool}", _tool in _names)
+check("the tool list and the page's actions agree in count",
+      len(_names) == 48, f"{len(_names)} tools")
 
 print()
 if fails:
