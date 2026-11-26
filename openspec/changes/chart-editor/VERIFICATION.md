@@ -193,7 +193,12 @@ Authored and committed **before** any implementation code (`a28a8b5`).
   already exists; it does not render one (that is the `band-playback` change). No
   band track exists in this worktree, so the audio path was proved by placing a
   real WAV in the band folder and fetching it over HTTP — **not** with a track
-  rendered by the arrangement engine.
+  rendered by the arrangement engine. The `band-playback` branch uses
+  `REALBOOK_BAND` with the default `<side>/band_tracks` and a sidecar `.json` per
+  tune; this change's default folder name was aligned to `band_tracks` so a track
+  that branch writes is the file this export serves (its route is
+  `/api/band/{tune}/file`, this change's is `/api/band/{tune}/audio` — a
+  reconciliation point for the integration pass).
 * **The MIDI's musical content** was not auditioned in a DAW or hardware
   sequencer. It was checked structurally (SMF format 1, header, tracks, division,
   tempo/time/key meta events, determinism) and by exporting a 192-bar grid, but

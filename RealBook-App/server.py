@@ -2384,7 +2384,7 @@ from chartexport import edit as _chart_edit              # noqa: E402
 from chartexport import export as _chart_export_fn        # noqa: E402
 from chartexport import model as _chart_model            # noqa: E402
 
-_BAND = _data_root("REALBOOK_BAND", _SIDE / "band")
+_BAND = _data_root("REALBOOK_BAND", _SIDE / "band_tracks")
 
 # The one menu of edits. Each name is a function in chartexport.edit that takes
 # (chart, *args) and returns a new chart - or blank_chart, which takes no chart.

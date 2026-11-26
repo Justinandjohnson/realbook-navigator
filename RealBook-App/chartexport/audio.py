@@ -11,6 +11,11 @@ from pathlib import Path
 
 AUDIO_EXT = ("wav", "m4a", "mp3", "aac", "ogg")
 
+# The folder name matches the band-playback change's data root
+# (`REALBOOK_BAND`, default `<side>/band_tracks`) so the two meet cleanly: a band
+# track written there by that change is the file this export serves.
+DEFAULT_FOLDER = "band_tracks"
+
 
 class NoBandTrack(FileNotFoundError):
     """There is no rendered band track for that tune."""
