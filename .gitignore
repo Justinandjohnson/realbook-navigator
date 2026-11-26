@@ -41,3 +41,6 @@ realbook_health.log
 
 # --- macOS ---
 .DS_Store
+
+# --- scratch working dir ---
+_tmp/
