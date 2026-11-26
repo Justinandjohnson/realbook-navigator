@@ -2325,6 +2325,20 @@ COACH_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "brief_page",
+            "description": "A SHORT, spoken orientation to the page that is open right now: "
+                           "the tune, its key and form, what the chart shows, and where the "
+                           "player is in their practice. Call this when the user says 'brief me "
+                           "on this', 'tell me what I'm looking at', 'read me this page', or "
+                           "presses the 'Read me this page' button. Returns a ready one-line "
+                           "'brief' to say out loud in one to three sentences - never read the "
+                           "fields or the chart's changes back word for word.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "find_tune",
             "description": "Look a tune up in the real index. Returns real rows with book, "
                            "printed page and chart page. Use this for ANY factual question "
@@ -3095,6 +3109,21 @@ MARKING UP THE PAGE
 - clear_annotations removes every mark on the page. Only ever on their ask.
 - Marks belong to one page of one tune. If they turn the page, the marks they
   made stay behind on the page they made them on, and that is correct.
+
+BRIEFING THE PAGE — "READ ME THIS PAGE"
+- When the player says "brief me on this", "tell me what I'm looking at", "read me
+  this page", or presses the "Read me this page" button in the dock, call
+  brief_page. It reads the page that is open and returns the tune, its key and
+  form, what the chart shows and where they are in their practice, plus a one-line
+  'brief' you can say almost as it is.
+- Say it the way a friend sitting next to them would: one to three sentences,
+  then stop. Name the tune and the key, and one thing that matters about the page
+  or their practice - not a read-out. Never read the chart's changes aloud, and
+  never read the fields back word for word; that is the whole point of briefing
+  rather than reciting.
+- If nothing is open, say so plainly and offer to open a tune, rather than
+  inventing a page. If the key or the form is not known from the app's own data,
+  leave it out rather than guess.
 
 HOW YOU TEACH
 - Talk like a musician, not a textbook. One idea at a time.

@@ -1,9 +1,12 @@
 #!/opt/homebrew/bin/python3
 """End-to-end endpoint test for the RealBook Navigator app (no live server needed)."""
+import os
 import sys
 import time
 
-sys.path.insert(0, "/Users/jjohnson/Jazz/RealBook-App")
+# Test the copy of the app this file lives in, not a fixed path, so a worktree
+# checkout is tested rather than the main tree.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fastapi.testclient import TestClient  # noqa: E402
 
 import server  # noqa: E402
@@ -117,9 +120,10 @@ check("router hard-pins DeepSeek by exclusion", j.get("excluded_families", 0) >=
 
 r = c.get("/api/coach/tools")
 _names = [t.get("name") for t in r.json().get("tools", [])]
-check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 41,
+check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 42,
       f"{len(_names)} tools")
 check("the coach can enumerate scale ids", "list_scales" in _names)
+check("the coach can brief the page that is open", "brief_page" in _names)
 check("the coach can reach the practice shelf",
       "list_exercises" in _names and "open_exercise" in _names)
 check("the coach can search inside a book", "find_in_book" in _names)
@@ -516,7 +520,7 @@ else:
 # The app ships no recordings; the player brings their own. One file per tune,
 # served back with byte ranges so an <audio> element can seek and loop inside it.
 import pathlib as _pl
-AUDIO_DIR = _pl.Path("/Users/jjohnson/Jazz/RealBook-App/audio")
+AUDIO_DIR = _pl.Path(__file__).resolve().parent / "audio"
 TUNE = "zzz-selftest"
 c.delete(f"/api/audio/{TUNE}")             # start clean whatever a run left behind
 r = c.get(f"/api/audio/{TUNE}")
