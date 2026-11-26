@@ -88,6 +88,8 @@ def _ask(png: Path, prompt: str, max_tokens: int) -> Dict[str, Any]:
             with urllib.request.urlopen(req, timeout=120) as r:
                 data = json.loads(r.read().decode("utf-8", "replace"))
             txt = data["choices"][0]["message"]["content"]
+            if not (txt or "").strip():
+                raise NoGrid("the vision read came back empty - the page was not read")
             break
         except Exception as e:      # retry only rate limits
             if getattr(e, "code", None) != 429 and "429" not in str(e):
@@ -193,14 +195,23 @@ def build_grid(book: str, page: int, pdf: Path, flat: Dict[str, Any],
         except Exception:
             data = {}
         rec = (data.get("pages") or {}).get(str(page))
-        if rec and rec.get("fingerprint") == fingerprint:
+        # A record written before the printed count was carried is rebuilt: the
+        # view states that count when it disagrees with the chord read, so a
+        # record that cannot say is a record the grid cannot be honest with.
+        if (rec and rec.get("fingerprint") == fingerprint
+                and "printed_bars" in rec):
             return rec
     if not pdf.exists():
         raise NoGrid(f"the page image for {book}/{page} is not on disk")
     struct = read_structure(pdf, page, chords)
     bars_parts = _reconcile(struct["groups"], struct["measures"])
-    if len(bars_parts) != struct["measures"]:
-        raise NoGrid("the vision read did not yield a complete bar layout")
+    # The bar lines and the chord read are two separate readings and they can
+    # disagree: a page of 32 printed bars may carry only 25 written chords, and
+    # no amount of merging or splitting invents the missing ones. The chords are
+    # never moved or guessed at, so the grid shows them grouped exactly as they
+    # were read and CARRIES the printed bar count, which the view states when
+    # the two disagree - a grid that refuses to draw is no use at the piano.
+    printed_bars = struct["measures"]
 
     sections = _sections(struct["sections"], len(bars_parts))
     sec_at = {s["bar"]: s["label"] for s in sections}
@@ -218,7 +229,7 @@ def build_grid(book: str, page: int, pdf: Path, flat: Dict[str, Any],
            "title": flat.get("title") or "", "time": struct["time"],
            "bars": bars, "cells": cells, "sections": sections,
            "chords": chords, "source": SOURCE, "fingerprint": fingerprint,
-           "generated": int(time.time())}
+           "printed_bars": printed_bars, "generated": int(time.time())}
     root.mkdir(parents=True, exist_ok=True)
     try:
         data = json.loads(cache.read_text(encoding="utf-8"))

@@ -412,7 +412,7 @@ input[type=search]::placeholder{color:var(--dim)}
   /* The reference panel slides UP over the chart instead of squeezing it, so
      the notes stay full size and the panel only covers them when you ask. */
   .panes{position:relative}
-  .side{
+  .side, .gridpane{
     position:absolute; left:0; right:0; bottom:0; top:auto; z-index:6;
     width:auto; max-width:none; max-height:68%;
     border-left:0; border-top:1px solid var(--glass-line);
@@ -497,19 +497,19 @@ input[type=search]::placeholder{color:var(--dim)}
 }
 .annlayer .annbub button.go{background:linear-gradient(150deg,var(--amber),var(--amber-deep)); color:#20160a; border-color:transparent}
 /* ---------- the chord grid (the tune's bar grid, beside the scan) ----------
-   A view toggle swaps the scanned page for a plain DOM grid. Bars are laid out
-   four to a row exactly as the printed systems are, and each cell carries the
-   bar number it stands for, so a bar highlight and the follow highlight mark
-   the same bar here as on the page with no geometry of its own. */
+   The grid opens as a pane on the RIGHT, like the reference panel, and only
+   when its button (▦) is pressed: it starts closed, and the scanned page stays
+   on screen while you play. Bars are laid out four to a row exactly as the
+   printed systems are, and each cell carries the bar number it stands for, so a
+   bar highlight and the follow highlight mark the same bar here as on the page
+   with no geometry of its own. */
 .gridpane{
-  display:none; width:100%; max-width:min(96vw, 940px);
-  max-height:calc(100dvh - 176px); overflow:auto;
-  padding:14px; border-radius:var(--r-sm);
-  background:var(--glass-bg-strong); border:1px solid var(--glass-line);
+  display:none; width:38%; max-width:560px; overflow:auto;
+  border-left:1px solid var(--glass-line); background:var(--glass-bg);
+  padding:12px 12px 84px;
   color:var(--tx); font:500 13px var(--font-round); line-height:1.3;
 }
 .sheet.grid .gridpane{display:block}
-.sheet.grid .chartwrap{display:none}
 /* No grid for this page: show the message but keep the scanned page available. */
 .sheet.gridmiss .gridpane{display:block}
 .gridpane h3{margin:0 0 8px; font:640 14.5px var(--font-round); letter-spacing:.03em}
@@ -526,6 +526,21 @@ input[type=search]::placeholder{color:var(--dim)}
 .gridbar.mark{background:rgba(111,208,140,.22); box-shadow:0 0 0 1.5px rgba(111,208,140,.85) inset}
 .gridbar.live{background:rgba(240,184,102,.20); box-shadow:0 0 0 1.5px rgba(240,184,102,.9) inset}
 .gridbar.empty .chord{color:var(--dim); font-weight:500}
+/* The base rule above comes AFTER the shared phone override up top, so on a
+   narrow screen it would keep its 38% width and sit as a thin column. The grid
+   gets its own phone rule here, after the base, so source order wins: it slides
+   up full width as a bottom sheet over the chart, exactly like the reference. */
+@media (max-width:860px){
+  .gridpane{
+    position:absolute; left:0; right:0; bottom:0; top:auto; z-index:6;
+    width:auto; max-width:none; max-height:68%; border-left:0;
+    border-top:1px solid var(--glass-line); border-radius:20px 20px 0 0;
+    background:var(--glass-bg-strong);
+    -webkit-backdrop-filter:blur(34px) saturate(160%); backdrop-filter:blur(34px) saturate(160%);
+    box-shadow:0 -16px 48px rgba(0,0,0,.55);
+    padding:14px 14px calc(22px + env(safe-area-inset-bottom));
+  }
+}
 .annbar{
   position:fixed; left:50%; bottom:calc(84px + env(safe-area-inset-bottom)); transform:translateX(-50%);
   z-index:95; display:flex; align-items:center; gap:10px; max-width:min(94vw, 560px);
@@ -1018,7 +1033,8 @@ input[type=search]::placeholder{color:var(--dim)}
     <button class="iconbtn" id="sh-close" aria-label="close">✕</button>
   </header>
   <div class="panes">
-    <div class="body"><div class="chartwrap"><img id="sh-img" alt="lead sheet"><div class="syncbox" id="sh-syncbox"></div><div class="annlayer" id="sh-annlayer"></div></div><div class="gridpane" id="sh-grid"></div></div>
+    <div class="body"><div class="chartwrap"><img id="sh-img" alt="lead sheet"><div class="syncbox" id="sh-syncbox"></div><div class="annlayer" id="sh-annlayer"></div></div></div>
+    <aside class="gridpane" id="sh-grid"></aside>
     <aside class="side" id="sh-side"></aside>
     <aside class="solopane" id="sh-solo"></aside>
     <aside class="solopane bandpane" id="sh-band"></aside>
@@ -4082,6 +4098,11 @@ const Grid = (function(){
     let html = '<h3>Chord grid' + (g.title ? ' · ' + esc(String(g.title)) : '') + '</h3>' +
       '<p class="gnote">' + esc(String(g.time || '')) + ' \u00b7 ' + bars.length + ' bars' +
       ' \u00b7 machine-read bars, chords from the page read \u2014 check the chart.</p>';
+    if (g.printed_bars && Number(g.printed_bars) !== bars.length){
+      html += '<p class="gnote">The printed page is ' + esc(String(g.printed_bars)) +
+        ' bars and the chord read gave ' + bars.length +
+        ', so the bar lines below are the read\u2019s own grouping \u2014 count the chart before you trust a bar.</p>';
+    }
     for (let i = 0; i < bars.length; i += 4){
       html += '<div class="gridrow"><span class="rnum">' + (i + 1) + '</span>';
       for (let j = i; j < Math.min(i + 4, bars.length); j++){

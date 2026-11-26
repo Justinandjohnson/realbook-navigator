@@ -1670,6 +1670,7 @@ def _changes_move(src_written, key, minor, instrument):
 
 
 _EB_BY_TITLE = {}        # book -> {normalised title: [eb pdf page, ...]}
+_EB_LISTED = {}          # book -> {normalised title: [page, ...]} the book's own index names
 
 
 def _title_key(s):
@@ -1682,34 +1683,43 @@ def _eb_index(book):
 
     The chord read covers the E FLAT edition, so a page number from another
     instrument's edition names a different tune. The tune is found by name
-    instead. Two title sources are merged: the vision read's own titles (clean,
-    one per page it looked at) and the E flat index (which adds pages the vision
-    read happened to skip). Both are OCR of the same printed book, so they are
-    merged rather than ranked.
+    instead. Two title sources feed this, and they are NOT equal: the book's
+    own published index comes first, because that is the page the E flat book
+    itself uses (and the page the E flat search returns), and the vision read's
+    records only fill in what the index does not list. A tune printed twice -
+    a second copy at the back of the book - must not make its title look
+    ambiguous, or the title would resolve to no page at all.
     """
     if book in _EB_BY_TITLE:
         return _EB_BY_TITLE[book]
     idx = {}
+    listed = {}
+    records = {}
 
-    def add(title, pg):
+    def add(into, title, pg):
         k = _title_key(title)
         if not k or not pg:
             return
-        pages = idx.setdefault(k, [])
+        pages = into.setdefault(k, [])
         if int(pg) not in pages:
             pages.append(int(pg))
 
-    for pg, rec in (_harmony_book(book) or {}).items():
-        add(rec.get("title"), pg)
     fp = BASE / "RealBook-Eb" / "final_index.json"
     if fp.exists():
         try:
             for e in json.loads(fp.read_text()):
                 if e.get("book") == book:
-                    add(e.get("title"), e.get("pdf_page"))
+                    add(listed, e.get("title"), e.get("pdf_page"))
         except Exception:
             pass
+    for pg, rec in (_harmony_book(book) or {}).items():
+        add(records, rec.get("title"), pg)
+    idx.update(listed)
+    for k, pages in records.items():
+        if k not in idx:
+            idx[k] = pages
     _EB_BY_TITLE[book] = idx
+    _EB_LISTED[book] = listed
     return idx
 
 
@@ -1717,16 +1727,30 @@ def _eb_page_for(book, title):
     """The E flat page a tune sits on, or None when it cannot be settled.
 
     A wrong page is worse than no page - it would print another tune's chords -
-    so a title must match exactly and must land on exactly one page. A title
-    that matches nothing, or matches more than one page, is refused rather than
-    guessed at.
+    so a title must settle on exactly one page. When more than one page lists
+    the title, the tie is broken only by evidence, never by a guess: a page that
+    carries a chord read beats one that does not, and a page the book's own
+    index names beats a duplicate copy printed at the back. Anything still
+    two-way is refused rather than guessed at.
     """
     k = _title_key(title)
     if not k:
         return None
-    hits = _eb_index(book).get(k)
-    if hits and len(hits) == 1:
+    hits = list(_eb_index(book).get(k) or [])
+    if not hits:
+        return None
+    if len(hits) == 1:
         return hits[0]
+    book_records = _harmony_book(book) or {}
+    with_chords = [p for p in hits
+                   if (book_records.get(str(p)) or {}).get("chords")]
+    if len(with_chords) == 1:
+        return with_chords[0]
+    pool = with_chords or hits
+    listed = list((_EB_LISTED.get(book) or {}).get(k) or [])
+    on_the_page = [p for p in pool if p in listed]
+    if len(on_the_page) == 1:
+        return on_the_page[0]
     return None
 
 
