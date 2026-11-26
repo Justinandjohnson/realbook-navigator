@@ -2366,6 +2366,147 @@ def api_solo_audio(job_id: str):
     return FileResponse(p, media_type="audio/wav")
 
 
+# ------------------------------------------------------- the chart editor
+#
+# ONE place edits a chart and ONE place validates it: this route. The editor
+# in the browser is a renderer and a dispatcher - it sends the chart, an
+# operation and its arguments, and gets back the edited, validated chart. That
+# keeps the chord vocabulary and the shape rules in a single implementation
+# (chartexport.model / chartexport.edit) instead of a second copy in the page.
+
+CHARTEXPORT = APP                     # the package sits beside server.py
+
+from chartexport import FILE_EXT as _chart_file_ext      # noqa: E402
+from chartexport import FORMATS as _chart_formats         # noqa: E402
+from chartexport import CONTENT_TYPES as _chart_content_types  # noqa: E402
+from chartexport import audio as _chart_audio            # noqa: E402
+from chartexport import edit as _chart_edit              # noqa: E402
+from chartexport import export as _chart_export_fn        # noqa: E402
+from chartexport import model as _chart_model            # noqa: E402
+
+_BAND = _data_root("REALBOOK_BAND", _SIDE / "band")
+
+# The one menu of edits. Each name is a function in chartexport.edit that takes
+# (chart, *args) and returns a new chart - or blank_chart, which takes no chart.
+_CHART_OPS = {
+    "blank": lambda chart, args: _chart_model.blank_chart(**args),
+    "normalise": lambda chart, args: _chart_model.normalise(chart),
+    "set_title": _chart_edit.set_title,
+    "set_composer": _chart_edit.set_composer,
+    "set_chord": _chart_edit.set_chord,
+    "put_chord": _chart_edit.put_chord,
+    "set_alternate": _chart_edit.set_alternate,
+    "add_cell": _chart_edit.add_cell,
+    "del_cell": _chart_edit.del_cell,
+    "move_cell": _chart_edit.move_cell,
+    "clear_bar": _chart_edit.clear_bar,
+    "set_key": _chart_edit.set_key,
+    "set_tempo": _chart_edit.set_tempo,
+    "set_style": _chart_edit.set_style,
+    "set_time": _chart_edit.set_time,
+    "set_section": _chart_edit.set_section,
+    "set_repeat": _chart_edit.set_repeat,
+    "set_ending": _chart_edit.set_ending,
+    "set_final": _chart_edit.set_final,
+    "set_rehearsal": _chart_edit.set_rehearsal,
+    "add_bar": _chart_edit.add_bar,
+    "del_bar": _chart_edit.del_bar,
+}
+
+
+@app.get("/api/chart/ops")
+def api_chart_ops():
+    """The edit menu, so the page and the coach never invent an operation name."""
+    return {"ops": sorted(_CHART_OPS), "formats": list(_chart_formats)}
+
+
+@app.post("/api/chart/edit")
+async def api_chart_edit(request: Request):
+    """Apply one edit to a chart and return the edited, validated chart."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "the edit request was not JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "the edit request was not an object")
+    op = str(body.get("op") or "")
+    if op not in _CHART_OPS:
+        raise HTTPException(400, "there is no such edit: %r" % op)
+    args = body.get("args") or {}
+    if not isinstance(args, (dict, list)):
+        raise HTTPException(400, "the edit's arguments were not a list or an object")
+    fn = _CHART_OPS[op]
+    try:
+        if op != "blank":
+            chart = _chart_model.from_json(body.get("chart"))
+        else:
+            chart = None
+        if isinstance(args, dict):
+            out = fn(chart, **args) if op != "blank" else fn(chart, args)
+        else:
+            out = fn(chart, *args) if op != "blank" else fn(chart, args)
+        out = _chart_model.to_json(out)
+    except _chart_model.ChartError as e:
+        raise HTTPException(400, str(e))
+    except TypeError as e:
+        raise HTTPException(400, "that edit's arguments are wrong: %s" % e)
+    return {"ok": True, "chart": out}
+
+
+@app.post("/api/chart/export/{fmt}")
+async def api_chart_export(fmt: str, request: Request):
+    """One chart (or a setlist of charts) exported in one format, as bytes."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "the export request was not JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "the export request was not an object")
+    try:
+        if fmt == "setlist":
+            charts = body.get("charts")
+            blob = _chart_export_fn(fmt, body.get("chart"), charts=charts)
+        else:
+            blob = _chart_export_fn(fmt, body.get("chart"))
+    except _chart_model.ChartError as e:
+        raise HTTPException(400, str(e))
+    stem = (_chart_model.from_json(body.get("chart"))["title"] or "chart"
+            if body.get("chart") else "setlist")
+    name = _file_stem(stem) + "." + _chart_file_ext[fmt]
+    return Response(blob, media_type=_chart_content_types[fmt],
+                    headers={"Content-Disposition": 'attachment; filename="%s"' % name})
+
+
+def _file_stem(name):
+    """A safe attachment filename stem from a tune title."""
+    import re as _re
+    s = _re.sub(r"[^A-Za-z0-9 ._-]", "_", str(name or "")).strip()
+    s = _re.sub(r"\s+", " ", s).lstrip(".")
+    return s[:80] or "chart"
+
+
+@app.get("/api/band/{tune}")
+def api_band(tune: str):
+    """Whether a rendered band track exists for a tune - never a stub answer."""
+    try:
+        p = _chart_audio.find(_BAND, tune)
+    except _chart_audio.NoBandTrack as e:
+        return {"tune": tune, "present": False, "reason": str(e)}
+    return {"tune": tune, "present": True, "bytes": p.stat().st_size,
+            "name": p.name}
+
+
+@app.get("/api/band/{tune}/audio")
+def api_band_audio(tune: str):
+    """The rendered band track, with its own content type, or a plain refusal."""
+    try:
+        p = _chart_audio.find(_BAND, tune)
+    except _chart_audio.NoBandTrack as e:
+        raise HTTPException(404, str(e))
+    return FileResponse(p, media_type=_chart_audio.content_type(p),
+                        filename=p.name)
+
+
 @app.get("/api/plan")
 def api_plan(topic: str = "", key: str = "", level: str = "", instrument: str = ""):
     """One lesson plan: the key, the songs that use it, the scales to know, and
@@ -3527,6 +3668,103 @@ COACH_TOOLS = [
             "description": "Remove every highlight and note from the open chart page. Use only when they ask "
                            "to clear the page, never to tidy up on your own.",
             "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_chart_grid",
+            "description": "Read the editable chord grid the player has open in the chart editor: "
+                           "the tune, key, tempo, style, time signature, its sections and, for "
+                           "every bar, the chord in each cell and any repeat or ending. Call this "
+                           "before editing so you are editing the chart the player can see, never "
+                           "one you remember.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_chord",
+            "description": "Put a chord into one cell of the open chart in the editor, or add one "
+                           "if the cell does not exist yet. Use the format's chord symbols (C^7, "
+                           "A-7, D9, F/G, n for no chord); a symbol that is not a chord is refused "
+                           "and the chart is left alone.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "bar": {"type": "integer", "description": "bar number, 1-based"},
+                    "cell": {"type": "integer", "description": "cell number in the bar, 1-based; omit to add"},
+                    "chord": {"type": "string", "description": "the chord symbol, e.g. Bb^7"},
+                },
+                "required": ["bar", "chord"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_chart_key",
+            "description": "Change the key the open chart is in, major or minor. This is a HARD "
+                           "transposition of the editor's own chart, not the read-only transpose "
+                           "of the scanned page.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "description": "a key root, e.g. C, Eb, F#, Bb"},
+                    "minor": {"type": "boolean", "description": "true for a minor key"},
+                },
+                "required": ["key"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_chart_feel",
+            "description": "Change the feel of the open chart: its tempo in beats per minute, its "
+                           "style (e.g. Medium Swing, Bossa, Ballad) or its time signature.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tempo": {"type": "integer", "description": "beats per minute, 20-400"},
+                    "style": {"type": "string", "description": "the style's name"},
+                    "time": {"type": "string", "description": "a time signature, e.g. 4/4, 3/4, 5/4, 6/8"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_section",
+            "description": "Start a section (A, B, C or D), an intro or a verse at a bar of the open "
+                           "chart, or clear the section that is there. Use it to lay out the form.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "bar": {"type": "integer", "description": "bar number, 1-based"},
+                    "letter": {"type": "string", "description": "A, B, C, D, i for intro, V for verse, or empty to clear"},
+                },
+                "required": ["bar"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "export_chart",
+            "description": "Export the open chart from the editor: irealb for a shareable URL, midi "
+                           "for a sequencer, musicxml for notation, audio for the rendered band "
+                           "track when one exists, or setlist for a plain list of tunes. Returns "
+                           "what was written and where it is, or the plain reason it could not be.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "format": {"type": "string", "description": "irealb, midi, musicxml, audio or setlist"},
+                },
+                "required": ["format"],
+            },
         },
     },
 ]

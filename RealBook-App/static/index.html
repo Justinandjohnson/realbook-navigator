@@ -339,6 +339,72 @@ input[type=search]::placeholder{color:var(--dim)}
     padding:14px 14px calc(22px + env(safe-area-inset-bottom));
   }
 }
+/* ---------- the chart editor: a pane beside the page ----------
+   Same furniture as .side and .solopane: an aside that the sheet shows when
+   `.editing` is set. The grid is plain DOM so a tap edits in place. */
+.editpane{display:none; width:46%; max-width:660px;
+  border-left:1px solid var(--glass-line); background:var(--glass-bg)}
+.sheet.editing .editpane{display:flex; flex-direction:column; min-height:0}
+/* The chart scrolls; the edit tools are their own strip at the foot of the pane,
+   so a tap that re-draws them never moves the grid. */
+#ed-scroll{flex:1; min-height:0; overflow:auto; -webkit-overflow-scrolling:touch; padding:12px 12px 12px}
+#ed-tools{flex:0 0 auto; padding:8px 10px; border-top:1px solid var(--glass-line);
+  background:var(--glass-bg-strong)}
+/* One compact row each, swiped sideways on a phone, so the tools never eat the
+   chart: the grid keeps the space. */
+#ed-tools .row{flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch;
+  margin:4px 0 6px; padding-bottom:2px; scrollbar-width:thin}
+#ed-tools .row > *{flex:0 0 auto}
+#ed-tools button{padding:6px 9px; font-size:12px}
+#ed-bartools .row:last-child{margin-bottom:0}
+#ed-cellbar .row{margin:4px 0 0; flex-wrap:wrap}
+#ed-cellbar .cap{margin:4px 0 0}
+#ed-cellbar input{flex:1 1 110px; min-width:80px}
+.editpane h3{margin:0 0 8px; font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; font-weight:650}
+.editpane .cap{color:var(--dim); font-size:12px; line-height:1.5; margin:6px 0 10px}
+.editpane .row{display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0 10px}
+.editpane button{border:1px solid var(--glass-line); background:var(--glass-bg-strong); color:var(--tx);
+  padding:7px 10px; border-radius:10px; font:600 12.5px var(--font-round); cursor:pointer}
+.editpane button:active{transform:scale(.97)}
+.editpane button:disabled{opacity:.4; cursor:default}
+.editpane button.on{background:linear-gradient(150deg, var(--amber), var(--amber-deep)); color:#2a1c05; border-color:transparent}
+.editpane input,.editpane select{background:var(--glass-bg-strong); color:var(--tx);
+  border:1px solid var(--glass-line); border-radius:9px; padding:6px 8px; font:600 12.5px var(--font-round); min-width:0}
+.editpane .gridhead{display:flex; justify-content:space-between; align-items:baseline; margin:12px 0 4px}
+#ed-grid{user-select:none}
+.ed-bar{display:inline-flex; flex-direction:column; vertical-align:top; width:calc(25% - 6px);
+  margin:0 6px 6px 0; border:1px solid var(--glass-line); border-radius:10px; overflow:hidden;
+  background:var(--glass-bg-strong)}
+.ed-bar.ed-sel{border-color:var(--amber)}
+.ed-top{display:flex; justify-content:space-between; gap:4px; padding:2px 5px; font:600 10px var(--font-mono);
+  color:var(--dim); background:rgba(0,0,0,.06)}
+.ed-sec{color:var(--amber)}
+.ed-cells{display:flex; min-height:34px}
+.ed-cell{flex:1; display:flex; align-items:center; justify-content:center; padding:6px 3px;
+  border-right:1px solid var(--glass-line); font:700 14px var(--font-round); cursor:pointer; min-width:0}
+.ed-cell:last-child{border-right:0}
+.ed-cell.empty{color:var(--dim); font-weight:600}
+.ed-cell.ed-add{color:var(--dim); font-weight:600; flex:0 0 26px}
+.ed-cell .alt{font-size:9.5px; color:var(--dim); margin-left:3px}
+.ed-cell .ed-input{width:100%; font:700 14px var(--font-round); text-align:center; padding:4px 2px}
+.ed-marks{font:600 9.5px var(--font-mono); color:var(--dim); padding:1px 5px; min-height:12px}
+.ed-legend{margin:10px 0 0; color:var(--dim); font-size:11.5px; line-height:1.6}
+#ed-status{font-size:12.5px; color:var(--tx); margin:8px 0 0; min-height:1.2em; line-height:1.5}
+.ed-bad{color:var(--red)}
+@media (max-width:860px){
+  .editpane{
+    position:absolute; left:0; right:0; bottom:0; top:auto; z-index:8;
+    width:auto; max-width:none; max-height:82%;
+    border-left:0; border-top:1px solid var(--glass-line);
+    border-radius:20px 20px 0 0; background:var(--glass-bg-strong);
+    -webkit-backdrop-filter:blur(34px) saturate(160%);
+    backdrop-filter:blur(34px) saturate(160%);
+    box-shadow:0 -16px 48px rgba(0,0,0,.55);
+    padding:0 0 calc(96px + env(safe-area-inset-bottom));
+  }
+  #ed-tools{padding:8px 12px calc(10px + env(safe-area-inset-bottom))}
+  .ed-bar{width:calc(50% - 6px)}
+}
 @media (max-width:860px){
   /* The reference panel slides UP over the chart instead of squeezing it, so
      the notes stay full size and the panel only covers them when you ask. */
@@ -906,6 +972,7 @@ input[type=search]::placeholder{color:var(--dim)}
     <button class="iconbtn" id="sh-ann" title="annotate" aria-label="annotate">✏️</button>
     <button class="iconbtn" id="sh-solo-btn" title="record your solo" aria-label="record your solo">🎤</button>
     <button class="iconbtn" id="sh-side-btn" title="reference panel" aria-label="reference panel">🎼</button>
+    <button class="iconbtn" id="sh-edit-btn" title="edit the chart" aria-label="edit the chart">✎</button>
     <button class="iconbtn" id="sh-zout" title="zoom out" aria-label="zoom out">−</button>
     <button class="iconbtn" id="sh-zin" title="zoom in" aria-label="zoom in">+</button>
     <button class="iconbtn" id="sh-prev" title="previous page" aria-label="previous page">‹</button>
@@ -917,6 +984,7 @@ input[type=search]::placeholder{color:var(--dim)}
     <div class="body"><div class="chartwrap"><img id="sh-img" alt="lead sheet"><div class="syncbox" id="sh-syncbox"></div><div class="annlayer" id="sh-annlayer"></div></div></div>
     <aside class="side" id="sh-side"></aside>
     <aside class="solopane" id="sh-solo"></aside>
+    <aside class="editpane" id="sh-edit"></aside>
   </div>
   <div class="ply" id="ply"></div>
   <div class="links" id="sh-links"></div>
@@ -1129,6 +1197,7 @@ async function showPage(){
   $('#sheet').classList.add('can-play');
   if (window.Player) Player.open(r);
   if (window.Anno) Anno.open(r);
+  if (window.Editor) Editor.tuneChanged();
 }
 
 // The key and its fingers should be there without being asked for: read the key
@@ -2576,6 +2645,83 @@ window.Coach = {
           return { ok: true, cleared: true };
         }
 
+        case 'read_chart_grid': {
+          if (!window.Editor) return { ok: false, error: 'The chart editor is not available.' };
+          await Editor.ensure();
+          const g = Editor.summary();
+          if (!g) return { ok: false, error: 'There is no chart open in the editor yet.' };
+          return { ok: true, chart: g };
+        }
+
+        case 'edit_chord': {
+          if (!window.Editor) return { ok: false, error: 'The chart editor is not available.' };
+          if (!cur) return { ok: false, error: 'No chart is open, so there is nothing to edit.' };
+          await Editor.ensure();
+          const fields = { bar: Number(args.bar), chord: String(args.chord == null ? '' : args.chord) };
+          if (args.cell != null) fields.cell = Number(args.cell);
+          const edited = await Editor.apply('put_chord', fields);
+          if (!edited) return { ok: false, error: Editor.error || 'the editor refused that chord' };
+          return { ok: true, bar: Number(args.bar), chord: fields.chord,
+                   tune: edited.title, bars: edited.bars.length };
+        }
+
+        case 'set_chart_key': {
+          if (!window.Editor) return { ok: false, error: 'The chart editor is not available.' };
+          if (!cur) return { ok: false, error: 'No chart is open, so there is nothing to change.' };
+          await Editor.ensure();
+          const out = await Editor.apply('set_key', { key: String(args.key), minor: !!args.minor });
+          if (!out) return { ok: false, error: Editor.error || 'the editor refused that key' };
+          return { ok: true, key: out.key + (out.minor ? ' minor' : ' major') };
+        }
+
+        case 'set_chart_feel': {
+          if (!window.Editor) return { ok: false, error: 'The chart editor is not available.' };
+          if (!cur) return { ok: false, error: 'No chart is open, so there is nothing to change.' };
+          await Editor.ensure();
+          const told = {};
+          if (args.tempo != null){
+            const t = await Editor.apply('set_tempo', { tempo: Number(args.tempo) });
+            if (!t) return { ok: false, error: Editor.error || 'that tempo was refused' };
+            told.tempo = t.tempo;
+          }
+          if (args.style){
+            const s = await Editor.apply('set_style', { style: String(args.style) });
+            if (!s) return { ok: false, error: Editor.error || 'that style was refused' };
+            told.style = s.style;
+          }
+          if (args.time){
+            const m = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(String(args.time));
+            if (!m) return { ok: false, error: 'a time signature looks like 4/4 or 6/8' };
+            const t2 = await Editor.apply('set_time', { time: [Number(m[1]), Number(m[2])] });
+            if (!t2) return { ok: false, error: Editor.error || 'that time signature was refused' };
+            told.time = t2.time[0] + '/' + t2.time[1];
+          }
+          if (!Object.keys(told).length) return { ok: false, error: 'Give a tempo, a style or a time signature to change.' };
+          return { ok: true, changed: told };
+        }
+
+        case 'edit_section': {
+          if (!window.Editor) return { ok: false, error: 'The chart editor is not available.' };
+          if (!cur) return { ok: false, error: 'No chart is open, so there is nothing to change.' };
+          await Editor.ensure();
+          const out = await Editor.apply('set_section', { bar: Number(args.bar),
+            letter: args.letter == null ? '' : String(args.letter) });
+          if (!out) return { ok: false, error: Editor.error || 'that section was refused' };
+          return { ok: true, bar: Number(args.bar), sections: (out.sections || []).map(s => s.letter + ' at bar ' + (s.bar + 1)) };
+        }
+
+        case 'export_chart': {
+          if (!window.Editor) return { ok: false, error: 'The chart editor is not available.' };
+          if (!cur) return { ok: false, error: 'No chart is open, so there is nothing to export.' };
+          const fmt = String(args.format || '').toLowerCase();
+          if (fmt !== 'audio' && !['irealb', 'midi', 'musicxml', 'setlist'].includes(fmt))
+            return { ok: false, error: fmt + ' is not an export this app offers (irealb, midi, musicxml, audio, setlist).' };
+          await Editor.ensure();
+          const r = await Editor.exportAs(fmt);
+          if (!r || !r.ok) return { ok: false, error: (r && r.error) || 'the export failed' };
+          return { ok: true, format: r.format, wrote: r.name || r.url || 'the band track', bytes: r.bytes };
+        }
+
         default:
           return { ok: false, error: `Unknown action "${name}"` };
       }
@@ -3185,7 +3331,7 @@ window.Coach = {
 // carries the tune it belongs to.
 const DB = (function(){
   const NAME = 'realbook', VERSION = 1;
-  const STORES = ['maps', 'practice', 'annotations'];
+  const STORES = ['maps', 'practice', 'annotations', 'charts'];
   let opening = null;
 
   function open(){
@@ -3751,6 +3897,447 @@ window.Anno = Anno;
     if (e.target.closest && e.target.closest('.annbub, .annnote')) return;
     Anno._closeBubble();
   });
+})();
+
+/* ---------- the chart editor -------------------------------------------------
+   The chart is a bar grid; this pane edits it in place. Every edit goes to one
+   place - POST /api/chart/edit - which holds the single implementation of the
+   chord vocabulary and the shape rules (chartexport.model / chartexport.edit).
+   The page is only a renderer and a dispatcher, so there is no second copy of
+   the rules to drift. Each edit is rendered at once and saved to the browser's
+   own store, so it is still there when the pane is reopened or the app reloads.
+   Nothing here touches the scan, the player, the transport or the annotations. */
+(function(){
+  const pane = document.querySelector('#sh-edit');
+  const btn = document.querySelector('#sh-edit-btn');
+  const sheetEl = document.querySelector('#sheet');
+  if (!pane || !btn) return;
+
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g,
+    c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+  const KEYS = ['C','Db','D','Eb','E','F','F#','Gb','G','Ab','A','Bb','B'];
+  const TIMES = [[4,4],[3,4],[2,4],[5,4],[6,4],[7,4],[6,8],[9,8],[12,8],[5,8],[7,8],[2,2],[3,2]];
+  const LETTERS = [['A','A'],['B','B'],['C','C'],['D','D'],['i','Intro'],['V','Verse'],['','clear']];
+  const FORMATS = [['irealb','irealb:// URL'],['midi','MIDI'],['musicxml','MusicXML'],
+                   ['setlist','Setlist text'],['audio','Band audio']];
+
+  let chart = null, key = '', busy = false, sel = { bar: 0, cell: -1 }, lastUrl = '', lastError = '', loading = null;
+
+  const el = id => pane.querySelector('#' + id);
+
+  function chartKey(){
+    const c = cur || {};
+    if (!c.book) return 'blank|0|' + ((c.tune || c.title) || 'untitled');
+    const page = (c.pdf_page != null) ? c.pdf_page : c.page;
+    return c.book + '|' + page + '|' + ((c.tune || c.title) || 'untitled');
+  }
+  function tuneName(){ return (cur && (cur.tune || cur.title)) || 'untitled'; }
+  function timeText(t){ return t[0] + '/' + t[1]; }
+
+  function status(html, bad){
+    const s = el('ed-status');
+    if (!s) return;
+    s.innerHTML = html;
+    s.classList.toggle('ed-bad', !!bad);
+  }
+
+  // Every edit: send the chart, the operation and its arguments to the one route.
+  async function apply(op, args){
+    if (busy) return null;
+    if (!chart) await ensure();
+    if (!chart){ lastError = 'No chart is open in the editor.'; return null; }
+    busy = true;
+    lastError = '';
+    try {
+      const r = await fetch('/api/chart/edit', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: op, chart: chart, args: args || {} }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d || !d.chart){
+        lastError = (d && (d.detail || d.error)) || ('HTTP ' + r.status);
+        status('That edit was refused: ' + esc(lastError), true);
+        return null;
+      }
+      chart = d.chart;
+      save();
+      render();
+      return chart;
+    } catch (e){
+      lastError = String((e && e.message) || e);
+      status('The edit could not be saved: ' + esc(lastError), true);
+      return null;
+    } finally { busy = false; }
+  }
+
+  async function save(){
+    try { await DB.put('charts', key, chart); }
+    catch (e){ status('This browser would not save the chart: ' + esc(e && e.message), true); }
+  }
+
+  // A chart for a tune that has none yet: 32 empty bars in the tune's own key,
+  // when the app already knows it from its own chord read.
+  async function makeBlank(){
+    const args = { title: tuneName(), bars: 32, key: 'C' };
+    try {
+      const c = cur || {};
+      if (c.book){
+        const page = (c.pdf_page != null) ? c.pdf_page : c.page;
+        const h = await api('/api/harmony/' + c.book + '/' + page);
+        const m = h && h.key ? /^\s*(.+?)\s+(major|minor)\s*$/.exec(h.key) : null;
+        if (m){ args.key = m[1].trim(); args.minor = (m[2] === 'minor'); }
+      }
+    } catch (e){ /* the key is a nicety; a blank chart in C is fine */ }
+    const r = await fetch('/api/chart/edit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'blank', args: args }),
+    });
+    const d = await r.json();
+    if (!d || !d.chart){
+      status('A new chart could not be made: ' + esc((d && d.detail) || 'no chart'), true);
+      return null;
+    }
+    chart = d.chart;
+    await save();
+    return chart;
+  }
+
+  // One load at a time: opening the pane and the sheet's own tune-change can
+  // both ask for the chart, and a second concurrent load would blank the pane
+  // and write a second blank chart over the first.
+  function load(){
+    if (loading) return loading;
+    loading = (async function(){
+      key = chartKey();
+      chart = null;
+      try {
+        const stored = await DB.get('charts', key);
+        if (stored && Array.isArray(stored.bars) && stored.bars.length) chart = stored;
+      } catch (e){ /* a browser with no store still edits; it just cannot keep it */ }
+      if (!chart) await makeBlank();
+      sel = { bar: 0, cell: -1 };
+      render();
+    })();
+    loading.then(() => { loading = null; }, () => { loading = null; });
+    return loading;
+  }
+
+  function barAt(i){ return chart && chart.bars[i] ? chart.bars[i] : null; }
+
+  // ---------------------------------------------------------------- drawing
+  function cellHtml(bar, i, beats){
+    let out = '';
+    if (bar.cells.length){
+      bar.cells.forEach(function(c, j){
+        out += '<div class="ed-cell" data-bar="' + i + '" data-cell="' + j + '" title="tap to change">' +
+          esc(c.chord) + (c.alternate ? '<span class="alt">' + esc(c.alternate) + '</span>' : '') + '</div>';
+      });
+    } else {
+      out += '<div class="ed-cell empty" data-bar="' + i + '" data-cell="0" title="tap to add a chord">＋</div>';
+    }
+    if (bar.cells.length && bar.cells.length < beats){
+      out += '<div class="ed-cell ed-add" data-bar="' + i + '" data-cell="' + bar.cells.length +
+        '" title="tap to add another chord">＋</div>';
+    }
+    return out;
+  }
+
+  function render(){
+    if (!chart){ pane.innerHTML = '<h3>Edit the chart</h3><p class="cap">No chart is open.</p>'; return; }
+    const beats = chart.time[0];
+    let grid = '';
+    chart.bars.forEach(function(bar, i){
+      const marks = [];
+      if (bar.repeat) marks.push(bar.repeat === 'open' ? '{' : '}');
+      if (bar.ending) marks.push('N' + bar.ending);
+      if (bar.final) marks.push('Z');
+      grid += '<div class="ed-bar' + (sel.bar === i ? ' ed-sel' : '') + '" data-bar="' + i + '">' +
+        '<div class="ed-top"><span>' + (i + 1) + '</span>' +
+          (bar.section ? '<span class="ed-sec">' + esc(bar.section) + '</span>' : '') + '</div>' +
+        '<div class="ed-cells">' + cellHtml(bar, i, beats) + '</div>' +
+        '<div class="ed-marks">' + esc(marks.join(' ')) + '</div></div>';
+    });
+
+    const keyOpts = KEYS.map(k => '<option value="' + k + '"' + (k === chart.key ? ' selected' : '') + '>' + k + '</option>').join('');
+    const timeOpts = TIMES.map(t => {
+      const v = timeText(t);
+      return '<option value="' + v + '"' + (timeText(chart.time) === v ? ' selected' : '') + '>' + v + '</option>';
+    }).join('');
+
+    pane.innerHTML =
+      '<div id="ed-scroll">' +
+        '<h3>Edit the chart</h3>' +
+        '<p class="cap">Tap a chord to change it; tap ＋ to add one. ' +
+          'Everything you change is saved as you go.</p>' +
+        '<div class="row">' +
+          '<label class="cap">Key <select id="ed-key">' + keyOpts + '</select></label>' +
+          '<label class="cap"><input type="checkbox" id="ed-minor"' + (chart.minor ? ' checked' : '') + '> minor</label>' +
+          '<label class="cap">Bars <input id="ed-bars" type="number" min="1" max="192" value="' + chart.bars.length + '" style="width:60px"></label>' +
+        '</div>' +
+        '<div class="row">' +
+          '<label class="cap">Tempo <input id="ed-tempo" type="number" min="20" max="400" value="' + chart.tempo + '" style="width:66px"></label>' +
+          '<label class="cap">Style <input id="ed-style" value="' + esc(chart.style) + '" style="width:132px"></label>' +
+          '<label class="cap">Time <select id="ed-time">' + timeOpts + '</select></label>' +
+        '</div>' +
+        '<div class="gridhead"><h3>Chart</h3><span class="cap">' + chart.bars.length + ' bars</span></div>' +
+        '<div id="ed-grid">' + grid + '</div>' +
+        '<h3>Export</h3>' +
+        '<div class="row">' + FORMATS.map(([f, label]) =>
+          '<button data-export="' + f + '">' + esc(label) + '</button>').join('') + '</div>' +
+        '<div class="cap" id="ed-url"></div>' +
+        '<div id="ed-status"></div>' +
+        '<p class="ed-legend">Chord symbols are the format\u2019s own: a root, an optional quality ' +
+          '(C^7, A-7, D9, F/G), or n for no chord.</p>' +
+      '</div>' +
+      // The bar controls and the chord box are their own strip at the foot of
+      // the pane, outside the scrolling area, so re-drawing them never moves the
+      // grid under the player's finger.
+      '<div id="ed-tools"><div id="ed-bartools"></div><div id="ed-cellbar"></div></div>';
+
+    if (lastUrl) el('ed-url').innerHTML = 'URL: <input value="' + esc(lastUrl) + '" readonly style="width:100%">';
+    wire();
+    barTools();
+    cellbar();
+    // Keep the bar being edited on screen after a re-draw, so an edit never
+    // scrolls the chart away from under the player.
+    const chosen = pane.querySelector('.ed-bar.ed-sel');
+    if (chosen && chosen.scrollIntoView) { try { chosen.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+  }
+
+  // The controls that follow the SELECTED bar. They are re-drawn on their own
+  // (a tap on a cell only re-paints these and the cell bar) so the whole grid
+  // is not rebuilt under the player's finger.
+  function barTools(){
+    const box = el('ed-bartools');
+    if (!box || !chart) return;
+    const b = barAt(sel.bar) || { section: '', repeat: '', ending: 0, final: false };
+    box.innerHTML =
+      '<div class="row">' +
+        '<label class="cap">Bar ' + (sel.bar + 1) + ' section </label>' +
+        LETTERS.map(([v, label]) => '<button data-sec="' + v + '"' +
+          (b.section === v && v !== '' ? ' class="on"' : '') + '>' + esc(label) + '</button>').join('') +
+      '</div>' +
+      '<div class="row">' +
+        '<button id="ed-rep-open"' + (b.repeat === 'open' ? ' class="on"' : '') + ' title="open repeat">{</button>' +
+        '<button id="ed-rep-close"' + (b.repeat === 'close' ? ' class="on"' : '') + ' title="close repeat">}</button>' +
+        '<button id="ed-rep-none">no repeat</button>' +
+        '<span class="cap">ending</span>' +
+        [0, 1, 2, 3].map(n => '<button data-ending="' + n + '"' + ((b.ending || 0) === n ? ' class="on"' : '') + '>' +
+          (n === 0 ? 'none' : n) + '</button>').join('') +
+        '<button id="ed-final"' + (b.final ? ' class="on"' : '') + '>final Z</button>' +
+        '<button id="ed-bar-add">＋ bar</button>' +
+        '<button id="ed-bar-del">− bar</button>' +
+      '</div>';
+    box.querySelectorAll('[data-sec]').forEach(x => x.addEventListener('click', () =>
+      apply('set_section', { bar: sel.bar + 1, letter: x.dataset.sec })));
+    const ro = el('ed-rep-open'); if (ro) ro.addEventListener('click', () => apply('set_repeat', { bar: sel.bar + 1, repeat: 'open' }));
+    const rc = el('ed-rep-close'); if (rc) rc.addEventListener('click', () => apply('set_repeat', { bar: sel.bar + 1, repeat: 'close' }));
+    const rn = el('ed-rep-none'); if (rn) rn.addEventListener('click', () => apply('set_repeat', { bar: sel.bar + 1, repeat: '' }));
+    box.querySelectorAll('[data-ending]').forEach(x => x.addEventListener('click', () =>
+      apply('set_ending', { bar: sel.bar + 1, ending: Number(x.dataset.ending) })));
+    const fin = el('ed-final');
+    if (fin) fin.addEventListener('click', () => apply('set_final', { bar: sel.bar + 1, final: !barAt(sel.bar).final }));
+    const ba = el('ed-bar-add'); if (ba) ba.addEventListener('click', () => apply('add_bar', { at: sel.bar + 2 }));
+    const bd = el('ed-bar-del'); if (bd) bd.addEventListener('click', () => apply('del_bar', { bar: sel.bar + 1 }));
+  }
+
+  // A tap on a cell: mark the bar, re-paint only the bar controls and the cell
+  // bar, and put the caret in the chord input. The grid itself is not rebuilt.
+  function selectCell(i, j){
+    sel = { bar: i, cell: j };
+    pane.querySelectorAll('.ed-bar').forEach(x =>
+      x.classList.toggle('ed-sel', Number(x.dataset.bar) === i));
+    barTools();
+    cellbar();
+    const input = el('ed-chord');
+    if (input && input.focus) input.focus();
+  }
+
+  function cellbar(){
+    const box = el('ed-cellbar');
+    if (!box || !chart) return;
+    const bar = barAt(sel.bar);
+    if (!bar || sel.cell < 0){
+      box.innerHTML = '<p class="cap">Tap a chord in the grid to change it, or a \uff0b to add one.</p>';
+      return;
+    }
+    const idx = sel.cell;
+    const c = bar.cells[idx];
+    if (!c){
+      box.innerHTML = '<div class="row"><span class="cap">Bar ' + (sel.bar + 1) + ', new chord</span>' +
+        '<input id="ed-chord" value="" placeholder="e.g. Bb^7" autocomplete="off" spellcheck="false">' +
+        '<button id="ed-chord-set">Set</button></div>';
+    } else {
+      box.innerHTML = '<div class="row"><span class="cap">Bar ' + (sel.bar + 1) + ', cell ' + (idx + 1) + '</span>' +
+        '<input id="ed-chord" value="' + esc(c.chord) + '" autocomplete="off" spellcheck="false">' +
+        '<button id="ed-chord-set">Set</button>' +
+        '<button id="ed-cell-left" title="move left">\u25c0</button>' +
+        '<button id="ed-cell-right" title="move right">\u25b6</button>' +
+        '<button id="ed-cell-del" title="delete">\u2715</button></div>';
+    }
+    const input = el('ed-chord');
+    if (input){
+      input.addEventListener('keydown', function(e){
+        if (e.key === 'Enter'){ e.preventDefault(); commitChord(); }
+        else if (e.key === 'Escape'){ e.preventDefault(); sel = { bar: sel.bar, cell: -1 }; render(); }
+      });
+    }
+    const set = el('ed-chord-set'); if (set) set.addEventListener('click', commitChord);
+    const l = el('ed-cell-left'); if (l) l.addEventListener('click', () => apply('move_cell', { bar: sel.bar + 1, cell: sel.cell + 1, delta: -1 }));
+    const r2 = el('ed-cell-right'); if (r2) r2.addEventListener('click', () => apply('move_cell', { bar: sel.bar + 1, cell: sel.cell + 1, delta: 1 }));
+    const d = el('ed-cell-del'); if (d) d.addEventListener('click', () => apply('del_cell', { bar: sel.bar + 1, cell: sel.cell + 1 }));
+  }
+
+  async function commitChord(){
+    const input = el('ed-chord');
+    if (!input) return;
+    const v = input.value.trim();
+    if (!v){ status('A chord cannot be empty.', true); return; }
+    const r = await apply('put_chord', { bar: sel.bar + 1, cell: sel.cell + 1, chord: v });
+    if (r) status('Bar ' + (sel.bar + 1) + ' now reads ' + esc(v) + '.');
+  }
+
+  function wire(){
+    const keySel = el('ed-key');
+    if (keySel) keySel.addEventListener('change', () => apply('set_key', { key: keySel.value, minor: el('ed-minor').checked }));
+    const minorBox = el('ed-minor');
+    if (minorBox) minorBox.addEventListener('change', () => apply('set_key', { key: el('ed-key').value, minor: minorBox.checked }));
+    const tempo = el('ed-tempo');
+    if (tempo) tempo.addEventListener('change', () => apply('set_tempo', { tempo: Number(tempo.value) }));
+    const style = el('ed-style');
+    if (style) style.addEventListener('change', () => apply('set_style', { style: style.value }));
+    const time = el('ed-time');
+    if (time) time.addEventListener('change', () => apply('set_time', { time: time.value.split('/').map(Number) }));
+    const bars = el('ed-bars');
+    if (bars) bars.addEventListener('change', function(){
+      const want = Math.max(1, Math.min(192, Number(bars.value) || 0));
+      const have = chart.bars.length;
+      if (want === have) return;
+      let c = chart;
+      (async () => {
+        for (let i = have; i < want; i++) c = await apply('add_bar', {});
+        for (let i = have; i > want; i--) c = await apply('del_bar', { bar: i });
+        if (!c) render();
+      })();
+    });
+
+    pane.querySelectorAll('[data-export]').forEach(b2 => b2.addEventListener('click', () => exportAs(b2.dataset.export)));
+
+    pane.querySelectorAll('.ed-cell').forEach(cell => cell.addEventListener('click', function(){
+      selectCell(Number(cell.dataset.bar), Number(cell.dataset.cell));
+    }));
+  }
+
+  // ---------------------------------------------------------------- exports
+  function download(blob, name){
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name || 'chart';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 4000);
+  }
+
+  async function exportAs(fmt){
+    if (!chart){ status('No chart is open to export.', true); return { ok: false, error: 'no chart' }; }
+    if (fmt === 'audio'){
+      const t = tuneName();
+      try {
+        const probe = await api('/api/band/' + encodeURIComponent(t));
+        if (!probe.present){
+          status('There is no rendered band track for this tune yet, so there is nothing to ' +
+                 'download: ' + esc(probe.reason || ''), true);
+          return { ok: false, error: probe.reason || 'no band track' };
+        }
+        const r = await fetch('/api/band/' + encodeURIComponent(t) + '/audio');
+        const blob = await r.blob();
+        download(blob, probe.name || (t + '.wav'));
+        status('Saved the band track (' + probe.bytes + ' bytes).');
+        return { ok: true, format: 'audio', bytes: probe.bytes, name: probe.name };
+      } catch (e){
+        status('The band track could not be fetched: ' + esc(e && e.message), true);
+        return { ok: false, error: String(e && e.message) };
+      }
+    }
+    try {
+      const r = await fetch('/api/chart/export/' + fmt, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chart: chart }),
+      });
+      if (!r.ok){
+        const d = await r.json().catch(() => ({}));
+        const msg = (d && (d.detail || d.error)) || ('HTTP ' + r.status);
+        status('That export was refused: ' + esc(msg), true);
+        return { ok: false, error: msg };
+      }
+      const cd = r.headers.get('content-disposition') || '';
+      const m = /filename="([^"]+)"/.exec(cd);
+      const name = m ? m[1] : ('chart.' + fmt);
+      const blob = await r.blob();
+      if (fmt === 'irealb'){
+        lastUrl = await blob.text();
+        status('Made the shareable URL (' + lastUrl.length + ' characters).');
+        render();
+      } else {
+        status('Saved ' + esc(name) + ' (' + blob.size + ' bytes).');
+      }
+      download(blob, name);
+      return { ok: true, format: fmt, name: name, bytes: blob.size, url: fmt === 'irealb' ? lastUrl : null };
+    } catch (e){
+      status('That export failed: ' + esc(e && e.message), true);
+      return { ok: false, error: String(e && e.message) };
+    }
+  }
+
+  // ---------------------------------------------------------------- the pane
+  async function open(on){
+    const want = (on === undefined) ? !sheetEl.classList.contains('editing') : !!on;
+    sheetEl.classList.toggle('editing', want);
+    btn.classList.toggle('accent', want);
+    if (want){
+      if (!chart || key !== chartKey()) await load();
+      else render();
+      const s = el('ed-scroll');
+      if (s) s.scrollTop = 0;
+    } else {
+      sel = { bar: 0, cell: -1 };
+    }
+    return want;  }
+
+  // The sheet is showing another tune: load that tune's own chart.
+  function tuneChanged(){
+    if (!sheetEl.classList.contains('editing')) { chart = null; key = ''; return; }
+    if (key !== chartKey()) load();
+  }
+
+  async function ensure(){
+    if (!sheetEl.classList.contains('editing')) await open(true);
+    else if (!chart) await load();
+    return chart;
+  }
+
+  function summary(){
+    if (!chart) return null;
+    return {
+      tune: chart.title, key: chart.key, minor: chart.minor, tempo: chart.tempo,
+      style: chart.style, time: chart.time[0] + '/' + chart.time[1],
+      sections: (chart.sections || []).map(s => ({ letter: s.letter, bar: s.bar + 1 })),
+      bars: chart.bars.map(function(b, i){
+        return { bar: i + 1, section: b.section || null,
+          chords: b.cells.map(c => c.chord + (c.alternate ? ' (' + c.alternate + ')' : '')),
+          repeat: b.repeat || null, ending: b.ending || null, final: !!b.final };
+      }),
+    };
+  }
+
+  btn.addEventListener('click', () => open());
+  window.Editor = {
+    open: open, ensure: ensure, tuneChanged: tuneChanged, summary: summary,
+    exportAs: exportAs, apply: apply,
+    get chart(){ return chart; },
+    get error(){ return lastError; },
+    get open(){ return sheetEl.classList.contains('editing'); },
+  };
 })();
 
 // ---------- the player: the tune's own recording, slowed without moving pitch
