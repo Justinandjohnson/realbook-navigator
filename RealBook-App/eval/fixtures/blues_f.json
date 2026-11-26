@@ -1,0 +1,143 @@
+{
+  "title": "Blues in F (fixture)",
+  "composer": "test data",
+  "key": "F",
+  "minor": false,
+  "style": "swing-medium",
+  "tempo": 160,
+  "time": 4,
+  "sections": [
+    {
+      "label": "A",
+      "bar": 1
+    }
+  ],
+  "bars": [
+    {
+      "section": "A",
+      "rehearsal": "A",
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "F7"
+        }
+      ]
+    },
+    {
+      "section": "A",
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "Bb7"
+        },
+        {
+          "beat": 3,
+          "chord": "F7"
+        }
+      ]
+    },
+    {
+      "section": "A",
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "F7"
+        }
+      ]
+    },
+    {
+      "section": "A",
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "F7"
+        },
+        {
+          "beat": 3,
+          "chord": "Bb7"
+        }
+      ]
+    },
+    {
+      "section": "A",
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "Bb7"
+        }
+      ]
+    },
+    {
+      "section": "A",
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "Bb7"
+        }
+      ]
+    },
+    {
+      "section": "A",
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "F7"
+        }
+      ]
+    },
+    {
+      "section": "A",
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "D7"
+        },
+        {
+          "beat": 3,
+          "chord": "Gm7"
+        }
+      ]
+    },
+    {
+      "section": "A",
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "C7"
+        }
+      ]
+    },
+    {
+      "section": "A",
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "F7"
+        }
+      ]
+    },
+    {
+      "section": "A",
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "D7"
+        }
+      ]
+    },
+    {
+      "section": "A",
+      "final": true,
+      "cells": [
+        {
+          "beat": 1,
+          "chord": "C7"
+        },
+        {
+          "beat": 3,
+          "chord": "F7"
+        }
+      ]
+    }
+  ]
+}

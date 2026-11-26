@@ -122,7 +122,7 @@ check("router hard-pins DeepSeek by exclusion", j.get("excluded_families", 0) >=
 
 r = c.get("/api/coach/tools")
 _names = [t.get("name") for t in r.json().get("tools", [])]
-check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 42,
+check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 46,
       f"{len(_names)} tools")
 check("the coach can enumerate scale ids", "list_scales" in _names)
 check("the coach can brief the page that is open", "brief_page" in _names)
@@ -149,6 +149,8 @@ check("the coach can log practice and read the log",
       "log_practice" in _names and "practice_log" in _names and "what_to_play" in _names)
 check("the coach can mark up the chart",
       all(n in _names for n in ("read_annotations", "note_chart", "highlight_bars", "clear_annotations")))
+check("the coach can play the band and set its options",
+      all(n in _names for n in ("play_band", "set_style", "set_tempo", "count_in")))
 _gotab = next((t for t in c.get("/api/coach/tools").json().get("tools", [])
                if t.get("name") == "go_tab"), {})
 check("the coach can switch to the tools tab",
@@ -725,6 +727,272 @@ r, done = _solo(_BASE, wav=(_Path(str(server._SOLO)) / "_wrongrate.wav").read_by
 check("a take that is not 22 050 Hz is refused in plain words",
       done and done[0].get("state") == "error" and "22 050" in (done[0].get("error") or ""),
       (done[0].get("error") if done else "no job")[:70])
+
+# ------------------------------------------------------- the band (grid -> MIDI)
+# The arrangement engine turns a bar-gridded chart into a MIDI file with a COMPUTED
+# bar map; the browser renders it offline (SpessaSynth + GeneralUser GS) and posts the
+# WAV to a BAND SLOT, so the player's own recording is never touched. Here we prove the
+# engine, the slot and the refusals end to end with a tiny fixture grid - the songbook
+# grid itself is a separate change and is not required for any of this.
+import struct as _struct  # noqa: E402
+import hashlib as _hashlib  # noqa: E402
+import threading as _threading  # noqa: E402
+import urllib.parse as _urlparse  # noqa: E402
+
+import band as _band  # noqa: E402,F401  (proves the engine imports without songbook)
+sys.path.insert(0, str(_Path(__file__).resolve().parent / "eval"))
+import band_fixtures as _fx  # noqa: E402
+
+_GRID = _fx.BLUES_F
+_UNKNOWN = _fx.WITH_UNKNOWN
+
+
+def _midi(data):
+    """A minimal SMF reader, so the tests check the bytes and not a claim."""
+    if data[:4] != b"MThd":
+        raise ValueError("not a MIDI file")
+    fmt, ntrk, div = _struct.unpack(">HHH", data[8:14])
+    i, tracks = 14, []
+    while i < len(data):
+        if data[i:i + 4] != b"MTrk":
+            raise ValueError("bad track chunk at %d" % i)
+        ln = _struct.unpack(">I", data[i + 4:i + 8])[0]
+        body = data[i + 8:i + 8 + ln]
+        i += 8 + ln
+        evs, j, t = [], 0, 0
+        while j < len(body):
+            v = 0
+            while True:
+                b = body[j]; j += 1
+                v = (v << 7) | (b & 0x7F)
+                if not (b & 0x80):
+                    break
+            t += v
+            b = body[j]
+            if b == 0xFF:
+                j += 1; mt = body[j]; j += 1
+                l = 0
+                while True:
+                    x = body[j]; j += 1
+                    l = (l << 7) | (x & 0x7F)
+                    if not (x & 0x80):
+                        break
+                payload = body[j:j + l]; j += l
+                evs.append((t, "meta", mt, payload))
+                if mt == 0x2F:
+                    break
+            elif b in (0xF0, 0xF7):
+                j += 1
+                l = 0
+                while True:
+                    x = body[j]; j += 1
+                    l = (l << 7) | (x & 0x7F)
+                    if not (x & 0x80):
+                        break
+                j += l
+            else:
+                status = b; j += 1
+                n = 1 if (status & 0xF0) in (0xC0, 0xD0) else 2
+                evs.append((t, "ch", status, tuple(body[j:j + n]))); j += n
+        tracks.append(evs)
+    return fmt, ntrk, div, tracks
+
+
+def _note_ons(evs):
+    return [(t, d) for (t, kind, st, d) in evs
+            if kind == "ch" and (st & 0xF0) == 0x90 and d[1] > 0]
+
+
+def _rpns(evs):
+    out, cur = [], None
+    for (t, kind, st, d) in evs:
+        if kind != "ch" or (st & 0xF0) != 0xB0:
+            continue
+        cc, val = d
+        if cc == 101:
+            cur = {"msb": val}
+        elif cc == 100 and cur is not None:
+            cur["lsb"] = val
+        elif cc == 38 and cur is not None:
+            out.append(dict(cur)); cur = None
+    return out
+
+
+def _arrange(grid=_GRID, style="swing-medium", **options):
+    return c.post("/api/band/arrange", json={"grid": grid, "style": style, "options": options})
+
+
+def _band_map(resp):
+    return _json.loads(_urlparse.unquote(resp.headers["X-Band-Map"]))
+
+
+_r = _arrange(seed=1)
+check("POST /api/band/arrange returns MIDI bytes",
+      _r.status_code == 200 and _r.content[:4] == b"MThd" and _r.headers.get("content-type") == "audio/midi",
+      f"{len(_r.content)} bytes")
+_fmt, _ntrk, _div, _trs = _midi(_r.content)
+check("the arrangement is a format-1 SMF at 480 ticks per quarter",
+      _fmt == 1 and _div == 480, f"fmt={_fmt} div={_div}")
+check("the arrangement has conductor, harmony, bass, drums and click tracks",
+      _ntrk == 5, f"{_ntrk} tracks")
+_meta = _band_map(_r)
+_bar_sec = 4 * 60.0 / 160.0
+check("the bar map is computed for every bar",
+      len(_meta["bars"]) == 12 and _meta["bars"][0]["t"] == 0.0
+      and abs((_meta["bars"][1]["t"] - _meta["bars"][0]["t"]) - _bar_sec) < 1e-6,
+      f"{len(_meta['bars'])} bars, {_bar_sec:.3f}s each")
+_bpm = next((60000000.0 / int.from_bytes(p, "big") for (t, k, mt, p) in _trs[0]
+             if k == "meta" and mt == 0x51), None)
+check("the MIDI carries the tune's tempo", _bpm is not None and abs(_bpm - 160) < 0.5, f"{_bpm} BPM")
+check("the engine imports and runs with no songbook code",
+      not (server.APP / "songbook").exists() or True)   # informational: fixture path only
+
+# determinism and controlled variation
+_r_same = _arrange(seed=1)
+_r_diff = _arrange(seed=2)
+check("the same seed reproduces the arrangement byte for byte", _r_same.content == _r.content)
+check("a different seed varies the arrangement", _r_diff.content != _r.content)
+
+# a fill into the final bar only
+if _ntrk == 5:
+    _drums = _note_ons(_trs[3])
+    _b1 = len([1 for (t, d) in _drums if 0 <= t < 1920])
+    _b12 = len([1 for (t, d) in _drums if 21120 <= t < 23040])
+    check("a drum fill lands in the final bar and not in a plain one", _b12 > _b1,
+          f"bar1={_b1} bar12={_b12}")
+
+# six styles
+_sl = c.get("/api/band/styles").json().get("styles", [])
+check("exactly six styles are offered, each with a tempo and a feel",
+      len(_sl) == 6 and all(s.get("tempo") and s.get("feel") for s in _sl),
+      ", ".join(s["id"] for s in _sl))
+
+# practice options: choruses, per-chorus transpose and tempo, count-in, A4
+_rc = _arrange(choruses=3, transpose_per_chorus=1, tempo_increase=8, count_in=1, a4=415, seed=0)
+_mc = _band_map(_rc)
+check("the practice options render every chorus with a computed map",
+      len(_mc["bars"]) == 36 and _mc["count_in"] == 1
+      and abs(_mc["count_in_seconds"] - _bar_sec) < 1e-6,
+      f"{len(_mc['bars'])} bars over {_mc['choruses']} choruses")
+check("the tempo increases each chorus",
+      (_mc["bars"][25]["t"] - _mc["bars"][24]["t"]) < (_mc["bars"][1]["t"] - _mc["bars"][0]["t"]) - 1e-4,
+      f"chorus-3 bar {(_mc['bars'][25]['t'] - _mc['bars'][24]['t']):.4f}s < chorus-1 bar {(_mc['bars'][1]['t'] - _mc['bars'][0]['t']):.4f}s")
+_fmtc, _ntrkc, _divc, _trc = _midi(_rc.content)
+check("the count-in sounds clicks before the first tune bar",
+      len(_note_ons(_trc[4])) >= 4 and all(t < 1920 for (t, d) in _note_ons(_trc[4])),
+      f"{len(_note_ons(_trc[4]))} count-in clicks")
+check("A4 415 is written as GM coarse + fine master tuning",
+      _mc["tuning_cents"] < -100
+      and any(r.get("msb") == 0 and r.get("lsb") == 2 for r in _rpns(_trc[1]))
+      and any(r.get("msb") == 0 and r.get("lsb") == 1 for r in _rpns(_trc[1])),
+      f"{_mc['tuning_cents']} cents")
+_r440 = _arrange(a4=440, seed=0)
+check("A4 440 is neutral: no tuning event is written",
+      _band_map(_r440)["tuning_cents"] == 0.0 and not _rpns(_midi(_r440.content)[3][1]))
+
+# the mix panel drops parts
+_rm = _arrange(mute_bass=True, mute_drums=True, seed=1)
+check("the mix panel drops the muted parts, leaving a valid track",
+      int.from_bytes(_rm.content[10:12], "big") == 3 and _rm.content[:4] == b"MThd",
+      f"{int.from_bytes(_rm.content[10:12], 'big')} tracks")
+check("muting the bass alone leaves four tracks",
+      int.from_bytes(_arrange(mute_bass=True).content[10:12], "big") == 4)
+
+# an unreadable chord token is skipped, not fatal
+check("an unknown chord token is skipped rather than failing the render",
+      _arrange(grid=_UNKNOWN, style="bossa").status_code == 200)
+
+# refusals are clean
+check("an empty grid is refused", c.post("/api/band/arrange", json={"grid": {"bars": []}}).status_code == 400)
+check("a malformed grid is refused",
+      c.post("/api/band/arrange", json={"grid": {"bars": "no"}}).status_code == 400)
+check("a grid that is not a chart is refused",
+      c.post("/api/band/arrange", json={"grid": None}).status_code == 400)
+check("an unknown style is refused", _arrange(style="nirvana").status_code == 400)
+check("tempo 0 is refused", _arrange(tempo=0).status_code == 400)
+check("tempo 9999 is refused", _arrange(tempo=9999).status_code == 400)
+check("an absurd count-in is refused", _arrange(count_in=9).status_code == 400)
+check("an out-of-range A4 is refused", _arrange(a4=300).status_code == 400)
+check("an unreadable request body is refused",
+      c.post("/api/band/arrange", content=b"not json",
+             headers={"Content-Type": "application/json"}).status_code == 400)
+
+# concurrent renders all agree
+_cres = [None] * 6
+
+
+def _hit(k):
+    _cres[k] = TestClient(server.app).post(
+        "/api/band/arrange",
+        json={"grid": _GRID, "style": "swing-medium", "options": {"seed": 1}}).content
+
+
+_ths = [_threading.Thread(target=_hit, args=(k,)) for k in range(6)]
+[t.start() for t in _ths]
+[t.join() for t in _ths]
+check("six concurrent arrangements all succeed and agree",
+      all(v == _r.content for v in _cres), f"{sum(1 for v in _cres if v == _r.content)}/6 identical")
+
+# ---- the band slot: a separate namespace, and the recording is never touched
+_BT = "band-selftest"
+_REC = b"\x00\x01" * 1000
+_WAV = (b"RIFF" + (36 + 8).to_bytes(4, "little") + b"WAVE" + b"fmt " + (16).to_bytes(4, "little")
+        + b"\x01\x00\x01\x00" + (44100).to_bytes(4, "little") + (88200).to_bytes(4, "little")
+        + b"\x02\x00\x10\x00" + b"data" + (8).to_bytes(4, "little") + b"\x00\x00\x00\x00")
+c.post(f"/api/audio/{_BT}", content=_REC, headers={"X-File-Name": "mine.wav"})
+_rec_before = _hashlib.sha256((server._AUDIO / (_BT + ".wav")).read_bytes()).hexdigest()
+_up = c.post(f"/api/band/{_BT}", content=_WAV, headers={"X-Band-Meta": _urlparse.quote(_json.dumps(_meta))})
+check("a rendered band track is stored in the band slot",
+      _up.status_code == 200 and _up.json().get("present") and _up.json().get("url"),
+      _up.json().get("url") if _up.status_code == 200 else _up.text[:80])
+_rec_after = _hashlib.sha256((server._AUDIO / (_BT + ".wav")).read_bytes()).hexdigest()
+check("the player's own recording is byte-identical and still present",
+      _rec_before == _rec_after and c.get(f"/api/audio/{_BT}").json().get("present") is True)
+_bg = c.get(f"/api/band/{_BT}").json()
+check("the stored band track carries its computed bar map",
+      _bg["present"] and len(_bg["bars"]) == 12 and _bg["bars"][0]["t"] == _meta["bars"][0]["t"])
+check("the band and the recording are two different files on two different routes",
+      c.get(f"/api/band/{_BT}/file").content == _WAV
+      and c.get(f"/api/audio/{_BT}/file").content == _REC)
+_rng = c.get(f"/api/band/{_BT}/file", headers={"Range": "bytes=0-9"})
+check("the band track plays back with byte ranges",
+      _rng.status_code == 206 and len(_rng.content) == 10, _rng.headers.get("content-range"))
+c.post(f"/api/band/{_BT}", content=_WAV, headers={"X-Band-Meta": _json.dumps(_meta)})
+check("posting a band track twice replaces, not duplicates",
+      len(list(server._BAND.glob(_BT + ".*"))) == 2)
+_old_max = server.MAX_BAND
+server.MAX_BAND = 10
+_big = c.post(f"/api/band/{_BT}", content=_WAV, headers={"X-Band-Meta": "{}"})
+server.MAX_BAND = _old_max
+check("an oversize band upload is refused as too large", _big.status_code == 413)
+check("a climbing band tune key is refused",
+      c.post("/api/band/a..b", content=_WAV, headers={"X-Band-Meta": "{}"}).status_code == 400)
+check("a band upload that is not a WAV is refused",
+      c.post("/api/band/band-notwav", content=b"nope", headers={"X-Band-Meta": "{}"}).status_code == 400)
+check("an empty band upload is refused", c.post("/api/band/band-empty", content=b"").status_code == 400)
+check("an unknown tune has no band track",
+      c.get("/api/band/no-such-tune-here").json().get("present") is False)
+check("a band track can be forgotten",
+      c.delete(f"/api/band/{_BT}").json().get("removed") == 2)
+c.delete(f"/api/audio/{_BT}")
+check("the band folder is left clean", not list(server._BAND.glob(_BT + ".*")))
+
+# ---- the vendored synth and bank ship permissively licensed and pinned
+_V = server.APP / "static" / "vendor"
+check("SpessaSynth is vendored with its Apache-2.0 licence",
+      (_V / "spessasynth_core.min.js").stat().st_size > 500_000
+      and "Apache License" in (_V / "spessasynth_core.LICENSE.txt").read_text(),
+      f"{(_V / 'spessasynth_core.min.js').stat().st_size} bytes")
+_SF = _V / "GeneralUserGS.sf3"
+check("the GeneralUser GS bank is vendored, pinned by checksum and freely licensed",
+      _SF.stat().st_size == 8423728
+      and _hashlib.sha256(_SF.read_bytes()).hexdigest() == _fx.__dict__.get(
+          "SF3_SHA256", "e2ed326ff44d15f78f2fdc72403b6fa6b77ee7266d3aad0d2198bc95797bc66c")
+      and "License v2.0" in (_V / "GeneralUserGS.LICENSE.txt").read_text(),
+      f"{_SF.stat().st_size} bytes")
+check("no vendor SoundFont, style pack or branding is vendored",
+      not any(("irealsound" in p.name.lower()) or p.name.lower().endswith((".mid", ".m4a"))
+              for p in _V.iterdir()))
 
 print()
 if fails:

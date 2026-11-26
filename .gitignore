@@ -20,6 +20,7 @@ RealBook-App/cache/
 solo_takes/
 RealBook-App/solo_takes/
 RealBook-App/audio/
+RealBook-App/band_tracks/
 **/__pycache__/
 *.pyc
 

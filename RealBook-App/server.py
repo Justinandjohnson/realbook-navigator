@@ -2366,6 +2366,210 @@ def api_solo_audio(job_id: str):
     return FileResponse(p, media_type="audio/wav")
 
 
+# ------------------------------------------------------------------ the band
+#
+# The band is rendered to a FILE, not played by a second transport. The browser
+# turns the chart grid into MIDI with the arrangement engine (band/arrange.py),
+# renders it offline through the vendored SpessaSynth (Apache-2.0) playing a freely
+# licensed SoundFont, and posts the WAV to a BAND SLOT - a separate route namespace
+# and directory, so the player's own recording at /api/audio/{tune} is NEVER touched.
+# The existing Player then plays it, and because we generated the track every bar's
+# time is known: the bar map is computed, not tapped. The engine is our own code;
+# the synth and bank are MIT/Apache/BSD-or-permissive, and no vendor content ships.
+
+if str(APP) not in sys.path:
+    sys.path.insert(0, str(APP))
+try:
+    import band as band_engine            # our arrangement engine; pure Python
+except Exception:                         # pragma: no cover - import always works in a checkout
+    band_engine = None
+
+_BAND = _data_root("REALBOOK_BAND", _SIDE / "band_tracks")
+_BAND.mkdir(parents=True, exist_ok=True)
+MAX_BAND = 120 * 1024 * 1024              # a rendered practice track, not a broadcast
+
+
+def _band_track(tune):
+    """The rendered band track for a tune (the audio file, never the .json sidecar)."""
+    hits = [p for p in sorted(_BAND.glob(tune + ".*"))
+            if p.is_file() and p.suffix.lower() != ".json"]
+    return hits[0] if hits else None
+
+
+def _band_meta_path(tune):
+    return _BAND / (tune + ".json")
+
+
+def _band_read_meta(tune):
+    p = _band_meta_path(tune)
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text())
+    except Exception:
+        return None
+
+
+def _band_info(tune):
+    p = _band_track(tune)
+    if p is None:
+        return {"tune": tune, "present": False}
+    meta = _band_read_meta(tune) or {}
+    st = p.stat()
+    return {
+        "tune": tune, "present": True, "name": p.name, "ext": p.suffix.lower(),
+        "bytes": st.st_size, "uploaded": int(st.st_mtime),
+        "url": f"/api/band/{tune}/file",
+        "style": meta.get("style"), "style_name": meta.get("style_name"),
+        "tempo": meta.get("tempo"), "beats": meta.get("beats"),
+        "count_in": meta.get("count_in"), "seconds": meta.get("seconds"),
+        "bars": meta.get("bars"),
+    }
+
+
+@app.get("/api/band/styles")
+def api_band_styles():
+    """The six styles the band can play."""
+    if band_engine is None:
+        raise HTTPException(503, "the band engine is not installed")
+    return {"styles": band_engine.styles.style_list()}
+
+
+@app.post("/api/band/arrange")
+async def api_band_arrange(request: Request):
+    """Grid + style -> a MIDI file, with the computed bar map in X-Band-Map.
+
+    The body is JSON: `{grid, style, options}`. The grid is the songbook bar-gridded
+    model as a plain dict. A bad grid, an unknown style or an absurd option is refused
+    plainly (400), never a traceback.
+    """
+    if band_engine is None:
+        raise HTTPException(503, "the band engine is not installed")
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "the arrangement request was not readable")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "the arrangement request was not readable")
+    grid = body.get("grid")
+    opts = body.get("options") if isinstance(body.get("options"), dict) else {}
+    style_id = body.get("style") or opts.get("style")
+
+    def _i(name, default):
+        v = opts.get(name)
+        if v is None or v == "":
+            return default
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "the %s option was not a whole number" % name)
+
+    def _f(name, default):
+        v = opts.get(name)
+        if v is None or v == "":
+            return default
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "the %s option was not a number" % name)
+
+    tempo = opts.get("tempo")
+    if tempo is not None and tempo != "":
+        try:
+            tempo = float(tempo)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "the tempo option was not a number")
+    else:
+        tempo = None
+
+    try:
+        res = band_engine.arrange(
+            grid, style_id,
+            tempo=tempo,
+            seed=_i("seed", 0),
+            choruses=_i("choruses", 1),
+            transpose_per_chorus=_i("transpose_per_chorus", 0),
+            tempo_increase=_i("tempo_increase", 0),
+            mute_bass=bool(opts.get("mute_bass")),
+            mute_drums=bool(opts.get("mute_drums")),
+            count_in=_i("count_in", 0),
+            a4=_f("a4", 440.0),
+        )
+    except band_engine.ArrangeError as e:
+        raise HTTPException(400, str(e))
+    meta = {k: res[k] for k in ("style", "style_name", "tempo", "beats", "key", "minor",
+                                "count_in", "count_in_seconds", "choruses",
+                                "transpose_per_chorus", "tempo_increase", "a4",
+                                "tuning_cents", "mute_bass", "mute_drums",
+                                "bars", "seconds", "ticks")}
+    return Response(res["midi"], media_type="audio/midi",
+                    headers={"X-Band-Map": urllib.parse.quote(json.dumps(meta))})
+
+
+@app.post("/api/band/{tune}")
+async def api_band_upload(tune: str, request: Request):
+    """Store the rendered band track for a tune, in the BAND slot.
+
+    The body is a WAV; the metadata (the computed bar map, the style, the tempo) rides
+    in the `X-Band-Meta` header as URI-encoded JSON. The player's own recording at
+    /api/audio/{tune} is never touched.
+    """
+    if band_engine is None:
+        raise HTTPException(503, "the band engine is not installed")
+    tune = _tune_key(tune)
+    body = await request.body()
+    if not body:
+        raise HTTPException(400, "an empty band track")
+    if len(body) > MAX_BAND:
+        raise HTTPException(413, "the band track is larger than 120 MB")
+    if body[:4] != b"RIFF" or body[8:12] != b"WAVE":
+        raise HTTPException(400, "the band track was not a WAV")
+    try:
+        meta = json.loads(urllib.parse.unquote(request.headers.get("x-band-meta") or "{}"))
+    except Exception:
+        raise HTTPException(400, "the band metadata was not readable")
+    if not isinstance(meta, dict):
+        raise HTTPException(400, "the band metadata was not readable")
+    for old in _BAND.glob(tune + ".*"):
+        old.unlink(missing_ok=True)
+    dest = _BAND / (tune + ".wav")
+    dest.write_bytes(body)
+    meta = dict(meta)
+    meta.update(tune=tune, bytes=len(body), uploaded=int(time.time()))
+    _band_meta_path(tune).write_text(json.dumps(meta))
+    return {"tune": tune, "present": True, "bytes": len(body),
+            "url": f"/api/band/{tune}/file",
+            "style": meta.get("style"), "tempo": meta.get("tempo"),
+            "bars": meta.get("bars"), "beats": meta.get("beats")}
+
+
+@app.get("/api/band/{tune}")
+def api_band_get(tune: str):
+    """Whether this tune has a band track, and what it is."""
+    return _band_info(_tune_key(tune))
+
+
+@app.get("/api/band/{tune}/file")
+def api_band_file(tune: str):
+    """The band track itself. FileResponse answers Range requests, so the player can
+    seek and loop it exactly as it does the player's own recording."""
+    tune = _tune_key(tune)
+    p = _band_track(tune)
+    if p is None:
+        raise HTTPException(404, "no band track for that tune")
+    return FileResponse(p, media_type="audio/wav")
+
+
+@app.delete("/api/band/{tune}")
+def api_band_delete(tune: str):
+    """Forget a tune's band track."""
+    tune = _tune_key(tune)
+    hits = [p for p in _BAND.glob(tune + ".*") if p.is_file()]
+    for p in hits:
+        p.unlink(missing_ok=True)
+    return {"tune": tune, "present": False, "removed": len(hits)}
+
+
 @app.get("/api/plan")
 def api_plan(topic: str = "", key: str = "", level: str = "", instrument: str = ""):
     """One lesson plan: the key, the songs that use it, the scales to know, and
@@ -3438,6 +3642,67 @@ COACH_TOOLS = [
             "parameters": {
                 "type": "object",
                 "properties": {"on": {"type": "boolean"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "play_band",
+            "description": "Play the tune that is open with a band: the app plays an arrangement "
+                           "of its chord chart in the chosen style. Use for 'play with the band', "
+                           "'give me a backing track', 'comp for me', 'let me play along'. Set the "
+                           "style and tempo first with set_style and set_tempo if the player asked "
+                           "for one.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "style": {"type": "string",
+                              "description": "optional style id; see the six styles the panel offers"},
+                    "tempo": {"type": "integer", "description": "optional tempo in BPM"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_style",
+            "description": "Choose the band's style before playing it. Use for 'play it as a bossa', "
+                           "'make it a ballad', 'swing it', 'a jazz waltz'. Call without a style to "
+                           "hear the list of six.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "style": {"type": "string",
+                              "description": "one of swing-medium, swing-up, ballad, bossa, samba, waltz"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_tempo",
+            "description": "Set the tempo the band will play at, in BPM (20 to 400). Use for 'take it "
+                           "at 140', 'slow it down to 90'.",
+            "parameters": {
+                "type": "object",
+                "properties": {"bpm": {"type": "integer", "description": "20 to 400 beats per minute"}},
+                "required": ["bpm"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "count_in",
+            "description": "Set how many bars of click the band plays before the tune starts - 0, 1 or "
+                           "2. Use for 'count me in', 'give me two bars'.",
+            "parameters": {
+                "type": "object",
+                "properties": {"bars": {"type": "integer", "description": "0, 1 or 2"}},
+                "required": ["bars"],
             },
         },
     },

@@ -310,7 +310,8 @@ input[type=search]::placeholder{color:var(--dim)}
    coach's gated mic or the reference panel. Same furniture as .side. */
 .solopane{display:none; width:44%; max-width:640px; overflow:auto; -webkit-overflow-scrolling:touch;
   border-left:1px solid var(--glass-line); background:var(--glass-bg); padding:12px 12px 84px}
-.sheet.solo .solopane{display:block}
+.sheet.solo .solopane:not(.bandpane){display:block}
+.sheet.band .bandpane{display:block}
 .solopane h3{margin:0 0 10px; font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; font-weight:650}
 .solopane h4{margin:16px 0 8px; font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; font-weight:650}
 .solopane .cap{color:var(--dim); font-size:12px; line-height:1.5; margin:10px 0 0}
@@ -905,6 +906,7 @@ input[type=search]::placeholder{color:var(--dim)}
     <div class="title"><b id="sh-title"></b><i id="sh-meta"></i></div>
     <button class="iconbtn" id="sh-ann" title="annotate" aria-label="annotate">✏️</button>
     <button class="iconbtn" id="sh-solo-btn" title="record your solo" aria-label="record your solo">🎤</button>
+    <button class="iconbtn" id="sh-band-btn" title="play with the band" aria-label="play with the band">🎹</button>
     <button class="iconbtn" id="sh-side-btn" title="reference panel" aria-label="reference panel">🎼</button>
     <button class="iconbtn" id="sh-zout" title="zoom out" aria-label="zoom out">−</button>
     <button class="iconbtn" id="sh-zin" title="zoom in" aria-label="zoom in">+</button>
@@ -917,6 +919,7 @@ input[type=search]::placeholder{color:var(--dim)}
     <div class="body"><div class="chartwrap"><img id="sh-img" alt="lead sheet"><div class="syncbox" id="sh-syncbox"></div><div class="annlayer" id="sh-annlayer"></div></div></div>
     <aside class="side" id="sh-side"></aside>
     <aside class="solopane" id="sh-solo"></aside>
+    <aside class="solopane bandpane" id="sh-band"></aside>
   </div>
   <div class="ply" id="ply"></div>
   <div class="links" id="sh-links"></div>
@@ -1872,6 +1875,7 @@ function coachState(){
       metronome: window.Metro ? Metro.on : false,
       metronome_bpm: window.Metro ? Metro.bpm : null,
       tuner: window.Tuner ? window.Tuner.running : false,
+      band: window.Band ? Band.state() : null,
     } : null),
     // The practice log's last known state - the streak, and whether today has
     // been logged. Null until the store has been read once.
@@ -2504,6 +2508,39 @@ window.Coach = {
           await new Promise(r => setTimeout(r, 350));
           return { ok: true, running: window.Tuner.running,
                    note: window.Tuner.running ? undefined : 'The microphone did not open - the browser may be waiting for permission.' };
+        }
+
+        case 'play_band': {
+          if (!window.Band) return { ok: false, error: 'The band is still loading.' };
+          if (!cur) return { ok: false, error: 'No chart is open, so there is nothing for the band to play.' };
+          if (args.style) { const s = Band.setStyle(args.style); if (s && s.error) return { ok: false, error: s.error }; }
+          if (args.tempo != null) { const t = Band.setTempo(Number(args.tempo)); if (t && t.error) return { ok: false, error: t.error }; }
+          const r = await Band.play();
+          if (!r || !r.ok) return { ok: false, error: (r && r.error) || 'The band could not play that tune.' };
+          return { ok: true, playing_band: true, tune: cur.tune || cur.title,
+                   style: Band.state().style, tempo: Band.state().tempo, bars: Band.state().bars };
+        }
+
+        case 'set_style': {
+          if (!window.Band) return { ok: false, error: 'The band is still loading.' };
+          if (!args.style) return { ok: true, styles: Band.styles().map(s => ({ id: s.id, name: s.name, tempo: s.tempo })) };
+          const s = Band.setStyle(args.style);
+          if (s && s.error) return { ok: false, error: s.error };
+          return { ok: true, style: Band.state().style, name: Band.state().style_name };
+        }
+
+        case 'set_tempo': {
+          if (!window.Band) return { ok: false, error: 'The band is still loading.' };
+          const t = Band.setTempo(Number(args.bpm));
+          if (t && t.error) return { ok: false, error: t.error };
+          return { ok: true, tempo: Band.state().tempo };
+        }
+
+        case 'count_in': {
+          if (!window.Band) return { ok: false, error: 'The band is still loading.' };
+          const n = Band.setCountIn(Number(args.bars));
+          if (n && n.error) return { ok: false, error: n.error };
+          return { ok: true, count_in: Band.state().count_in };
         }
 
         case 'log_practice': {
@@ -4253,6 +4290,24 @@ window.Anno = Anno;
       paint();
       return audio.play().catch(() => {});
     },
+    // The band. Same one transport as playUrl, plus the bar map we COMPUTED when we
+    // generated the track: every bar's start time is known exactly, so the loop, the
+    // highlight and the bar count all work with no new maths. `bars` is
+    // [{t, x, y}] - the media time each bar starts at and where it sits on the page,
+    // in the same shape the player's own taps produce.
+    playBand(url, bars, page){
+      map = (Array.isArray(bars) && bars.length)
+        ? bars.map(b => ({ t: Number(b.t) || 0, x: Number(b.x), y: Number(b.y) })) : null;
+      mapFor = (page == null) ? null : page;
+      mapPage = (page == null) ? null : page;
+      sync = !!(map && map.length);
+      try { audio.src = url; } catch (e) {}
+      audio.playbackRate = rate;
+      has = true;
+      render();
+      drawSync();
+      return audio.play().catch(() => {});
+    },
 
     // ---- the controls the coach drives as well as the player
     get tune(){ return tune; },
@@ -5012,6 +5067,318 @@ const FirstRun = (() => {
 
   // The loop region checkbox appears as soon as a loop is set while the pane is up.
   document.addEventListener('click', () => { if (document.querySelector('#sheet').classList.contains('solo')) refreshLoopOption(); });
+})();
+
+/* ---------- play with the band ----------
+   The band is rendered to a FILE, not played by a second transport. We turn the
+   chart grid into MIDI (the server's arrangement engine, band/), render it OFFLINE
+   through the vendored SpessaSynth (Apache-2.0) playing a freely licensed SoundFont,
+   and POST the WAV to a BAND SLOT (/api/band/...), so the player's own recording at
+   /api/audio/{tune} is never touched. The EXISTING Player then plays it - the A->B
+   loop, the pitch-preserving slow-down and the chart highlight are the ones already
+   here - and because WE generated the track every bar's time is known, so the bar map
+   is computed, not hand-tapped. The synth is imported lazily: no band, no 800 KB. */
+(function(){
+  const btn = document.querySelector('#sh-band-btn');
+  const pane = document.querySelector('#sh-band');
+  if (!btn || !pane) return;
+
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const P = () => window.Player;
+
+  let styles = [];
+  let style = 'swing-medium';
+  let tempo = null;                 // null = the tune's own tempo
+  let countIn = 0;
+  let choruses = 1;
+  let transposePerChorus = 0;
+  let tempoIncrease = 0;
+  let muteBass = false, muteDrums = false;
+  let a4 = 440;
+  let present = false;
+  let busy = false;
+  let lastTempo = null;
+
+  function status(t){ const el = pane.querySelector('#band-status'); if (el) el.innerHTML = esc(t); }
+  function styleRow(id){ return styles.find(s => s.id === id) || null; }
+
+  async function loadStyles(){
+    if (styles.length) return styles;
+    try { styles = ((await api('/api/band/styles')).styles) || []; }
+    catch (e){ styles = []; }
+    return styles;
+  }
+
+  function curTune(){
+    if (!cur) return null;
+    const title = cur.tune || cur.title;
+    const page = cur.pdf_page != null ? cur.pdf_page : cur.page;
+    if (!title || !cur.book || page == null) return null;
+    return { title, book: cur.book, page };
+  }
+
+  // The grid for the page on screen, from the songbook route. That route returns a
+  // bar-gridded chart; we take the chart model as-is, and assemble a bar's cells
+  // when the grid hands bars and cells as separate lists (the interface seam).
+  function normaliseGrid(g){
+    if (!g || !Array.isArray(g.bars) || !g.bars.length) return null;
+    if (typeof g.bars[0] === 'object' && Array.isArray(g.bars[0].cells)) return g;
+    if (Array.isArray(g.cells)){
+      const bars = g.bars.map(b => Object.assign({}, (typeof b === 'object' ? b : {}), { cells: [] }));
+      g.cells.forEach(c => {
+        const idx = (Number(c.bar) || 1) - 1;
+        if (bars[idx]) bars[idx].cells.push({ beat: c.beat, chord: c.chord });
+      });
+      return Object.assign({}, g, { bars });
+    }
+    return null;
+  }
+
+  async function getGrid(){
+    const t = curTune();
+    if (!t) return { error: 'No tune with a page is open.' };
+    let res;
+    try { res = await fetch('/api/grid/' + encodeURIComponent(t.book) + '/' + encodeURIComponent(t.page)); }
+    catch (e){ return { error: 'The chart grid could not be fetched: ' + (e && e.message) }; }
+    if (!res.ok){
+      return { error: 'This tune has no chart grid yet, and the band plays from a grid. ' +
+                      'Open a tune whose changes have been gridded.' };
+    }
+    let g;
+    try { g = await res.json(); } catch (e){ return { error: 'The chart grid could not be read.' }; }
+    const grid = normaliseGrid(g);
+    if (!grid) return { error: 'That page has no bar grid to play from.' };
+    return { grid, title: t.title };
+  }
+
+  async function arrange(grid){
+    const options = {
+      tempo, count_in: countIn, choruses, transpose_per_chorus: transposePerChorus,
+      tempo_increase: tempoIncrease, mute_bass: muteBass, mute_drums: muteDrums,
+      a4, seed: 0,
+    };
+    const res = await fetch('/api/band/arrange', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ grid, style, options }),
+    });
+    if (!res.ok){
+      let msg = 'The band could not arrange this tune.';
+      try { const j = await res.json(); if (j && typeof j.detail === 'string') msg = j.detail; } catch (e) {}
+      return { error: msg };
+    }
+    const midi = await res.arrayBuffer();
+    let meta = {};
+    try { meta = JSON.parse(decodeURIComponent(res.headers.get('X-Band-Map') || '{}')); } catch (e) {}
+    return { midi, meta };
+  }
+
+  // The computed bar map, placed on the page in the same shape the player's own taps
+  // give (grid rows of four -> x,y), so the existing highlight and loop need no new
+  // maths. The integration pass reconciles the exact page geometry.
+  function barXY(bars){
+    const rows = Math.max(1, Math.ceil(bars.length / 4));
+    return bars.map((b, i) => ({
+      t: Number(b.t) || 0,
+      x: ((i % 4) + 0.30) / 4,
+      y: (Math.floor(i / 4) + 0.5) / rows,
+    }));
+  }
+
+  const tuneKeyOf = title => (P() && P().tuneKey) ? P().tuneKey({ tune: title }) : 'untitled';
+
+  async function play(){
+    if (busy) return { ok: false, error: 'The band is already working.' };
+    const t = curTune();
+    if (!t) return { ok: false, error: 'No tune with a page is open.' };
+    busy = true;
+    try {
+      await loadStyles();
+      status('Getting the chart grid…');
+      const g = await getGrid();
+      if (g.error){ status(g.error); return { ok: false, error: g.error }; }
+      status('Arranging ' + ((styleRow(style) || {}).name || style) + '…');
+      const a = await arrange(g.grid);
+      if (a.error){ status(a.error); return { ok: false, error: a.error }; }
+      lastTempo = a.meta.tempo;
+      status('Rendering the band through the synth…');
+      if (!window.BandSynth) return { ok: false, error: 'The band synthesizer is still loading.' };
+      let blob;
+      try { blob = await window.BandSynth.render(a.midi, { sampleRate: 44100, seconds: a.meta.seconds }); }
+      catch (e){ status('The band could not be rendered: ' + (e && e.message)); return { ok: false, error: 'render failed' }; }
+      const tuneKey = tuneKeyOf(t.title);
+      status('Saving the band track…');
+      const up = await fetch('/api/band/' + encodeURIComponent(tuneKey), {
+        method: 'POST', body: blob,
+        headers: { 'X-Band-Meta': encodeURIComponent(JSON.stringify(a.meta)), 'Content-Type': 'audio/wav' },
+      });
+      if (!up.ok){
+        let msg = 'The band track could not be saved.';
+        try { const j = await up.json(); if (j && typeof j.detail === 'string') msg = j.detail; } catch (e) {}
+        status(msg); return { ok: false, error: msg };
+      }
+      const info = await up.json();
+      // The computed bar map is written into the SAME store the player's taps use,
+      // so a reload keeps the bars.
+      const xb = barXY(a.meta.bars || []);
+      try { await DB.put('maps', tuneKey, { tune: tuneKey, page: t.page, bars: xb, saved: Date.now(), band: true }); }
+      catch (e) {}
+      present = true;
+      renderPanel();
+      status('Playing the band — ' + xb.length + ' bars in ' +
+             ((styleRow(style) || {}).name || style) + ' at ' + Math.round(a.meta.tempo) + ' BPM.');
+      const pr = P().playBand(info.url, xb, t.page);
+      Promise.resolve(pr).catch(() => {});
+      // If the browser blocked the automatic start (no fresh gesture since the
+      // render), say so and let the player press play - never pretend it is running.
+      setTimeout(() => {
+        try { if (P().audio && P().audio.paused) status('The band track is ready — press ▶ to play.'); }
+        catch (e) {}
+      }, 700);
+      return { ok: true, url: info.url, bars: xb.length, style, tempo: a.meta.tempo };
+    } finally {
+      busy = false;
+    }
+  }
+
+  function renderPanel(){
+    const opts = styles.length
+      ? styles.map(s => '<option value="' + esc(s.id) + '"' + (s.id === style ? ' selected' : '') + '>' +
+                        esc(s.name) + '</option>').join('')
+      : '<option value="' + esc(style) + '">' + esc(style) + '</option>';
+    pane.innerHTML =
+      '<h3>Play with the band</h3>' +
+      '<p class="cap">The band plays an arrangement of this tune’s chord chart, rendered ' +
+        'here into a track the player below controls — with a bar map written for you.</p>' +
+      '<div class="row"><label class="cap" for="band-style">Style</label>' +
+        '<select id="band-style">' + opts + '</select>' +
+        '<label class="cap" for="band-tempo">Tempo</label>' +
+        '<input id="band-tempo" type="number" min="20" max="400" value="' + (tempo == null ? '' : tempo) + '" placeholder="tune" style="width:5em">' +
+      '</div>' +
+      '<div class="row"><label class="cap" for="band-countin">Count-in</label>' +
+        '<select id="band-countin">' + [0, 1, 2].map(n =>
+          '<option value="' + n + '"' + (n === countIn ? ' selected' : '') + '>' + n + ' bar' + (n === 1 ? '' : 's') + '</option>').join('') +
+        '</select>' +
+        '<label class="cap" for="band-choruses">Choruses</label>' +
+        '<input id="band-choruses" type="number" min="1" max="24" value="' + choruses + '" style="width:4em">' +
+      '</div>' +
+      '<div class="row"><label class="cap" for="band-tp">+ semis / chorus</label>' +
+        '<input id="band-tp" type="number" min="-11" max="11" value="' + transposePerChorus + '" style="width:4em">' +
+        '<label class="cap" for="band-ti">+ BPM / chorus</label>' +
+        '<input id="band-ti" type="number" min="0" max="20" value="' + tempoIncrease + '" style="width:4em">' +
+      '</div>' +
+      '<div class="row"><label class="cap"><input type="checkbox" id="band-mb"' + (muteBass ? ' checked' : '') + '> mute bass</label>' +
+        '<label class="cap"><input type="checkbox" id="band-md"' + (muteDrums ? ' checked' : '') + '> mute drums</label>' +
+        '<label class="cap" for="band-a4">A4</label>' +
+        '<input id="band-a4" type="number" min="415" max="466" value="' + a4 + '" style="width:5em"> Hz' +
+      '</div>' +
+      '<div class="row"><button id="band-go">▶ Play with the band</button></div>' +
+      '<div class="status" id="band-status">' +
+        (present ? 'A band track is ready for this tune.' : 'Nothing rendered yet — set a few options and play.') +
+      '</div>' +
+      '<p class="licence">Rendered with <b>SpessaSynth</b> (Apache-2.0) playing the ' +
+        '<b>GeneralUser GS</b> SoundFont (GeneralUser GS License v2.0). The arrangement is ours.</p>';
+    wire();
+  }
+
+  function wire(){
+    const q = s => pane.querySelector(s);
+    const sel = q('#band-style'); if (sel) sel.addEventListener('change', () => { style = sel.value; });
+    const tp = q('#band-tempo'); if (tp) tp.addEventListener('change', () => { tempo = tp.value ? Number(tp.value) : null; });
+    const ci = q('#band-countin'); if (ci) ci.addEventListener('change', () => { countIn = Number(ci.value) || 0; });
+    const ch = q('#band-choruses'); if (ch) ch.addEventListener('change', () => { choruses = Math.max(1, Math.min(24, Number(ch.value) || 1)); });
+    const tr = q('#band-tp'); if (tr) tr.addEventListener('change', () => { transposePerChorus = Number(tr.value) || 0; });
+    const ti = q('#band-ti'); if (ti) ti.addEventListener('change', () => { tempoIncrease = Number(ti.value) || 0; });
+    const mb = q('#band-mb'); if (mb) mb.addEventListener('change', () => { muteBass = mb.checked; });
+    const md = q('#band-md'); if (md) md.addEventListener('change', () => { muteDrums = md.checked; });
+    const a = q('#band-a4'); if (a) a.addEventListener('change', () => { a4 = Number(a.value) || 440; });
+    const go = q('#band-go'); if (go) go.addEventListener('click', () => play());
+  }
+
+  async function open(on){
+    const sheet = document.querySelector('#sheet');
+    const want = (on === undefined) ? !sheet.classList.contains('band') : !!on;
+    sheet.classList.remove('solo');
+    sheet.classList.toggle('band', want);
+    if (want){
+      renderPanel();
+      await loadStyles();
+      renderPanel();
+      const t = curTune();
+      if (t){
+        try { present = !!(await api('/api/band/' + encodeURIComponent(tuneKeyOf(t.title)))).present; } catch (e) {}
+        renderPanel();
+      }
+    }
+  }
+
+  // ---- the offline synth (loaded on first use, so the app is unchanged until then)
+  let synthModP = null, sfP = null;
+  const loadSynth = () => (synthModP || (synthModP = import('/static/vendor/spessasynth_core.min.js')));
+  const loadBank = () => (sfP || (sfP = fetch('/static/vendor/GeneralUserGS.sf3').then(r => {
+    if (!r.ok) throw new Error('the sound bank could not be loaded (HTTP ' + r.status + ')');
+    return r.arrayBuffer();
+  })));
+
+  async function synthRender(midiArrayBuffer, opts){
+    opts = opts || {};
+    const m = await loadSynth();
+    const sf = await loadBank();
+    const sampleRate = opts.sampleRate || 44100;
+    const midi = m.BasicMIDI.fromArrayBuffer(midiArrayBuffer);
+    const bank = m.SoundBankLoader.fromArrayBuffer(sf);
+    const synth = new m.SpessaSynthProcessor(sampleRate, { eventsEnabled: false });
+    synth.soundBankManager.addSoundBank(bank, 'main');
+    await synth.ready;
+    try { synth.setSystemParameter('autoAllocateVoices', true); } catch (e) {}
+    const seq = new m.SpessaSynthSequencer(synth);
+    seq.loadNewSongList([midi]);
+    seq.play();
+    const dur = Math.max(Number(opts.seconds) || 0, Number(midi.duration) || 0) + 1.5;
+    const count = Math.ceil(sampleRate * dur);
+    const left = new Float32Array(count), right = new Float32Array(count);
+    const BS = 128;
+    let filled = 0;
+    while (filled < count){
+      seq.processTick();
+      const n = Math.min(BS, count - filled);
+      synth.process(left, right, filled, n);
+      filled += n;
+    }
+    const wave = m.audioToWav([left, right], sampleRate);
+    return new Blob([wave], { type: 'audio/wav' });
+  }
+  window.BandSynth = { render: synthRender };
+
+  window.Band = {
+    open,
+    play,
+    get busy(){ return busy; },
+    styles(){ return styles.slice(); },
+    state(){
+      return { style, style_name: (styleRow(style) || {}).name || style,
+               tempo: tempo == null ? lastTempo : tempo, count_in: countIn,
+               choruses, transpose_per_chorus: transposePerChorus, tempo_increase: tempoIncrease,
+               a4, mute_bass: muteBass, mute_drums: muteDrums, present,
+               bars: (P() && P().mapBars) ? P().mapBars() : 0 };
+    },
+    setStyle(id){
+      if (!styleRow(id)) return { error: 'Unknown style ' + JSON.stringify(String(id)) + '. Try one of ' + styles.map(s => s.id).join(', ') + '.' };
+      style = id; renderPanel(); return { ok: true };
+    },
+    setTempo(bpm){
+      if (bpm == null || !isFinite(bpm) || bpm < 20 || bpm > 400) return { error: 'The tempo must be between 20 and 400 BPM.' };
+      tempo = Math.round(bpm); renderPanel(); return { ok: true };
+    },
+    setCountIn(n){
+      n = Math.round(Number(n));
+      if ([0, 1, 2].indexOf(n) < 0) return { error: 'The count-in must be 0, 1 or 2 bars.' };
+      countIn = n; renderPanel(); return { ok: true };
+    },
+  };
+
+  if (btn) btn.addEventListener('click', () => open());
+  loadStyles().then(() => { if (pane && pane.innerHTML.trim()) renderPanel(); });
 })();
 
 boot();

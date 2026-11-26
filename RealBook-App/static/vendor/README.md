@@ -15,6 +15,39 @@ package (not from memory).
 All four were the latest published version of their package when vendored (checked against the npm
 registry: `opensheetmusicdisplay` latest 3.0.0, `pitchy` latest 4.1.0, `idb` latest 8.0.4).
 
+## The band synthesizer and its sound bank
+
+The band is rendered to a WAV **offline in the browser**, not by a second transport. The
+synth is vendored here and loaded lazily (its own module import, only when the band is
+first used), so the app stays a no-build vanilla SPA.
+
+| File | Package / source | Version | Size | Licence | Method |
+|---|---|---|---|---|---|
+| `spessasynth_core.min.js` | `spessasynth_core` | 4.4.12 | 833,189 B | Apache-2.0 (© 2026 Spessasus) | bundled with esbuild 0.28.1 |
+| `GeneralUserGS.sf3` | GeneralUser GS (S. Christian Collins), as bundled with SpessaSynth | 2.0.x SF3 | 8,423,728 B | GeneralUser GS License v2.0 (permissive) | downloaded verbatim |
+
+- **`spessasynth_core` (Apache-2.0)** is the SF2/SF3/DLS/MIDI engine. It does offline
+  synthesis in pure TypeScript with no Web Audio requirement — `SpessaSynthProcessor`
+  renders to buffers and `audioToWav` writes the WAV — which is why the browser can render
+  a track on the main thread with no `AudioWorklet`. Its only dependencies, `fflate`
+  (MIT) and `stb-vorbis` (Apache-2.0, WASM inlined), are folded into the bundle by
+  `build_spessasynth.sh`, so there is no bare import and no sibling asset to vendor.
+- **`GeneralUserGS.sf3`** is a General MIDI sound bank, 8.0 MB compressed (Ogg Vorbis).
+  It is the bank SpessaSynth itself ships and is verified an *excellent* match for it. Its
+  licence (in `GeneralUserGS.LICENSE.txt`) is the permissive **GeneralUser GS License v2.0**,
+  which permits use and redistribution. The licence text is honest that the author cannot
+  be 100% certain of every contained sample's origin — recorded here, not hidden.
+
+**Checksums (pinned):**
+
+```
+spessasynth_core.min.js  bb1b91947997f85d78400152064829d485ef60315d2e5949226e35fc38fd688
+GeneralUserGS.sf3        e2ed326ff44d15f78f2fdc72403b6fa6b77ee7266d3aad0d2198bc95797bc66c
+```
+
+`build_spessasynth.sh` in this folder reproduces the bundle. No iReal Pro SoundFont
+("iReal Sounds"), style pack, Real Drums audio, font or branding is vendored here.
+
 ## What each one is for
 
 - **OpenSheetMusicDisplay** renders MusicXML to SVG and transposes it. It is the single engine for
