@@ -882,6 +882,106 @@ check("a page that is not a number says so and still notates the take",
       and "must be a number" in (done[1].get("align_note") or ""),
       (done[1].get("align_note") if done else "")[:80])
 
+# ------------------------------------------- your solo, over a LOOP (solo-loop-align)
+# A take recorded over an A->B loop is placed on the chart BARS THE LOOP COVERS -
+# not on the tune's first bars - and the changes printed above the stave are those
+# bars' changes. The loop's own bar numbers are the authority and its span is the
+# take's length, so a take that stops early (trailing silence) is aligned rather
+# than refused; only a take that runs PAST the loop is refused, and an out-of-range
+# or inverted loop is refused with the chart's own reason.
+_WHOLE = c.get("/api/changes/rb1/40?instrument=C").json().get("chords") or []
+_LOOP_BARS = [float(2 * k) for k in range(8)]          # bars 9-16, 2 s a bar at 120
+_LOOP = {"from": 9, "to": 16}
+
+r, done = _solo({**_AUTUMN, "loop": _LOOP, "bars": _LOOP_BARS})   # the short 9-note lick
+if done and done[0].get("state") == "done":
+    _res = done[1]
+    _lp = _res.get("chords") or []
+    check("a looped take is aligned to the bars the loop covers, not the tune's first",
+          _res.get("align") == "grid" and _res.get("grid_bars") == _NBARS
+          and _res.get("loop_from") == 9 and _res.get("loop_to") == 16,
+          f"align={_res.get('align')} loop={_res.get('loop_from')}-{_res.get('loop_to')}")
+    check("the looped solo is written with one measure per looped bar",
+          _res.get("measures") == 8, f"{_res.get('measures')} measures for bars 9-16")
+    check("a loop take that stops early is aligned, not refused (trailing silence)",
+          _lp and _res.get("harmonies") == 15,
+          f"{_res.get('harmonies')} harmonies, take_bars={_res.get('take_bars')}")
+    check("the changes above the stave are the looped bars' changes, not bar 1's",
+          bool(_lp) and _lp[0] != (_WHOLE or [None])[0]
+          and any(_WHOLE[i:i + len(_lp)] == _lp for i in range(len(_WHOLE) - len(_lp) + 1)),
+          f"first chord {(_lp or [None])[0]!r} vs tune's {(_WHOLE or [None])[0]!r}")
+    check("the looped solo says in one sentence which bars it aligned to",
+          "bars 9-16" in (_res.get("align_note") or ""),
+          (_res.get("align_note") or "")[:90])
+else:
+    check("a looped take is aligned to the bars the loop covers, not the tune's first", False, "no result")
+
+# A take that plays PAST the loop is refused, not stretched into it.
+_L16 = _n_bar_take(_Path(str(server._SOLO)) / "_loop_long.wav", 16)
+r, done = _solo({**_AUTUMN, "loop": _LOOP, "bars": _LOOP_BARS}, wav=_L16)
+if done and done[0].get("state") == "done":
+    _res = done[1]
+    check("a take that plays past the loop is refused, not squashed into it",
+          _res.get("align") != "grid" and _res.get("harmonies") == 0
+          and "8" in (_res.get("align_note") or "")
+          and "9-16" in (_res.get("align_note") or ""),
+          (_res.get("align_note") or "")[:90])
+else:
+    check("a take that plays past the loop is refused, not squashed into it", False, "no result")
+
+# A loop beyond the chart's last bar is refused, naming the chart's own bar count.
+r, done = _solo({**_AUTUMN, "loop": {"from": 30, "to": 40}, "bars": _LOOP_BARS})
+if done and done[0].get("state") == "done":
+    _res = done[1]
+    check("a loop the chart cannot cover is refused with the chart's own reason",
+          _res.get("align") != "grid" and _res.get("harmonies") == 0
+          and "30-40" in (_res.get("align_note") or "")
+          and str(_NBARS) in (_res.get("align_note") or ""),
+          (_res.get("align_note") or "")[:90])
+else:
+    check("a loop the chart cannot cover is refused with the chart's own reason", False, "no result")
+
+# An inverted loop, and a loop whose bars are not whole numbers, are both refused.
+r, done = _solo({**_AUTUMN, "loop": {"from": 12, "to": 5}, "bars": _LOOP_BARS})
+if done and done[0].get("state") == "done":
+    check("an inverted loop is refused, not silently ignored",
+          done[1].get("align") != "grid" and "12-5" in (done[1].get("align_note") or ""),
+          (done[1].get("align_note") or "")[:90])
+else:
+    check("an inverted loop is refused, not silently ignored", False, "no result")
+r, done = _solo({**_AUTUMN, "loop": {"from": "abc", "to": 16}, "bars": _LOOP_BARS})
+if done and done[0].get("state") == "done":
+    check("a loop whose bars are not numbers is refused in plain words",
+          done[1].get("align") != "grid" and "not readable" in (done[1].get("align_note") or ""),
+          (done[1].get("align_note") or "")[:90])
+else:
+    check("a loop whose bars are not numbers is refused in plain words", False, "no result")
+
+# A loop whose supplied bar times are the wrong length still aligns to the loop's
+# bars, snapping to uniform bars from the take's tempo and saying so.
+r, done = _solo({**_AUTUMN, "loop": _LOOP, "bars": [0.0, 2.0]})
+if done and done[0].get("state") == "done":
+    _res = done[1]
+    check("a loop with the wrong length of bar times still aligns to the loop's bars",
+          _res.get("align") == "grid" and _res.get("loop_from") == 9
+          and _res.get("measures") == 8
+          and _res.get("align_timing") == "uniform bars from the take's tempo",
+          f"align={_res.get('align')} timing={_res.get('align_timing')}")
+else:
+    check("a loop with the wrong length of bar times still aligns to the loop's bars", False, "no result")
+
+# With NO loop the whole-tune path is unchanged.
+r, done = _solo({**_AUTUMN, "bars": [float(2 * k) for k in range(_NBARS)]})
+if done and done[0].get("state") == "done":
+    _res = done[1]
+    check("with no loop the whole-tune alignment is unchanged",
+          _res.get("align") == "grid" and _res.get("measures") == _NBARS
+          and _res.get("loop_from") is None and _res.get("loop_to") is None
+          and _res.get("harmonies") == _NCELLS,
+          f"measures={_res.get('measures')} loop={_res.get('loop_from')}")
+else:
+    check("with no loop the whole-tune alignment is unchanged", False, "no result")
+
 
 # ------------------------------------------------------- the band (grid -> MIDI)
 # The arrangement engine turns a bar-gridded chart into a MIDI file with a COMPUTED

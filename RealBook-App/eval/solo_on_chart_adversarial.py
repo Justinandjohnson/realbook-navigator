@@ -140,6 +140,34 @@ res = run({**GRID_PAGE, "mode": "free"}, LICK)
 check("free time says the chart alignment is approximate",
       res.get("align") == "free" and "approximate" in (res.get("align_note") or ""))
 
+# ---- a take recorded over a loop is placed on the bars the loop covers
+LOOP_BARS = [float(2 * k) for k in range(8)]
+LOOP8 = gapped(tmp / "_sc_loop8.wav", 8)
+res = run({**GRID_PAGE, "loop": {"from": 9, "to": 16}, "bars": LOOP_BARS}, LOOP8)
+check("a looped take aligns to the bars the loop covers",
+      res.get("align") == "grid" and res.get("loop_from") == 9
+      and res.get("loop_to") == 16 and res.get("grid_bars") == N_BARS,
+      f"align={res.get('align')} loop={res.get('loop_from')}-{res.get('loop_to')}")
+check("the looped take is written with one measure per looped bar",
+      res.get("measures") == 8, f"{res.get('measures')} measures")
+check("the looped take prints the looped bars' changes, not bar 1's",
+      (res.get("chords") or [None])[0] == "Bb6", repr((res.get("chords") or [None])[0]))
+
+res = run({**GRID_PAGE, "loop": {"from": 9, "to": 16}, "bars": LOOP_BARS},
+          gapped(tmp / "_sc_loop16.wav", 16))
+check("a take past the loop is refused, not squashed into it",
+      res.get("align") != "grid" and res.get("harmonies") == 0
+      and "9-16" in (res.get("align_note") or ""),
+      (res.get("align_note") or "")[:70])
+
+for meta, why in [({**GRID_PAGE, "loop": {"from": 30, "to": 40}}, "past the chart"),
+                  ({**GRID_PAGE, "loop": {"from": 12, "to": 5}}, "inverted"),
+                  ({**GRID_PAGE, "loop": {"from": "abc", "to": 16}}, "not whole numbers")]:
+    res = run(meta, LICK)
+    check(f"a loop that is {why} is refused in a sentence",
+          res.get("state") == "done" and res.get("align") != "grid"
+          and res.get("loop_from") is None, (res.get("align_note") or "")[:60])
+
 # ---- hostile metadata must answer honestly, never 500
 r = post({**GRID_PAGE, "key": "%%% "}, LICK)
 check("a key that is not a key does not crash the route", r.status_code == 200,
@@ -204,6 +232,19 @@ reses = [c.get(f"/api/solo/result/{i}").json() for i in ids]
 sigs = {(r.get("count"), r.get("align"), r.get("measures"), r.get("harmonies"),
          r.get("align_note")) for r in reses}
 check("six concurrent takes all finish with identical results",
+      len(ids) == 6 and len(set(ids)) == 6 and len(sigs) == 1,
+      f"{len(ids)} distinct ids, {len(sigs)} distinct result")
+
+# ---- concurrency over LOOP takes: the loop path has no shared state either
+with cf.ThreadPoolExecutor(max_workers=6) as pool:
+    got = list(pool.map(
+        lambda _: post({**GRID_PAGE, "loop": {"from": 9, "to": 16}, "bars": LOOP_BARS}, LOOP8),
+        range(6)))
+ids = [r.json()["id"] for r in got if r.status_code == 200]
+reses = [c.get(f"/api/solo/result/{i}").json() for i in ids]
+sigs = {(r.get("loop_from"), r.get("loop_to"), r.get("measures"), r.get("harmonies"))
+        for r in reses}
+check("six concurrent loop takes all finish with identical results",
       len(ids) == 6 and len(set(ids)) == 6 and len(sigs) == 1,
       f"{len(ids)} distinct ids, {len(sigs)} distinct result")
 

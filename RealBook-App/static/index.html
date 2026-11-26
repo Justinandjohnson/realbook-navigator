@@ -5676,9 +5676,12 @@ const FirstRun = (() => {
     if (done.align === 'grid' && done.grid){
       const g = done.grid;
       const bars = done.grid_bars != null ? done.grid_bars : g.bars;
+      const where = (done.loop_from != null && done.loop_to != null)
+        ? ' · bars ' + done.loop_from + '-' + done.loop_to
+        : ' · ' + bars + ' bars';
       el.innerHTML = 'Aligned to the chart: <b>' + esc(g.title || 'this tune') + '</b>' +
         ' · ' + esc(g.book || '') + (g.page_read != null ? ' p' + g.page_read : '') +
-        ' · ' + bars + ' bars' +
+        where +
         (done.harmonies != null ? ' · ' + done.harmonies + ' chord' +
           (done.harmonies === 1 ? '' : 's') + ' above the stave' : '') + '.';
     } else if (done.align === 'free'){
@@ -5790,15 +5793,32 @@ const FirstRun = (() => {
 
       const mode = (document.querySelector('#solo-mode') || {}).value || 'time';
       const k = await tuneKey();
-      const m = P() && P().mapHere;
+      const map = (P() && P().mapHere) || null;
       const tempo = mapTempo() || 120;
+      // A take recorded over a loop is laid out on the chart bars the loop
+      // covers, not the tune's first bars: the loop's own bar numbers travel
+      // with it and its bar times are re-based to the take's own start, so a
+      // bar number in the take means the same bar as printed.
+      let bars = map ? map.map(b => b.t) : null;
+      let loopSpan = null;
+      if (region && map && map.length >= 2){
+        let from = -1, to = -1;
+        for (let i = 0; i < map.length; i++){
+          const t0 = map[i].t;
+          const t1 = (i + 1 < map.length) ? map[i + 1].t : null;
+          if (t1 != null && region.a < t1 && region.b > t0){ if (from < 0) from = i + 1; to = i + 1; }
+        }
+        if (from > 0 && to >= from){
+          loopSpan = { from, to };
+          bars = map.slice(from - 1, to).map(b => Math.max(0, b.t - region.a));
+        }
+      }
       const meta = {
         tune: (cur && cur.title) || '', instrument: activeInst,
         book: cur && cur.book, page: cur && (cur.pdf_page != null ? cur.pdf_page : cur.page),
         tempo, beats: beatsPerBar(), mode,
         key: k ? k.key : null, minor: k ? k.minor : false,
-        bars: m ? m.map(b => b.t) : null,
-        loop: region,
+        bars, loop: loopSpan,
       };
       status('Sending the take…');
       const res = await fetch('/api/solo/start', {

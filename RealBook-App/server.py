@@ -2445,7 +2445,8 @@ def _grid_chord_cells(grid, instrument):
 def _solo_align(events, fallback, rec, grid, grid_reason=None):
     """Lay the take out on the tune's own bars, or say why it cannot be.
 
-    Returns (quant, align, chords, measures, note, grid_info, timing, take_bars):
+    Returns (quant, align, chords, measures, note, grid_info, timing, take_bars,
+    loop_from, loop_to):
 
     `align` is which bar grid was used - "grid" (the chart's own bars), "bars"
     (the take's supplied bar map), "tempo" (a uniform grid from the tempo) or
@@ -2454,16 +2455,38 @@ def _solo_align(events, fallback, rec, grid, grid_reason=None):
     count, or None. `note` is one plain sentence for the player, or None.
     `grid_info` describes the grid that was read, or None. `timing` names which
     times the notes were snapped to, or None. `take_bars` is the number of bars
-    the take reads (only meaningful against a chart), or None.
+    the take reads (only meaningful against a chart), or None. `loop_from` and
+    `loop_to` are the chart bars a looped take was placed on (1-based), or None.
+
+    A take recorded over a LOOP is aligned to the chart bars the loop covers,
+    not to the tune's first bars: the loop's own bar numbers are the authority,
+    its re-based bar times are the snap times, and the chords printed above the
+    stave are those bars' chords. The declared loop span is also the take's
+    length authority, so a take that stops early (trailing silence) is aligned
+    rather than refused; only a take that runs PAST the loop is refused.
     """
     mode = rec.get("mode") or "time"
     beats = rec.get("beats") or 4
     tempo = rec.get("tempo") or 120
     bars = rec.get("bars")
+    # A loop, when the take was recorded over one, is the chart bars it covers.
+    # A loop that is present but unreadable is not silently ignored: it is
+    # refused below with the chart's own reason, like any other bad input.
+    loop = rec.get("loop")
+    loop_from = loop_to = None
+    loop_bad = None
+    if isinstance(loop, dict) and ("from" in loop or "to" in loop):
+        try:
+            loop_from = int(loop.get("from"))
+            loop_to = int(loop.get("to"))
+        except (TypeError, ValueError):
+            loop_from = loop_to = None
+            loop_bad = "the loop's bars were not whole numbers"
+
     if mode == "free":
         note = ("Free time: the take keeps its played rhythm, so aligning it to "
                 "the chart's bars is approximate.")
-        return fallback, "free", None, None, note, None, None, None
+        return fallback, "free", None, None, note, None, None, None, None, None
 
     if grid is None:
         which = "bars" if bars else "tempo"
@@ -2478,7 +2501,7 @@ def _solo_align(events, fallback, rec, grid, grid_reason=None):
             else:
                 note = ("No bar grid is stored for %s page %s, so the solo was laid "
                         "out on %s." % (book, page, used))
-        return fallback, which, None, None, note, None, None, None
+        return fallback, which, None, None, note, None, None, None, None, None
 
     n_bars = len(grid.get("bars") or [])
     page_read = grid.get("page_read")
@@ -2488,6 +2511,59 @@ def _solo_align(events, fallback, rec, grid, grid_reason=None):
                  "bars": n_bars, "key": grid.get("key"), "time": grid.get("time"),
                  "source": grid.get("source")}
 
+    # A take recorded over a loop is placed on the bars the loop covers. The
+    # loop's own bar numbers are the authority and its span is the take's
+    # length, so a take that stops early (trailing silence) is aligned rather
+    # than refused; only a take that runs PAST the loop is refused.
+    if loop_bad:
+        note = ("The loop was not readable (%s), so the take was not aligned to it."
+                % loop_bad)
+        return (fallback, "bars" if bars else "tempo", None, None, note,
+                grid_info, None, None, None, None)
+    if loop_from is not None:
+        if loop_from < 1 or loop_to < loop_from:
+            note = ("The loop names bars %d-%d, which is not a span the chart for "
+                    "%s (%s page %s) can cover, so the take was not aligned to it."
+                    % (loop_from, loop_to, title, grid.get("book"), page_read))
+            return (fallback, "bars" if bars else "tempo", None, None, note,
+                    grid_info, None, None, None, None)
+        if loop_to > n_bars:
+            note = ("The loop covers bars %d-%d but the chart for %s (%s page %s) "
+                    "has only %d bars, so the take was not aligned to it."
+                    % (loop_from, loop_to, title, grid.get("book"), page_read, n_bars))
+            return (fallback, "bars" if bars else "tempo", None, None, note,
+                    grid_info, None, None, None, None)
+        span = loop_to - loop_from + 1
+        heard = _take_measures(events, tempo, beats)
+        if heard > span:
+            note = ("The loop covers %d bars (bars %d-%d) but the take plays for "
+                    "about %d, so it was not squashed into the chart."
+                    % (span, loop_from, loop_to, heard))
+            return (fallback, "bars" if bars else "tempo", None, None, note,
+                    grid_info, None, heard, None, None)
+        if bars and len(bars) == span:
+            times = [float(b) for b in bars]
+            timing = "the tune's bar map"
+        else:
+            bar_s = beats * 60.0 / max(1.0, float(tempo))
+            times = [k * bar_s for k in range(span)]
+            timing = "uniform bars from the take's tempo"
+        quant = _solo_quantise(events, tempo, beats, "time", times)
+        if quant and max(n["measure"] for n in quant) > span:
+            note = ("The take runs past the looped bars (bars %d-%d) once it is "
+                    "snapped, so the tune's chords were not printed."
+                    % (loop_from, loop_to))
+            return (fallback, "bars" if bars else "tempo", None, None, note,
+                    grid_info, None, heard, None, None)
+        by_bar = _grid_chord_cells(grid, rec.get("instrument") or "C")
+        chords = {b - loop_from: cells for b, cells in by_bar.items()
+                  if loop_from <= b <= loop_to}
+        note = ("Aligned to %s (%s page %s, bars %d-%d): %d bars, snapped to %s."
+                % (title, grid.get("book"), page_read, loop_from, loop_to, span,
+                   timing))
+        return (quant, "grid", chords, span, note, grid_info, timing, heard,
+                loop_from, loop_to)
+
     # The take's own read, made without the chart, so it can disagree with it.
     take_bars = len(bars) if bars else _take_measures(events, tempo, beats)
     if take_bars != n_bars:
@@ -2496,7 +2572,7 @@ def _solo_align(events, fallback, rec, grid, grid_reason=None):
                 "so the tune's chords were not printed and the take was not "
                 "squashed into the chart." % (title, grid.get("book"), page_read,
                                               n_bars, take_bars))
-        return fallback, which, None, None, note, grid_info, None, take_bars
+        return fallback, which, None, None, note, grid_info, None, take_bars, None, None
 
     if bars and len(bars) == n_bars:
         times = [float(b) for b in bars]
@@ -2514,12 +2590,12 @@ def _solo_align(events, fallback, rec, grid, grid_reason=None):
                 "its last bar once it is snapped to the chart, so the tune's "
                 "chords were not printed." % (title, grid.get("book"), page_read, n_bars))
         return (fallback, "bars" if bars else "tempo", None, None, note,
-                grid_info, None, take_bars)
+                grid_info, None, take_bars, None, None)
     by_bar = _grid_chord_cells(grid, rec.get("instrument") or "C")
     chords = {b - 1: cells for b, cells in by_bar.items() if 1 <= b <= n_bars}
     note = ("Aligned to %s (%s page %s): %d bars, snapped to %s."
             % (title, grid.get("book"), page_read, n_bars, timing))
-    return quant, "grid", chords, n_bars, note, grid_info, timing, take_bars
+    return quant, "grid", chords, n_bars, note, grid_info, timing, take_bars, None, None
 
 
 def _solo_run(job_id):
@@ -2566,7 +2642,8 @@ def _solo_run(job_id):
             except _GridRefused as e:
                 grid = None
                 grid_note = str(e.message)
-        quant, align, chords, measures, note, grid_info, timing, take_bars = _solo_align(
+        (quant, align, chords, measures, note, grid_info, timing, take_bars,
+         loop_from, loop_to) = _solo_align(
             events, fallback, rec, grid, grid_reason=grid_note)
 
         inst = rec.get("instrument") or "C"
@@ -2594,6 +2671,7 @@ def _solo_run(job_id):
             "align": align, "align_note": note, "align_timing": timing,
             "grid": grid_info, "grid_bars": (grid_info or {}).get("bars"),
             "take_bars": take_bars,
+            "loop_from": loop_from, "loop_to": loop_to,
             "measures": xml.count("<measure "),
             "harmonies": xml.count("<harmony>"),
             "chords": ([c for m in sorted(chords) for _o, c in chords[m]] if chords else []),
@@ -2697,6 +2775,7 @@ def api_solo_result(job_id: str):
         "align": rec.get("align"), "align_note": rec.get("align_note"),
         "align_timing": rec.get("align_timing"), "grid": rec.get("grid"),
         "grid_bars": rec.get("grid_bars"), "take_bars": rec.get("take_bars"),
+        "loop_from": rec.get("loop_from"), "loop_to": rec.get("loop_to"),
         "measures": rec.get("measures"), "harmonies": rec.get("harmonies"),
         "chords": rec.get("chords") or [],
         "model": rec.get("model"),
