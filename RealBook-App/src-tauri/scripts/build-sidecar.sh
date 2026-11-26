@@ -14,7 +14,10 @@
 # binary. Create it with:
 #
 #   /opt/homebrew/bin/python3 -m venv "$RB_VENV"
-#   "$RB_VENV/bin/python" -m pip install pyinstaller pymupdf fastapi uvicorn
+#   "$RB_VENV/bin/python" -m pip install pyinstaller pymupdf fastapi uvicorn numpy onnxruntime
+#
+# `numpy` and `onnxruntime` are for the solo transcriber: Spotify's Basic Pitch
+# (Apache-2.0), run from the 225 KB ONNX model in `solo/`. Nothing else is added.
 set -euo pipefail
 
 APP="/Users/jjohnson/Jazz/RealBook-App"
@@ -24,8 +27,8 @@ TRIPLE="$(rustc --print host-tuple)"
 
 PY="$VENV/bin/python"
 [ -x "$PY" ] || { echo "no usable venv python at $PY (set RB_VENV)"; exit 1; }
-"$PY" -c "import fitz, fastapi, uvicorn" || {
-  echo "the venv cannot see fitz/fastapi/uvicorn; create it with --system-site-packages"; exit 1; }
+"$PY" -c "import fitz, fastapi, uvicorn, numpy, onnxruntime" || {
+  echo "the venv cannot see fitz/fastapi/uvicorn/numpy/onnxruntime; create it with --system-site-packages"; exit 1; }
 
 cd "$APP"
 # PyInstaller's own --clean removes the workpath caches; --noconfirm overwrites
@@ -38,12 +41,14 @@ cd "$APP"
   --specpath "$APP/build" \
   --add-data "$APP/static:static" \
   --add-data "$APP/coach:coach" \
+  --add-data "$APP/solo:solo" \
   --add-data "$LIB/fingerings:fingerings" \
   --paths "$LIB" \
   --hidden-import notation \
   --hidden-import convert \
   --hidden-import notation_ai \
   --hidden-import fingering \
+  --hidden-import transcribe \
   --collect-binaries pymupdf \
   --collect-data pymupdf \
   --exclude-module torch \
@@ -57,7 +62,6 @@ cd "$APP"
   --exclude-module sklearn \
   --exclude-module cv2 \
   --exclude-module onnx \
-  --exclude-module onnxruntime \
   --exclude-module llama_index \
   --exclude-module pytest \
   --exclude-module IPython \
