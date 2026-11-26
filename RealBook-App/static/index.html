@@ -3282,21 +3282,10 @@ window.Coach = {
     if (e.target.closest('#sh-side') || e.target.closest('#sh-side-btn')) return;
     toggleSide(false);
   });
-  // Auto-split when a chart opens on a wide screen.
-  let wasOpen = false;
-  if (window.MutationObserver){
-    new MutationObserver(() => {
-      const open = sheetEl.classList.contains('open');
-      if (open && !wasOpen){
-        // On a wide screen a chart gets the reference pane beside the page.
-        // On a narrow screen the pane would cover the chart, so leave it
-        // closed — the fingering lives behind the 🎼 button there.
-        const wide = window.matchMedia('(min-width:861px)').matches;
-        if (cur && !cur.ex && wide) toggleSide(true); else toggleSide(false);
-      }
-      wasOpen = open;
-    }).observe(sheetEl, { attributes: true, attributeFilter: ['class'] });
-  }
+  // The reference pane is opened by its own button (🎼), never by default:
+  // opening a chart leaves it closed, and only the button, a coach action or a
+  // key drill brings it in. (It used to auto-open beside the page on a wide
+  // screen, which put it on screen whether or not it was wanted.)
 })();
 
 /* ---------- zoom on the page ---------- */
