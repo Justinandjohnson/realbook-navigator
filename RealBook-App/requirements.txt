@@ -8,7 +8,7 @@
 # PyInstaller is a build-time-only tool and is intentionally NOT listed here; the
 # sidecar build installs it into a throwaway venv.
 
-fastapi>=0.115
+fastapi>=0.165.0
 uvicorn>=0.30
 pymupdf>=1.24
 
