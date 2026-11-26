@@ -728,6 +728,161 @@ check("a take that is not 22 050 Hz is refused in plain words",
       done and done[0].get("state") == "error" and "22 050" in (done[0].get("error") or ""),
       (done[0].get("error") if done else "no job")[:70])
 
+# ------------------------------------------- your solo, ON the chart (solo-on-chart)
+# The take is laid out on the tune's OWN bar grid - the same grid /api/grid serves -
+# with the tune's changes printed above the stave. A take that does not fit the chart
+# is refused in a sentence, never squashed; a page with no grid says so and still
+# notates the take.
+import numpy as _np  # noqa: E402
+
+_CHART_R = c.get("/api/grid/rb1/40")
+_CHART = _CHART_R.json() if _CHART_R.status_code == 200 else {}
+_NBARS = len(_CHART.get("bars") or [])
+_NCELLS = len(_CHART.get("cells") or [])
+_AUTUMN = {"tune": "AUTUMN IN NEW YORK", "instrument": "C", "book": "rb1", "page": 40,
+           "tempo": 120, "beats": 4, "mode": "time", "key": "F"}
+
+
+def _n_bar_take(path, n_bars, tempo=120.0, gap=0.2):
+    """The generator's own melody(), four quarter notes a bar for `n_bars` bars,
+    with a gap wide enough that the snapped notes do not touch (a synthetic legato
+    line trips the quantiser's no-overlap rule, which is existing behaviour)."""
+    x = _np.clip(_sig.melody([(65, 1)] * (4 * n_bars), tempo, _sig.SR, gap), -1.0, 1.0)
+    with _wave.open(str(path), "w") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(_sig.SR)
+        w.writeframes((x * 32767).astype("<i2").tobytes())
+    return path.read_bytes()
+
+
+check("the chart used for the alignment has the grid the route serves",
+      _NBARS == 32 and _NCELLS == 54, f"{_NBARS} bars, {_NCELLS} cells")
+
+# A take exactly as long as the chart: 32 bars of quarter notes at 120 bpm 4/4.
+_FULL = _n_bar_take(_Path(str(server._SOLO)) / "_on_chart.wav", _NBARS)
+r, done = _solo(_AUTUMN, wav=_FULL)
+if done and done[0].get("state") == "done":
+    _res = done[1]
+    check("a take the length of the chart is aligned to the tune's own bar grid",
+          _res.get("align") == "grid" and _res.get("grid_bars") == _NBARS
+          and _res.get("take_bars") == _NBARS,
+          f"align={_res.get('align')} grid_bars={_res.get('grid_bars')} take_bars={_res.get('take_bars')}")
+    check("the result names the tune and page it aligned to",
+          (_res.get("grid") or {}).get("book") == "rb1"
+          and (_res.get("grid") or {}).get("page_read") == 40
+          and "AUTUMN" in ((_res.get("grid") or {}).get("title") or "").upper(),
+          (_res.get("grid") or {}).get("title"))
+    check("the result states which times the notes were snapped to",
+          _res.get("align_timing") in ("the tune's bar map",
+                                       "uniform bars from the take's tempo"),
+          _res.get("align_timing"))
+    check("the notation has one measure per grid bar",
+          _res.get("measures") == _NBARS, f"{_res.get('measures')} measures vs {_NBARS} bars")
+    _xml2 = c.get(f"/api/solo/chart/{r.json()['id']}").text
+    check("every grid cell is printed above the stave",
+          _res.get("harmonies") == _NCELLS and _xml2.count("<harmony>") == _NCELLS,
+          f"{_res.get('harmonies')} harmonies vs {_NCELLS} cells")
+    check("the chords are in the key the player reads, not the E flat book",
+          (_res.get("chords") or [None])[0] == "G-7",
+          f"first chord {(_res.get('chords') or [None])[0]!r} for a C instrument")
+    check("the written chords are the same chords /api/changes shows for the page",
+          _res.get("chords") == c.get("/api/changes/rb1/40?instrument=C").json().get("chords"),
+          f"{len(_res.get('chords') or [])} chords")
+    _root2 = _ET.fromstring(_xml2)
+    check("a major seventh over the stave is drawn as a seventh, not a triad",
+          any(k.get("text") == "FMA7" and (k.text or "").strip() == "major-seventh"
+              for k in _root2.findall(".//harmony/kind")),
+          "FMA7 kind")
+    check("the aligned solo still satisfies the one-line rule",
+          all(_res["notes"][i]["start"] + _res["notes"][i]["ticks"]
+              <= _res["notes"][i + 1]["start"] for i in range(len(_res["notes"]) - 1)))
+    check("the aligned notes carry the chart's bar number",
+          all(n.get("tune_bar") == n.get("measure") for n in _res["notes"]),
+          f"bars {sorted({n.get('tune_bar') for n in _res['notes']})[:5]}…")
+else:
+    check("a take the length of the chart is aligned to the tune's own bar grid", False, "no result")
+
+# The same take for an E flat instrument reads the E flat book's own spellings.
+r, done = _solo({**_AUTUMN, "instrument": "Eb", "key": "D"}, wav=_FULL)
+if done and done[0].get("state") == "done" and done[1].get("align") == "grid":
+    check("an E flat part reads the tune's own chords above the stave",
+          done[1].get("chords")[:4] == ["E-7", "F#-7", "G6", "A7"],
+          " ".join(done[1].get("chords", [])[:4]))
+else:
+    check("an E flat part reads the tune's own chords above the stave", False, "no aligned result")
+
+# A take that does not fit the chart is refused, not squashed.
+r, done = _solo(_AUTUMN)                                 # the default 9-note lick
+if done and done[0].get("state") == "done":
+    _res = done[1]
+    check("a take that does not fit the chart is refused, not squashed",
+          _res.get("align") != "grid" and _res.get("harmonies") == 0
+          and str(_NBARS) in (_res.get("align_note") or "")
+          and str(_res.get("take_bars")) in (_res.get("align_note") or ""),
+          (_res.get("align_note") or "")[:90])
+    check("the refused take is still notated on its own bars",
+          _res.get("chart_url") and c.get(_res["chart_url"]).status_code == 200)
+else:
+    check("a take that does not fit the chart is refused, not squashed", False, "no result")
+
+# A page with no grid says so, with the reason, and still returns the take.
+# (An E flat part so the page is read as given, and a page with no machine-read
+# chords at all, so the grid read refuses without a vision call - the suite stays
+# hermetic.)
+r, done = _solo({**_BASE, "instrument": "Eb", "page": 99999})
+if done and done[0].get("state") == "done":
+    _res = done[1]
+    check("a page with no grid says so in one sentence and still notates the take",
+          _res.get("align") in ("tempo", "bars") and _res.get("grid") is None
+          and "No bar grid could be read" in (_res.get("align_note") or "")
+          and "no changes were read" in (_res.get("align_note") or "")
+          and _res.get("count") == len(EXPECT),
+          (_res.get("align_note") or "")[:90])
+    check("the no-grid refusal names the page it could not read",
+          "rb1 page 99999" in (_res.get("align_note") or ""))
+else:
+    check("a page with no grid says so in one sentence and still notates the take", False, "no result")
+
+# An unknown book is refused the same way, and is not mistaken for a grid.
+r, done = _solo({**_BASE, "book": "nope", "page": 1})
+if done and done[0].get("state") == "done":
+    check("an unknown book is not gridded, and the take is still notated",
+          done[1].get("grid") is None and "unknown book" in (done[1].get("align_note") or ""),
+          (done[1].get("align_note") or "")[:80])
+else:
+    check("an unknown book is not gridded, and the take is still notated", False, "no result")
+
+# Free time keeps the played rhythm and says the chart alignment is approximate.
+r, done = _solo({**_AUTUMN, "mode": "free"})
+if done and done[0].get("state") == "done":
+    _res = done[1]
+    check("free time says the chart alignment is approximate",
+          _res.get("align") == "free" and "approximate" in (_res.get("align_note") or ""),
+          (_res.get("align_note") or "")[:90])
+else:
+    check("free time says the chart alignment is approximate", False, "no result")
+
+# The two writer rules, proved on the functions themselves.
+check("the one harmony writer draws a machine-read seventh as a seventh",
+      "major-seventh" in server._harmony_xml("DMA7")
+      and "major-seventh" in server._harmony_xml("Bb^7")
+      and "minor-seventh" in server._harmony_xml("E-7"))
+check("an unreadable cell prints no harmony, so no chord is invented",
+      all(server._harmony_xml(c) == "" for c in ("", "n", "x", "?", "/O", "(b9)")))
+check("a bar with no chord prints no harmony",
+      server._musicxml("t", [{"start": 0, "ticks": 48, "midi": 60}], 4, 0, "treble", 120,
+                       chords={1: [(0, "C^7")]}, measures=2).count("<harmony>") == 1)
+
+# Hostile metadata the adversarial pass exposed: neither may crash the route.
+check("a key that is not a key does not crash the solo route",
+      c.post("/api/solo/start", content=WAV,
+             headers={"X-Solo-Meta": _json.dumps({**_BASE, "key": "%%% "})}).status_code == 200)
+r, done = _solo({**_BASE, "page": "abc"})
+check("a page that is not a number says so and still notates the take",
+      done and done[0].get("state") == "done"
+      and "must be a number" in (done[1].get("align_note") or ""),
+      (done[1].get("align_note") if done else "")[:80])
+
+
 # ------------------------------------------------------- the band (grid -> MIDI)
 # The arrangement engine turns a bar-gridded chart into a MIDI file with a COMPUTED
 # bar map; the browser renders it offline (SpessaSynth + GeneralUser GS) and posts the

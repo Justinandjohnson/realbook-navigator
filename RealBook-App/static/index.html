@@ -5641,6 +5641,7 @@ const FirstRun = (() => {
           '<input type="checkbox" id="solo-loop"> loop region</label>' +
       '</div>' +
       '<div class="status" id="solo-status">Nothing recorded yet.</div>' +
+      '<div class="status" id="solo-align"></div>' +
       '<div class="row" id="solo-play" style="display:none">' +
         '<button id="solo-playbtn">▶ Play the take</button>' +
       '</div>' +
@@ -5664,6 +5665,28 @@ const FirstRun = (() => {
 
   function status(t){ const el = document.querySelector('#solo-status'); if (el) el.innerHTML = t; }
   function title(t){ const el = document.querySelector('#solo-title'); if (el) el.innerHTML = t; }
+
+  // Which grid the take was laid out on. The pane says it in words, so the
+  // player can see that bar 5 of this solo is bar 5 of that chart - or that the
+  // chart was not used, and why.
+  function showAlign(done){
+    const el = document.querySelector('#solo-align');
+    if (!el) return;
+    if (!done){ el.innerHTML = ''; return; }
+    if (done.align === 'grid' && done.grid){
+      const g = done.grid;
+      const bars = done.grid_bars != null ? done.grid_bars : g.bars;
+      el.innerHTML = 'Aligned to the chart: <b>' + esc(g.title || 'this tune') + '</b>' +
+        ' · ' + esc(g.book || '') + (g.page_read != null ? ' p' + g.page_read : '') +
+        ' · ' + bars + ' bars' +
+        (done.harmonies != null ? ' · ' + done.harmonies + ' chord' +
+          (done.harmonies === 1 ? '' : 's') + ' above the stave' : '') + '.';
+    } else if (done.align === 'free'){
+      el.innerHTML = 'Free time — not aligned to the chart\u2019s bars.';
+    } else {
+      el.innerHTML = done.align_note ? esc(done.align_note) : '';
+    }
+  }
 
   function open(on){
     const want = (on === undefined) ? !document.querySelector('#sheet').classList.contains('solo') : !!on;
@@ -5787,18 +5810,27 @@ const FirstRun = (() => {
       status('Transcribing…');
       const done = await waitFor(job.id);
       if (!done) return;
-      result = done;
-      title('Your solo — ' + esc(done.tune || (cur && cur.title) || 'untitled'));
-      document.querySelector('#solo-play').style.display = '';
-      status('<b>' + done.count + '</b> note' + (done.count === 1 ? '' : 's') +
-             ' · ' + (done.mode === 'free' ? 'free time' : 'in time') +
-             (done.written_key ? ' · ' + esc(done.written_key) : '') + '.');
+      present(done);
       await render(done);
     } catch (e){
       status('The take could not be transcribed: ' + esc(e && e.message));
     } finally {
       busy = false;
     }
+  }
+
+  // Put a finished take on screen: its name, its note count, and the grid it
+  // was laid out on. Used by the recorder and exposed so the pane can be shown
+  // a result without a microphone.
+  function present(done){
+    result = done;
+    title('Your solo — ' + esc(done.tune || (cur && cur.title) || 'untitled'));
+    const play = document.querySelector('#solo-play');
+    if (play) play.style.display = '';
+    status('<b>' + done.count + '</b> note' + (done.count === 1 ? '' : 's') +
+           ' · ' + (done.mode === 'free' ? 'free time' : 'in time') +
+           (done.written_key ? ' · ' + esc(done.written_key) : '') + '.');
+    showAlign(done);
   }
 
   async function waitFor(id){
@@ -5850,7 +5882,8 @@ const FirstRun = (() => {
   }
 
   if (btn) btn.addEventListener('click', () => open());
-  window.Solo = { open, get result(){ return result; }, render, _takeAsWav: takeAsWav };
+  window.Solo = { open, present, render, showAlign,
+                  get result(){ return result; }, _takeAsWav: takeAsWav };
 
   // The loop region checkbox appears as soon as a loop is set while the pane is up.
   document.addEventListener('click', () => { if (document.querySelector('#sheet').classList.contains('solo')) refreshLoopOption(); });
