@@ -22,6 +22,18 @@ solo_takes/
 RealBook-App/solo_takes/
 RealBook-App/audio/
 RealBook-App/band_tracks/
+# the isolation and listen job stores are runtime, not source
+RealBook-App/isolate_takes/
+RealBook-App/listen_takes/
+# the same stores sit at the repo root when a frozen run points REALBOOK_HOME here
+audio/
+band_tracks/
+isolate_takes/
+listen_takes/
+# the drills log is written at run time, not source
+RealBook-App/drills/drill_log.jsonl
+# the isolation model is fetched once (136 MB) and bundled at build time
+RealBook-App/isolate/models/
 **/__pycache__/
 *.pyc
 

@@ -79,8 +79,10 @@ LIB="${REALBOOK_LIBRARY_SRC:-$REPO/Library}"
 step "build  sidecar ($TRIPLE)"
 SIDECAR_INPUTS=()
 for p in "$APP/server.py" "$APP/static" "$APP/coach" "$APP/solo" "$APP/band" \
-         "$APP/songbook" "$APP/chartexport" "$LIB/fingerings" \
-         "$APP/requirements.txt" "$APP/src-tauri/scripts/build-sidecar.sh"; do
+         "$APP/songbook" "$APP/chartexport" "$APP/isolate" "$APP/listen" \
+         "$LIB/fingerings" \
+         "$APP/requirements.txt" "$APP/src-tauri/scripts/build-sidecar.sh" \
+         "$APP/src-tauri/scripts/fetch-models.sh"; do
   [ -e "$p" ] && SIDECAR_INPUTS+=("$p")
 done
 SIDECAR_STALE=""

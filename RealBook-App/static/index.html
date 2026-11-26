@@ -310,8 +310,10 @@ input[type=search]::placeholder{color:var(--dim)}
    coach's gated mic or the reference panel. Same furniture as .side. */
 .solopane{display:none; width:44%; max-width:640px; overflow:auto; -webkit-overflow-scrolling:touch;
   border-left:1px solid var(--glass-line); background:var(--glass-bg); padding:12px 12px 84px}
-.sheet.solo .solopane:not(.bandpane){display:block}
+.sheet.solo .solopane:not(.bandpane):not(.isolatepane):not(.listenpane){display:block}
 .sheet.band .bandpane{display:block}
+.sheet.isolate .isolatepane{display:block}
+.sheet.listen .listenpane{display:block}
 .solopane h3{margin:0 0 10px; font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; font-weight:650}
 .solopane h4{margin:16px 0 8px; font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; font-weight:650}
 .solopane .cap{color:var(--dim); font-size:12px; line-height:1.5; margin:10px 0 0}
@@ -1004,6 +1006,8 @@ input[type=search]::placeholder{color:var(--dim)}
     <button class="iconbtn" id="sh-view" title="chord grid" aria-label="chord grid" aria-pressed="false">▦</button>
     <button class="iconbtn" id="sh-solo-btn" title="record your solo" aria-label="record your solo">🎤</button>
     <button class="iconbtn" id="sh-band-btn" title="play with the band" aria-label="play with the band">🎹</button>
+    <button class="iconbtn" id="sh-isolate-btn" title="separate the instruments" aria-label="separate the instruments">✂️</button>
+    <button class="iconbtn" id="sh-listen-btn" title="hear the changes" aria-label="hear the changes">🎧</button>
     <button class="iconbtn" id="sh-side-btn" title="reference panel" aria-label="reference panel">🎼</button>
     <button class="iconbtn" id="sh-edit-btn" title="edit the chart" aria-label="edit the chart">✎</button>
     <button class="iconbtn" id="sh-zout" title="zoom out" aria-label="zoom out">−</button>
@@ -1018,6 +1022,8 @@ input[type=search]::placeholder{color:var(--dim)}
     <aside class="side" id="sh-side"></aside>
     <aside class="solopane" id="sh-solo"></aside>
     <aside class="solopane bandpane" id="sh-band"></aside>
+    <aside class="solopane isolatepane" id="sh-isolate"></aside>
+    <aside class="solopane listenpane" id="sh-listen"></aside>
     <aside class="editpane" id="sh-edit"></aside>
   </div>
   <div class="ply" id="ply"></div>
@@ -5926,11 +5932,442 @@ const FirstRun = (() => {
   }
 
   if (btn) btn.addEventListener('click', () => open());
-  window.Solo = { open, present, render, showAlign,
+  window.Solo = { open, present, render, showAlign, keyOf: tuneKey,
                   get result(){ return result; }, _takeAsWav: takeAsWav };
 
   // The loop region checkbox appears as soon as a loop is set while the pane is up.
   document.addEventListener('click', () => { if (document.querySelector('#sheet').classList.contains('solo')) refreshLoopOption(); });
+})();
+
+/* ---------- separate the instruments ----------
+   A recording is split into six stems by HT-Demucs (MIT) exported to ONNX,
+   running on onnxruntime + numpy inside this app - no PyTorch, no hosted
+   service. A lead horn lands in the "other" stem, so "The horn" means other
+   and the licence line says so; there is deliberately no saxophone stem. The
+   chosen stem is enhanced (high-pass, a noise gate, loudness) and can be handed
+   straight to the EXISTING solo transcriber, so its notation and its playback
+   are the ones the practice already uses, not a second pipeline. */
+(function(){
+  const btn = document.querySelector('#sh-isolate-btn');
+  const pane = document.querySelector('#sh-isolate');
+  if (!btn || !pane) return;
+
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  let result = null, busy = false, parts = null, picked = null;
+
+  function open(on){
+    const want = (on === undefined) ? !document.querySelector('#sheet').classList.contains('isolate') : !!on;
+    document.querySelector('#sheet').classList.toggle('isolate', want);
+    if (want){ if (!pane.innerHTML.trim()) shell(); loadParts(); }
+  }
+
+  function shell(){
+    pane.innerHTML =
+      '<h3>Separate the instruments</h3>' +
+      '<p class="cap" id="iso-cap">Give it a recording and it splits out one part.</p>' +
+      '<div class="row"><input type="file" id="iso-file" accept="audio/*" style="max-width:100%"></div>' +
+      '<div class="row">' +
+        '<select id="iso-stem" aria-label="which part">' +
+          '<option value="horn">The horn (from \u201cother\u201d)</option>' +
+          '<option value="other">Other</option>' +
+          '<option value="bass">Bass</option>' +
+          '<option value="drums">Drums</option>' +
+          '<option value="piano">Piano</option>' +
+          '<option value="guitar">Guitar</option>' +
+          '<option value="vocals">Vocals</option>' +
+        '</select>' +
+        '<label class="cap"><input type="checkbox" id="iso-enhance" checked> enhance</label>' +
+        '<button id="iso-go" disabled>Separate</button>' +
+      '</div>' +
+      '<div class="status" id="iso-status">Pick a recording.</div>' +
+      '<div id="iso-levels"></div>' +
+      '<div class="row" id="iso-play" style="display:none">' +
+        '<button id="iso-playbtn">\u25b6 Play the part</button>' +
+        '<button id="iso-transcribe">Transcribe this</button>' +
+      '</div>' +
+      '<p class="licence" id="iso-licence">Separated locally by <b>HT-Demucs</b> ' +
+        '(MIT, \u00a9 Meta AI; ONNX export by StemSplit) on onnxruntime.</p>';
+    document.querySelector('#iso-file').addEventListener('change', e => {
+      picked = (e.target.files && e.target.files[0]) || null;
+      const go = document.querySelector('#iso-go');
+      if (go) go.disabled = !picked;
+      status(picked ? esc(picked.name) + ' \u2014 press Separate.' : 'Pick a recording.');
+    });
+    document.querySelector('#iso-go').addEventListener('click', separate);
+    document.querySelector('#iso-playbtn').addEventListener('click', () => {
+      if (result && window.Player) Player.playUrl(result.audio_url);
+    });
+    document.querySelector('#iso-transcribe').addEventListener('click', transcribe);
+  }
+
+  function status(t){ const el = document.querySelector('#iso-status'); if (el) el.innerHTML = t; }
+
+  // What the separator can do, and whose licence it is. The pane is usable
+  // without this answer; it only sharpens the words.
+  async function loadParts(){
+    try {
+      parts = await api('/api/isolate/parts');
+      const cap = document.querySelector('#iso-cap');
+      if (cap && parts && parts.available === false)
+        cap.innerHTML = 'The separator is not installed in this build.';
+      if (parts && parts.model){
+        const lic = document.querySelector('#iso-licence');
+        if (lic) lic.innerHTML = 'Separated locally by <b>' + esc(parts.model.name) + '</b> (' +
+          esc(parts.model.license) + ', \u00a9 ' + esc(parts.model.copyright) + ') on ' +
+          esc(parts.model.runtime) + '. There is no saxophone stem \u2014 a horn lands in ' +
+          '\u201c' + esc(parts.horn) + '\u201d.';
+      }
+    } catch (e){ /* the shell's own text stands */ }
+  }
+
+  // A WAV the separator can read: the file's own sample rate, one or two
+  // channels, 16-bit. The server resamples to 44 100, so keeping the original
+  // rate here means nothing is thrown away before separation.
+  function encodeWav(samples, rate, channels){
+    const n = samples.length / channels;
+    const buf = new ArrayBuffer(44 + n * channels * 2);
+    const v = new DataView(buf);
+    const wstr = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    wstr(0, 'RIFF'); v.setUint32(4, 36 + n * channels * 2, true); wstr(8, 'WAVE');
+    wstr(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+    v.setUint16(22, channels, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * channels * 2, true);
+    v.setUint16(32, channels * 2, true); v.setUint16(34, 16, true);
+    wstr(36, 'data'); v.setUint32(40, n * channels * 2, true);
+    let o = 44;
+    for (let i = 0; i < samples.length; i++, o += 2){
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return buf;
+  }
+
+  async function fileAsWav(file){
+    const ab = await file.arrayBuffer();
+    const decoded = await new Promise((res, rej) => {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      ctx.decodeAudioData(ab, b => { ctx.close(); res(b); }, e => { ctx.close(); rej(e); });
+    });
+    const ch = Math.min(2, Math.max(1, decoded.numberOfChannels));
+    const n = decoded.length;
+    const inter = new Float32Array(n * ch);
+    for (let c = 0; c < ch; c++){
+      const d = decoded.getChannelData(c);
+      for (let i = 0; i < n; i++) inter[i * ch + c] = d[i];
+    }
+    return encodeWav(inter, decoded.sampleRate, ch);
+  }
+
+  async function separate(){
+    if (busy) return;
+    if (!picked){ status('Pick a recording first.'); return; }
+    busy = true;
+    const go = document.querySelector('#iso-go'); if (go) go.disabled = true;
+    try {
+      status('Reading the recording\u2026');
+      const wav = await fileAsWav(picked);
+      if (!wav.byteLength){ status('That recording was empty.'); return; }
+      const want = (document.querySelector('#iso-stem') || {}).value || 'horn';
+      const enh = !!(document.querySelector('#iso-enhance') || {}).checked;
+      const meta = {
+        stem: want, enhance: enh,
+        tune: (cur && cur.title) || picked.name || '',
+        instrument: activeInst || 'C',
+        book: cur && cur.book, page: cur && (cur.pdf_page != null ? cur.pdf_page : cur.page),
+      };
+      status('Separating the parts\u2026 this takes a few seconds.');
+      const res = await fetch('/api/isolate/start', {
+        method: 'POST', body: wav,
+        headers: { 'X-Isolate-Meta': encodeURIComponent(JSON.stringify(meta)) },
+      });
+      if (!res.ok){ status('The recording was refused: HTTP ' + res.status); return; }
+      const job = await res.json();
+      const done = await waitFor(job.id);
+      if (!done) return;
+      showDone(done);
+    } catch (e){
+      status('The recording could not be separated: ' + esc(e && e.message));
+    } finally {
+      busy = false;
+      if (go) go.disabled = !picked;
+    }
+  }
+
+  async function waitFor(id){
+    for (let i = 0; i < 900; i++){
+      let s;
+      try { s = await api('/api/isolate/status/' + id); } catch (e){ await sleep(500); continue; }
+      if (s.state === 'error'){ status('The separator failed: ' + esc(s.error)); return null; }
+      if (s.state === 'done'){ return await api('/api/isolate/result/' + id); }
+      await sleep(400);
+    }
+    status('The separation is taking too long.');
+    return null;
+  }
+
+  function showDone(done){
+    result = done;
+    const part = done.stem === 'other' ? 'the horn (\u201cother\u201d)' : 'the ' + done.stem;
+    status('Isolated <b>' + esc(part) + '</b> \u00b7 ' + (done.seconds != null ? done.seconds + 's' : '') +
+           (done.steps && done.steps.length ? ' \u00b7 ' + esc(done.steps.join(', ')) : '') + '.');
+    const box = document.querySelector('#iso-levels');
+    if (box && done.levels){
+      const rows = Object.keys(done.levels).sort((a, b) => done.levels[b] - done.levels[a])
+        .map(k => '<div class="cap" style="margin:2px 0">' + esc(k) + ': ' +
+                  (done.levels[k] > -90 ? done.levels[k].toFixed(1) + ' dBFS' : 'silent') + '</div>').join('');
+      box.innerHTML = rows + (done.note ? '<div class="cap" style="margin:8px 0 0">' + esc(done.note) + '</div>' : '');
+    }
+    const play = document.querySelector('#iso-play');
+    if (play) play.style.display = '';
+  }
+
+  // Hand the cleaned part to the EXISTING solo route, then let the solo pane
+  // show and draw it - the same presentation and the same notation renderer.
+  async function transcribe(){
+    if (!result || busy) return;
+    busy = true;
+    try {
+      status('Sending the cleaned part to the transcriber\u2026');
+      // The separator works at 44 100 Hz stereo and the transcriber takes 22 050 Hz
+      // mono, so the part is converted by the SAME helper the solo recorder uses -
+      // one resampler in the app, not a second one here.
+      const blob = await (await fetch(result.audio_url)).blob();
+      const wav = await window.Solo._takeAsWav(blob, null);
+      const k = (window.Solo && window.Solo.keyOf) ? await window.Solo.keyOf() : null;
+      const meta = {
+        tune: result.tune || (cur && cur.title) || '', instrument: result.instrument || activeInst || 'C',
+        book: result.book, page: result.page,
+        tempo: 120, beats: 4, mode: 'time',
+        key: k ? k.key : null, minor: k ? k.minor : false,
+        bars: null, loop: null,
+      };
+      const res = await fetch('/api/solo/start', {
+        method: 'POST', body: wav,
+        headers: { 'X-Solo-Meta': encodeURIComponent(JSON.stringify(meta)) },
+      });
+      if (!res.ok){ status('The transcriber refused it: HTTP ' + res.status); return; }
+      const job = await res.json();
+      status('Transcribing\u2026');
+      let done = null;
+      for (let i = 0; i < 900; i++){
+        let s;
+        try { s = await api('/api/solo/status/' + job.id); } catch (e){ await sleep(500); continue; }
+        if (s.state === 'error'){ status('The transcriber failed: ' + esc(s.error)); return; }
+        if (s.state === 'done'){ done = await api('/api/solo/result/' + job.id); break; }
+        await sleep(400);
+      }
+      if (!done){ status('The transcription is taking too long.'); return; }
+      if (window.Solo){
+        window.Solo.open(true);
+        window.Solo.present(done);
+        await window.Solo.render(done);
+      }
+      status('Notated ' + (done.count || 0) + ' note' + (done.count === 1 ? '' : 's') +
+             ' \u2014 it is in \u201cYour solo\u201d.');
+    } catch (e){
+      status('It could not be transcribed: ' + esc(e && e.message));
+    } finally {
+      busy = false;
+    }
+  }
+
+  btn.addEventListener('click', () => open());
+  window.Iso = { open, present: showDone, get result(){ return result; } };
+})();
+
+/* ---------- hear the changes ----------
+   Our OWN chord recogniser (numpy-only: a chromagram, chord templates and a
+   Viterbi pass), written for this project and shipped under MIT - no third-party
+   model and no weights, because the strong public chord models are CC BY-NC and
+   cannot ship. The take is heard in concert pitch and the chords are printed in
+   the player's own written key by the SAME interval table the changes view uses.
+   A bar the recogniser cannot judge comes back unnamed rather than guessed; a
+   dense mix is the hard case and the chart editor is where you fix it. */
+(function(){
+  const btn = document.querySelector('#sh-listen-btn');
+  const pane = document.querySelector('#sh-listen');
+  if (!btn || !pane) return;
+
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  let result = null, busy = false, picked = null, recorder = null, chunks = [],
+      stream = null, osmd = null, osmdLoading = null;
+
+  function meta(){
+    const map = (window.Player && Player.mapHere) || null;
+    let tempo = 120;
+    if (map && map.length > 1){
+      const gaps = [];
+      for (let i = 1; i < map.length; i++) gaps.push(map[i].t - map[i - 1].t);
+      gaps.sort((a, b) => a - b);
+      const mid = gaps[Math.floor(gaps.length / 2)];
+      if (mid > 0.05) tempo = Math.max(30, Math.min(320, Math.round(60 / mid)));
+    }
+    const beats = (window.Metro && window.Metro.beats) ? window.Metro.beats : 4;
+    return { tune: (cur && cur.title) || '', instrument: activeInst || 'C',
+      book: cur && cur.book, page: cur && (cur.pdf_page != null ? cur.pdf_page : cur.page),
+      tempo: tempo, beats: beats, bars: map ? map.map(b => b.t) : null };
+  }
+
+  function open(on){
+    const want = (on === undefined) ? !document.querySelector('#sheet').classList.contains('listen') : !!on;
+    document.querySelector('#sheet').classList.toggle('listen', want);
+    if (want){ if (!pane.innerHTML.trim()) shell(); loadInfo(); }
+  }
+
+  function shell(){
+    pane.innerHTML =
+      '<h3>Hear the changes</h3>' +
+      '<p class="cap" id="li-cap">Give it a recording of the tune and it reads the chords.</p>' +
+      '<div class="row"><input type="file" id="li-file" accept="audio/*" style="max-width:100%"></div>' +
+      '<div class="row">' +
+        '<button id="li-rec">\u25cf Record</button>' +
+        '<button id="li-go" disabled>Hear the changes</button>' +
+      '</div>' +
+      '<div class="status" id="li-status">Pick a recording, or record one.</div>' +
+      '<div id="li-key"></div>' +
+      '<div id="li-chords"></div>' +
+      '<div id="li-note"></div>' +
+      '<div class="row" id="li-actions" style="display:none">' +
+        '<button id="li-edit">Open in the editor</button>' +
+      '</div>' +
+      '<div id="li-score"></div>' +
+      '<p class="licence" id="li-licence">Heard by <b>this project\u2019s own chord ' +
+        'recogniser</b> (MIT, numpy) running locally. No third-party model.</p>';
+    document.querySelector('#li-file').addEventListener('change', e => {
+      picked = (e.target.files && e.target.files[0]) || null;
+      const b = document.querySelector('#li-go');
+      if (b) b.disabled = !picked;
+      status(picked ? esc(picked.name) + ' \u2014 press Hear the changes.' : 'Pick a recording, or record one.');
+    });
+    document.querySelector('#li-go').addEventListener('click', () => hear(picked));
+    document.querySelector('#li-rec').addEventListener('click', recToggle);
+    document.querySelector('#li-edit').addEventListener('click', () => {
+      const b = document.querySelector('#sh-edit-btn'); if (b) b.click();
+    });
+  }
+
+  function status(t){ const el = document.querySelector('#li-status'); if (el) el.innerHTML = t; }
+
+  async function loadInfo(){
+    try {
+      const info = await api('/api/listen/info');
+      const cap = document.querySelector('#li-cap');
+      const lic = document.querySelector('#li-licence');
+      if (info && info.model){
+        if (cap) cap.innerHTML = 'Give it a recording of the tune and it reads the chords.';
+        if (lic) lic.innerHTML = 'Heard by <b>' + esc(info.model.name) + '</b> (' +
+          esc(info.model.license) + ') on ' + esc(info.model.runtime) + ', running locally.';
+      }
+    } catch (e){ /* the pane is usable without the licence line */ }
+  }
+
+  async function recToggle(){
+    const b = document.querySelector('#li-rec');
+    if (recorder){ recorder.stop(); return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } catch (e){ status('The microphone could not be opened: ' + esc(e && e.message)); return; }
+    chunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    recorder.onstop = async () => {
+      recorder = null;
+      if (b){ b.classList.remove('on'); b.innerHTML = '\u25cf Record'; }
+      if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+      if (!chunks.length) return;
+      await hear(new Blob(chunks, { type: chunks[0].type || 'audio/webm' }));
+    };
+    recorder.start();
+    if (b){ b.classList.add('on'); b.innerHTML = '\u25a0 Stop'; }
+    status('Recording\u2026');
+  }
+
+  async function hear(blob){
+    if (!blob || busy) return;
+    if (!(window.Solo && window.Solo._takeAsWav)){ status('The take converter is not available.'); return; }
+    busy = true;
+    try {
+      status('Reading the take\u2026');
+      // The recogniser takes 22 050 Hz mono, so the take goes through the SAME
+      // converter the solo recorder uses - one resampler in the app.
+      const wav = await window.Solo._takeAsWav(blob, null);
+      status('Listening\u2026');
+      const res = await fetch('/api/listen/start', { method: 'POST', body: wav,
+        headers: { 'X-Listen-Meta': encodeURIComponent(JSON.stringify(meta())) } });
+      if (!res.ok){ status('The recogniser refused it: HTTP ' + res.status); return; }
+      const job = await res.json();
+      let done = null;
+      for (let i = 0; i < 900; i++){
+        let s;
+        try { s = await api('/api/listen/status/' + job.id); } catch (e){ await sleep(400); continue; }
+        if (s.state === 'error'){ status('It could not be heard: ' + esc(s.error)); return; }
+        if (s.state === 'done'){ done = await api('/api/listen/result/' + job.id); break; }
+        await sleep(300);
+      }
+      if (!done){ status('The reading is taking too long.'); return; }
+      show(done);
+    } catch (e){ status('It could not be heard: ' + esc(e && e.message)); }
+    finally { busy = false; }
+  }
+
+  function show(done){
+    result = done;
+    const k = done.key || {};
+    status('Heard ' + (done.named || 0) + ' of ' + (done.total || 0) + ' bars.');
+    const keyEl = document.querySelector('#li-key');
+    if (keyEl) keyEl.innerHTML = '<p class="cap">Key: <b>' + esc(k.written_name || '\u2014') + '</b>' +
+      (k.concert_name && k.concert_name !== k.written_name ? ' \u2014 sounds as ' + esc(k.concert_name) : '') + '</p>';
+    const rows = (done.chords || []).map(b =>
+      '<div class="row" style="justify-content:space-between"><span>' + esc(b.bar) + '.</span><span>' +
+      (b.chord ? '<b>' + esc(b.chord) + '</b>' : '<span class="cap">unclear</span>') + '</span></div>').join('');
+    const chEl = document.querySelector('#li-chords');
+    if (chEl) chEl.innerHTML = rows;
+    const noteEl = document.querySelector('#li-note');
+    if (noteEl) noteEl.innerHTML = done.note ? '<p class="cap">' + esc(done.note) + '</p>' : '';
+    const act = document.querySelector('#li-actions');
+    if (act) act.style.display = 'flex';
+    render(done);
+  }
+
+  function osmdClass(){
+    const m = window.opensheetmusicdisplay || window.OpenSheetMusicDisplay;
+    return (m && m.OpenSheetMusicDisplay) ? m.OpenSheetMusicDisplay : m;
+  }
+
+  function loadOSMD(){
+    if (osmdClass()) return Promise.resolve(osmdClass());
+    if (!osmdLoading){
+      osmdLoading = new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = '/static/vendor/opensheetmusicdisplay.min.js';
+        s.onload = () => res(osmdClass());
+        s.onerror = () => rej(new Error('the notation renderer could not be loaded'));
+        document.head.appendChild(s);
+      });
+    }
+    return osmdLoading;
+  }
+
+  async function render(done){
+    const el = document.querySelector('#li-score');
+    if (!el || !done.chart_url) return;
+    try {
+      const OSMD = await loadOSMD();
+      if (!osmd) osmd = new OSMD(el, { autoResize: true, backend: 'svg', drawingParameters: 'compacttight' });
+      const xml = await (await fetch(done.chart_url)).text();
+      await osmd.load(xml);
+      osmd.render();
+    } catch (e){
+      el.innerHTML = '<p class="cap">The chart could not be drawn: ' + esc(e && e.message) + '</p>';
+    }
+  }
+
+  if (btn) btn.addEventListener('click', () => open());
+  window.Listen = { open, get result(){ return result; } };
 })();
 
 /* ---------- play with the band ----------
