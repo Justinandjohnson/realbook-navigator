@@ -1109,7 +1109,7 @@ check("GET /api/chart/ops lists the edits and the exports",
       f"{len(_ops['ops'])} ops, {len(_ops['formats'])} formats")
 
 _blank = c.post("/api/chart/edit", json={"op": "blank",
-                                         "args": {"title": "Editor Selftest", "key": "Bb",
+                                         "args": {"title": "editor-selftest", "key": "Bb",
                                                   "bars": 8}})
 check("the editor makes a blank chart", _blank.status_code == 200
       and _blank.json()["chart"]["key"] == "Bb" and len(_blank.json()["chart"]["bars"]) == 8,
@@ -1275,26 +1275,26 @@ check("a chart whose bars are not a list is refused", _r.status_code == 400)
 # ------------------------------------------------ the band track, present and absent
 _band = _Path(str(server._BAND))
 _band.mkdir(parents=True, exist_ok=True)
-_r = c.get("/api/band/Editor Selftest")
+_r = c.get("/api/band/editor-selftest")
 check("a tune with no band track says so", _r.status_code == 200
       and _r.json()["present"] is False, _r.json().get("reason", "")[:50])
 check("an absent band track is a plain 404, not an empty file",
-      c.get("/api/band/Editor Selftest/audio").status_code == 404)
+      c.get("/api/band/editor-selftest/audio").status_code == 404)
 
 _bw = bytearray()
-with _wave.open(str(_band / "Editor Selftest.wav"), "w") as _w:
+with _wave.open(str(_band / "editor-selftest.wav"), "w") as _w:
     _w.setnchannels(1); _w.setsampwidth(2); _w.setframerate(22050)
     _w.writeframes(b"\x00\x00" * 2205)
-_r = c.get("/api/band/Editor Selftest")
+_r = c.get("/api/band/editor-selftest")
 check("a band track that exists is reported",
       _r.status_code == 200 and _r.json()["present"] is True, f"{_r.json().get('bytes')} bytes")
-_r = c.get("/api/band/Editor Selftest/audio")
+_r = c.get("/api/band/editor-selftest/audio")
 check("the band track is served as audio",
       _r.status_code == 200 and _r.content[:4] == b"RIFF" and len(_r.content) > 44
       and _r.headers.get("content-type") in ("audio/wav", "audio/x-wav"),
       f"{len(_r.content)} bytes {_r.headers.get('content-type')}")
 try:
-    (_band / "Editor Selftest.wav").unlink()
+    (_band / "editor-selftest.wav").unlink()
 except OSError:
     pass
 _r = c.get("/api/band/../etc/passwd/audio")
@@ -1343,7 +1343,7 @@ for _tool in ("read_chart_grid", "edit_chord", "set_chart_key", "set_chart_feel"
               "edit_section", "export_chart"):
     check(f"the coach can {_tool}", _tool in _names)
 check("the tool list and the page's actions agree in count",
-      len(_names) == 48, f"{len(_names)} tools")
+      len(_names) == 52, f"{len(_names)} tools")
 
 print()
 if fails:
