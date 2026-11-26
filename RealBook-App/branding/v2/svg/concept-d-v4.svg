@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept D v4, Club Mic</title>
+  <g fill="#000" transform="translate(-6.4 4.2) scale(1.05)">
+    <path fill-rule="evenodd"
+          d="M128 20 A60 60 0 1 0 128 140 A60 60 0 1 0 128 20 Z
+             M88 56 H168 A9 9 0 0 1 168 74 H88 A9 9 0 0 1 88 56 Z
+             M88 88 H168 A9 9 0 0 1 168 106 H88 A9 9 0 0 1 88 88 Z"/>
+    <path d="M104 134 H152 L162 184 H94 Z"/>
+    <rect x="90" y="184" width="76" height="28" rx="14"/>
+  </g>
+</svg>

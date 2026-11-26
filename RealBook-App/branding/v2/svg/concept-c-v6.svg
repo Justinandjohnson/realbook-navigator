@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept C v6, Swing Pair</title>
+  <g fill="#000">
+    <path fill-rule="evenodd"
+          d="M28 200 A40 30 0 1 0 108 200 A40 30 0 1 0 28 200 Z
+             M60 186 A28 28 0 1 0 116 186 A28 28 0 1 0 60 186 Z"/>
+    <path fill-rule="evenodd"
+          d="M110 180 A40 30 0 1 0 190 180 A40 30 0 1 0 110 180 Z
+             M142 166 A28 28 0 1 0 198 166 A28 28 0 1 0 142 166 Z"/>
+    <rect x="96" y="62" width="26" height="140"/>
+    <rect x="178" y="42" width="26" height="140"/>
+    <path d="M96 46 H204 L204 72 H96 Z"/>
+  </g>
+</svg>

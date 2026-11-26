@@ -15,9 +15,13 @@ Library/models/
 Library/_tmp/
 
 # --- generated renders and caches ---
+cache/
 RealBook-App/cache/
 **/__pycache__/
 *.pyc
+
+# --- scratch preview renders (kit review sheets and the like) ---
+_*.png
 
 # --- secrets and logs ---
 keys.json
@@ -26,3 +30,6 @@ keys.json
 realbook_health.log
 
 *.out
+
+# --- macOS ---
+.DS_Store

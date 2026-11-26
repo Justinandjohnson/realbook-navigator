@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept A v1, Syncopated Halo</title>
+  <path fill="#000" fill-rule="evenodd"
+        d="M128 12 A116 116 0 1 0 128 244 A116 116 0 1 0 128 12 Z
+           M128 52 A76 76 0 1 1 128 204 A76 76 0 1 1 128 52 Z"/>
+  <circle cx="148" cy="148" r="32" fill="#000"/>
+</svg>

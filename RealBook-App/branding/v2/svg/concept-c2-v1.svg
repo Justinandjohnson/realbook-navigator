@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept C2 v1, Timekeeper</title>
+  <path fill="#000" fill-rule="evenodd"
+        d="M78 208 H178 L160 72 A32 32 0 0 0 96 72 Z
+           M126 120 H142 L150 196 H118 Z"/>
+  <path fill="#000" d="M150 206 L120 60 L134 56 L164 202 Z"/>
+  <circle cx="126" cy="46" r="18" fill="#000"/>
+</svg>

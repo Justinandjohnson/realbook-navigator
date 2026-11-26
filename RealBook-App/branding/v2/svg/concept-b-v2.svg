@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept B v2, Night Horn (study, strokes not yet baked)</title>
+  <g fill="#000">
+    <path d="M104 80 V168 A50 50 0 0 0 204 168 V120" fill="none" stroke="#000" stroke-width="40" stroke-linecap="round"/>
+    <path d="M186 128 L214 128 L244 44 L160 44 Z"/>
+    <rect x="156" y="34" width="92" height="18" rx="9"/>
+  </g>
+</svg>

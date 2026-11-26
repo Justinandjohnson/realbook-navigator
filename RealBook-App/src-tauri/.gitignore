@@ -1,0 +1,8 @@
+# Rust build output
+/target/
+
+# The packaged sidecar (built by scripts/build-sidecar.sh, not committed)
+/binaries/
+
+# Tauri generated schemas
+/gen/schemas/

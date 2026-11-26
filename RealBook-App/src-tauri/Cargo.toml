@@ -1,0 +1,26 @@
+[package]
+name = "realbook-navigator"
+version = "0.1.0"
+description = "RealBook Navigator - jazz lead sheets, practice tools and a coach"
+authors = ["J Johnson"]
+edition = "2021"
+# The toolchain here is rustc 1.87; the MSRV-aware resolver below keeps cargo
+# from picking newer Tauri crates that require 1.88-1.90.
+rust-version = "1.87"
+
+[workspace]
+resolver = "3"
+
+[build-dependencies]
+tauri-build = { version = "=2.6.1", features = [] }
+
+[dependencies]
+tauri = { version = "=2.11.1", features = [] }
+tauri-plugin-shell = "=2.3.5"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

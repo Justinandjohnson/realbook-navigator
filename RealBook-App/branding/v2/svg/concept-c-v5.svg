@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept C v5, Crescent Bell</title>
+  <g fill="#000">
+    <path fill-rule="evenodd"
+          d="M118 12 A116 116 0 1 0 118 244 A116 116 0 1 0 118 12 Z
+             M168 48 A104 104 0 1 1 168 220 A104 104 0 1 1 168 48 Z"/>
+    <circle cx="196" cy="112" r="22"/>
+  </g>
+</svg>

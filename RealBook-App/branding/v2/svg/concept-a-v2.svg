@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept A v2, Blue Note (study, strokes not yet baked)</title>
+  <g fill="#000">
+    <ellipse cx="92" cy="192" rx="46" ry="34"/>
+    <path d="M136 200 V72" fill="none" stroke="#000" stroke-width="28" stroke-linecap="round"/>
+    <path d="M136 72 A64 64 0 0 1 210 170" fill="none" stroke="#000" stroke-width="26" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept C v10, Swing Pair</title>
+  <g fill="#000" transform="translate(13.3 11) scale(0.92)">
+    <ellipse cx="72" cy="198" rx="48" ry="34" transform="rotate(-20 72 198)"/>
+    <ellipse cx="164" cy="174" rx="48" ry="34" transform="rotate(-20 164 174)"/>
+    <rect x="104" y="52" width="28" height="150"/>
+    <rect x="196" y="26" width="28" height="150"/>
+    <path d="M104 48 L224 16 L224 50 L104 82 Z"/>
+  </g>
+</svg>

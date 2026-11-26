@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept C v4, The Bell</title>
+  <g fill="#000">
+    <path d="M140 56 H244 L150 210 H46 Z"/>
+    <path fill-rule="evenodd"
+          d="M192 28 A58 18 0 1 0 192 64 A58 18 0 1 0 192 28 Z
+             M192 38 A38 10 0 1 1 192 54 A38 10 0 1 1 192 38 Z"/>
+    <circle cx="192" cy="46" r="9"/>
+  </g>
+</svg>

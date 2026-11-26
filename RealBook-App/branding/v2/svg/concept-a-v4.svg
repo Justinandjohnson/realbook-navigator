@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept A v4, Blue Note</title>
+  <g fill="#000">
+    <path fill-rule="evenodd"
+          d="M42 194 A48 35 0 1 0 138 194 A48 35 0 1 0 42 194 Z
+             M78 176 A34 34 0 1 0 146 176 A34 34 0 1 0 78 176 Z"/>
+    <rect x="122" y="50" width="30" height="154"/>
+    <path d="M152 54 C206 68 238 116 224 160 C218 114 194 88 152 92 Z"/>
+  </g>
+</svg>

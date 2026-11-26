@@ -1,0 +1,20 @@
+<svg fill="#000000" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t"><title>RealBook Navigator</title>
+  <title id="t">RealBook Navigator — Night Horn</title>
+  <!-- The horn reduced to a bold hook, a flared bell and a dark void.
+       One solid black mark. The hook is a stroke; a cutting master can be
+       produced as a filled outline on request (see the usage guide). -->
+  <g fill="#000000" transform="translate(-45.6 2.18) scale(1.12)">
+    <!-- the hook: bore from the mouthpiece, round the bend, up into the bell -->
+    <path d="M100 84 C108 108 108 130 108 150 A40 40 0 0 0 188 150 V120"
+          fill="none" stroke="#000000" stroke-width="30" stroke-linecap="round"/>
+    <!-- the bell: a flared cone -->
+    <path d="M174 128 C170 100 160 66 154 44 H230 C224 66 214 100 206 128 Z"/>
+    <!-- the lip: a real hole, not a drawn shape, so it stays a hole in one colour -->
+    <path fill-rule="evenodd"
+          d="M144 32 H234 A11 11 0 0 1 234 54 H144 A11 11 0 0 1 144 32 Z
+             M189 37 A32 7 0 1 1 189 51 A32 7 0 1 1 189 37 Z"/>
+    <!-- the mouthpiece: two beats -->
+    <circle cx="80" cy="116" r="11"/>
+    <circle cx="76" cy="150" r="11"/>
+  </g>
+</svg>

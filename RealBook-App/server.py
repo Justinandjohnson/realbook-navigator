@@ -64,6 +64,23 @@ def _load_dotenv(path: Path) -> None:
 
 _load_dotenv(Path(__file__).resolve().parent / ".env")
 
+# True inside the packaged desktop application (a PyInstaller bundle). The two
+# data roots that would otherwise sit beside the code - the render cache and the
+# player's audio - then live in the app data directory instead, because beside
+# the code is a temporary directory that is thrown away when the app exits.
+FROZEN = bool(getattr(sys, "frozen", False))
+
+
+def _app_data():
+    """The per-user application data directory for this app."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "RealBook Navigator"
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming")
+        return Path(base) / "RealBook Navigator"
+    base = os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")
+    return Path(base) / "realbook"
+
 
 def _load_keys() -> None:
     """Populate os.environ from a private keys file, so the long-lived API keys
@@ -71,6 +88,7 @@ def _load_keys() -> None:
     this process's environment; they are never logged and never returned to a
     client. Anything already set in the environment wins."""
     for p in (Path(__file__).resolve().parent / "keys.json",
+              _app_data() / "keys.json",
               Path.home() / "Library" / "Application Support" / "realbook" / "keys.json"):
         try:
             text = p.read_text(encoding="utf-8")
@@ -97,17 +115,37 @@ def _load_keys() -> None:
 _load_keys()
 
 import fitz
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-BASE = Path("/Users/jjohnson/Jazz")
-EB = BASE / "RealBook-Eb"
-ALL = BASE / "RealBook-All"
+from importer import BookImport
+
+# ------------------------------------------------------------------- data paths
+#
+# The book PDFs, the practice Library and the exercise shelves are the player's
+# own data, so they live in the per-user application data directory, and every
+# root can be pointed somewhere else with an environment variable. The code that
+# ships with the app (this file, static/, coach/) always stays beside the app.
+# One method, no fallback: a root is either the environment override or the one
+# documented default below.
+
+def _data_root(env, default):
+    """A data root: the environment override when it is set, else the default."""
+    v = os.environ.get(env)
+    return Path(v).expanduser() if v else default
+
+
 APP = Path(__file__).resolve().parent
+BASE = _data_root("REALBOOK_HOME", _app_data())
+EB = _data_root("REALBOOK_EB", BASE / "RealBook-Eb")
+ALL = _data_root("REALBOOK_BOOKS", BASE / "RealBook-All")
 STATIC = APP / "static"
-CACHE = APP / "cache"
-CACHE.mkdir(exist_ok=True)
+# Beside the code in a checkout; inside the app data directory in the packaged
+# app, where `APP` is a throwaway extraction directory (see FROZEN above).
+_SIDE = BASE if FROZEN else APP
+CACHE = _data_root("REALBOOK_CACHE", _SIDE / "cache")
+CACHE.mkdir(parents=True, exist_ok=True)
 
 # ------------------------------------------------------------------ book catalog
 
@@ -322,7 +360,7 @@ def _score(q, r):
 # The library side: the full-text index over the books, and the MusicXML cache
 # that lets the coach read the notes rather than only the words. Both are
 # optional - if they are missing the app still runs, just without notation.
-LIBRARY = BASE / "Library"
+LIBRARY = _data_root("REALBOOK_LIBRARY", BASE / "Library")
 if str(LIBRARY) not in sys.path:
     sys.path.insert(0, str(LIBRARY))
 try:
@@ -342,7 +380,7 @@ try:
 except Exception:
     fing = None
 
-EX_BASE = BASE / "Exercises"
+EX_BASE = _data_root("REALBOOK_EXERCISES", BASE / "Exercises")
 
 EXERCISE_CATEGORIES = [
     ("tone",      "Tone & long tones", "Air, sound, embouchure, overtones"),
@@ -1312,6 +1350,497 @@ def _plan_steps(root, minor, songs, scales, sections, pages):
     return steps
 
 
+# ------------------------------------------------------ changes & transpose
+#
+# The machine read gives one page's chords as symbols - "E-7", "DMA7", "B7b9" -
+# written in the key the book is printed in. To play the tune in another key
+# only the ROOT of each symbol has to move: the quality the player reads is the
+# book's own and is carried through untouched.
+#
+# The new root is spelled by INTERVAL - the letter advances by the interval's
+# diatonic steps, then the accidental is adjusted to land on the right pitch
+# class - which is what makes E flat up a fourth come out A flat rather than
+# G#. Choosing an accidental modulo 12 is exactly what produces the A#/E#
+# mis-spellings players complain about, so it is not done here.
+
+_CHORD_ROOT = re.compile(r"^([A-G])([#b\u266f\u266d]{0,2})")
+
+# The spellings a musician would write for each of the 12 pitch classes, and
+# the fallback a transposed root drops back to when spelling it by interval
+# would need more than a double accidental.
+_CONCERT_MAJOR = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+_CONCERT_MINOR = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B"]
+
+
+def _acc_mag(a):
+    """The root's accidental, from the glyphs after the letter.
+
+    A two-glyph group is a real double accidental only when both glyphs point
+    the same way ('##', 'b\u266d'). A MIXED pair ('#b') is never a root
+    spelling - the second glyph begins the chord extension, so F#b9 is F sharp
+    with a flat ninth and F#bass is F sharp over a bass note. Reading that
+    second glyph as part of the root would move the whole chord a semitone, and
+    both tokens really occur in the library.
+    """
+    if not a:
+        return 0
+    d = 1 if a[0] in "#\u266f" else -1
+    if len(a) > 1:
+        second = 1 if a[1] in "#\u266f" else -1
+        if second == d:
+            return d * 2
+    return d
+
+
+def _acc_str(d):
+    """Accidentals for a signed count: 1 -> '#', -2 -> 'bb'.
+
+    A lookup table is not used here on purpose: `.get(d, "")` would silently
+    drop anything past a double accidental and quietly change the pitch of the
+    chord, which is the one thing this function must never do.
+    """
+    return ("#" * d) if d > 0 else ("b" * -d)
+
+# Written pitch is what the player reads. An Eb alto or baritone sax sounds a
+# major sixth below what is written, so that part is the concert key up a major
+# sixth; a Bb part is up a major second. Bass clef reads at concert pitch.
+_INSTRUMENT_INTERVAL = {
+    "C": (0, 0), "BassClef": (0, 0),
+    "Bb": (1, 2),     # up a major 2nd
+    "Eb": (5, 9),     # up a major 6th
+    "F": (4, 7),      # up a perfect 5th
+}
+
+
+def _split_root(root):
+    """'Eb' -> ('E', -1); 'F#' -> ('F', 1); '' -> (None, 0)."""
+    if not root:
+        return None, 0
+    a = root[1:2]
+    return root[0], (1 if a == "#" else -1 if a == "b" else 0)
+
+
+def _tone(letter, alter):
+    """Pitch class 0-11 of a letter plus an accidental."""
+    return (_NAT[letter] + alter) % 12
+
+
+def _parse_chord(tok):
+    """('E', -1, '-7') for 'E-7'; ('G', 0, '7') for '(G7)'. None if no root."""
+    t = (tok or "").strip()
+    if not t:
+        return None
+    if t.startswith("(") and t.endswith(")"):
+        t = t[1:-1].strip()
+    m = _CHORD_ROOT.match(t)
+    if not m:
+        return None
+    return m.group(1), _acc_mag(m.group(2)), t[m.end():]
+
+
+def _shift_root(letter, alter, steps, semis):
+    """Move a root by an interval, spelled by the interval, not modulo 12."""
+    L = _LETTERS[(_LETTERS.index(letter) + steps) % 7]
+    d = (_tone(letter, alter) + semis - _NAT[L]) % 12
+    if d > 6:
+        d -= 12
+    if abs(d) > 2:
+        # Spelling it by the interval wants a triple accidental, which only
+        # happens for a root the machine read already spelled oddly (a B sharp,
+        # a doubled sharp). Give the same pitch in its ordinary spelling rather
+        # than a chord nobody can read.
+        return _CONCERT_MAJOR[(_tone(letter, alter) + semis) % 12]
+    return L + _acc_str(d)
+
+
+def _shift_symbol(tok, steps, semis):
+    """One chord symbol into another key. The suffix passes through verbatim;
+    a slash bass note moves with the root."""
+    pr = _parse_chord(tok)
+    if pr is None:
+        return tok
+    letter, alter, suf = pr
+    out = _shift_root(letter, alter, steps, semis)
+    if "/" in suf:
+        head, _, bass = suf.rpartition("/")
+        pb = _parse_chord(bass)
+        if pb:
+            return out + head + "/" + _shift_root(pb[0], pb[1], steps, semis) + pb[2]
+    return out + suf
+
+
+def _key_interval(root_from, root_to):
+    """Diatonic steps + semitones from one key root to another, taken from the
+    letter names so the result is the interval a musician would name."""
+    lf, af = _split_root(root_from)
+    lt, at = _split_root(root_to)
+    steps = (_LETTERS.index(lt) - _LETTERS.index(lf)) % 7
+    semis = (_tone(lt, at) - _tone(lf, af)) % 12
+    if semis > 6:
+        semis -= 12
+    return steps, semis
+
+
+# The vision read is noisy about keys the same way it is about chords: a tune
+# comes back "in D#" when it is plainly in Eb, or "Gb" when it is F#. Those
+# spellings matter, because an interval measured between two odd spellings
+# forces every chord into the same letter (D# to Db is a same-letter move, so a
+# C chord comes out Cbb). Snapping both keys to the spelling a musician would
+# write keeps the intervals ordinary and the chord spellings readable. The
+# spellings themselves live at the top of this section (_CONCERT_MAJOR).
+
+def _canonical_key(root, minor):
+    """'D#' -> 'Eb'; 'C#' minor stays 'C#'; None stays None."""
+    letter, alter = _split_root(root)
+    if letter is None:
+        return None
+    return (_CONCERT_MINOR if minor else _CONCERT_MAJOR)[_tone(letter, alter)]
+
+
+def _written_interval(canon_from, canon_inst):
+    """Steps and semitones from the book's key to the key the player reads."""
+    if not canon_from or not canon_inst:
+        return 0, 0
+    return _key_interval(canon_from, canon_inst)
+
+
+_MAJOR_SCALE = (0, 2, 4, 5, 7, 9, 11)
+_MINOR_SCALE = (0, 2, 3, 5, 7, 8, 10)
+
+
+def _is_dominant(suf):
+    """Is this chord suffix a dominant seventh (V7), not a major or minor 7?"""
+    if "7" not in suf:
+        return False
+    s = suf.lower()
+    return not any(t in s for t in ("maj", "ma7", "m7", "mi7", "-7"))
+
+
+def _detect_key(chords):
+    """The key these chords are most likely written in, as (root, minor).
+
+    The key the vision read reports cannot be trusted - it called the E flat
+    book's Autumn in New York "E flat" when the page is plainly in D - so the
+    key is worked out from the chords. Each root is weighed against all 24 keys
+    by how much of the page that key explains: a root inside the key's scale
+    counts, a root outside counts against, and two things a standard does that
+    straying roots cannot fake decide it - a dominant seventh landing on the
+    key's own tonic (the V7 - I cadence that ends most phrases) counts a lot,
+    and a page whose last chord IS the tonic counts a lot again, because that is
+    how a standard signs off. The minor form is marked down so a major key wins
+    a dead heat with its relative minor. It is a reading, not a fact, and the
+    screen says so.
+    """
+    roots = []
+    for tok in chords:
+        pr = _parse_chord(tok)
+        if pr is not None:
+            roots.append((_tone(pr[0], pr[1]), pr[2]))
+    if not roots:
+        return None, False
+
+    counts = {}
+    for pc, _suf in roots:
+        counts[pc] = counts.get(pc, 0) + 1
+    first = roots[0][0]
+    last = roots[-1][0]
+
+    def _is_minor_q(suf):
+        s = suf.lower()
+        return s.startswith("-") or s.startswith("mi") or (s.startswith("m") and not s.startswith("ma"))
+
+    best = None
+    for tonic in range(12):
+        tonic_maj = tonic_min = False
+        for pc, suf in roots:
+            if pc == tonic:
+                if _is_minor_q(suf):
+                    tonic_min = True
+                else:
+                    tonic_maj = True
+        for minor in (False, True):
+            scale = {(tonic + s) % 12 for s in (_MINOR_SCALE if minor else _MAJOR_SCALE)}
+            # Membership is only a mild vote. Borrowed chords (a bVII7, a bIII7,
+            # the bVI) are ordinary in jazz, so counting them hard is exactly what
+            # makes a tune that ends G7-C6 read as C minor. The tonality signals
+            # below are what a player would actually go by, and they outweigh it.
+            score = sum(n * (1 if pc in scale else -1) for pc, n in counts.items())
+            for (pc, suf), (npc, _s) in zip(roots, roots[1:]):
+                if npc == tonic and (pc - npc) % 12 == 7 and _is_dominant(suf):
+                    score += 10          # a dominant resolving to the tonic
+            if last == tonic:
+                score += 8
+            if first == tonic:
+                score += 4
+            elif first == (tonic + 2) % 12:
+                score += 2               # a tune that opens on its own ii
+            if tonic_maj and not tonic_min:
+                score += 10 if not minor else -10
+            if tonic_min and not tonic_maj:
+                score += 10 if minor else -10
+            if minor:
+                score -= 1               # let the relative major win a dead heat
+            if best is None or score > best[0]:
+                best = (score, _CONCERT_MINOR[tonic] if minor else _CONCERT_MAJOR[tonic], minor)
+    return best[1], best[2]
+
+
+def _changes_move(src_written, key, minor, instrument):
+    """How one page's chords move, as (steps, semis, key_to, written_key).
+
+    The reader transcribed the E FLAT book, so `src_written` is the written key
+    of the E flat part, not a concert key. With no `key` asked for, the chords
+    move by the difference between the player's instrument and the E flat part -
+    an E flat player reads their own chart unchanged, a concert reader (C or bass
+    clef) reads it down a major sixth, a B flat player down a fifth. When `key`
+    names the concert key to play the tune in, the player's part is that key plus
+    their instrument's interval. Either way the move is measured once, from the
+    source key to the key the player reads; adding two step/semitone pairs
+    instead carries the octave along and spells ordinary chords with things like
+    F###, which is why it is not done here.
+    """
+    mode = " minor" if minor else " major"
+    eb_steps, eb_semis = _INSTRUMENT_INTERVAL["Eb"]
+    isteps, isemis = _INSTRUMENT_INTERVAL[instrument]
+
+    def moved(canon, steps, semis):
+        if not canon:
+            return None
+        lr, ar = _split_root(canon)
+        return _shift_root(lr, ar, steps, semis)
+
+    root_req, _r = _key_root(key) if key else (None, False)
+    if root_req:
+        # The player named the concert key they want to play the tune in.
+        concert = _canonical_key(root_req, minor)
+        written = moved(concert, isteps, isemis)
+    else:
+        # No request: the source is the E flat part, so the concert key is it
+        # back down a major sixth and the player's part is their own interval
+        # from that source (an E flat part is the source unchanged).
+        concert = moved(src_written, -eb_steps, -eb_semis)
+        written = moved(src_written, isteps - eb_steps, isemis - eb_semis)
+
+    steps, semis = _written_interval(src_written, written)
+    key_to = (concert + mode) if concert else None
+    written_key = (written + mode) if written else None
+    return steps, semis, key_to, written_key
+
+
+_EB_BY_TITLE = {}        # book -> {normalised title: [eb pdf page, ...]}
+
+
+def _title_key(s):
+    """A title reduced to what survives OCR noise: its letters and digits."""
+    return re.sub(r"[^A-Z0-9]", "", (s or "").upper())
+
+
+def _eb_index(book):
+    """Which E flat pdf page each tune sits on, for one book.
+
+    The chord read covers the E FLAT edition, so a page number from another
+    instrument's edition names a different tune. The tune is found by name
+    instead. Two title sources are merged: the vision read's own titles (clean,
+    one per page it looked at) and the E flat index (which adds pages the vision
+    read happened to skip). Both are OCR of the same printed book, so they are
+    merged rather than ranked.
+    """
+    if book in _EB_BY_TITLE:
+        return _EB_BY_TITLE[book]
+    idx = {}
+
+    def add(title, pg):
+        k = _title_key(title)
+        if not k or not pg:
+            return
+        pages = idx.setdefault(k, [])
+        if int(pg) not in pages:
+            pages.append(int(pg))
+
+    for pg, rec in (_harmony_book(book) or {}).items():
+        add(rec.get("title"), pg)
+    fp = BASE / "RealBook-Eb" / "final_index.json"
+    if fp.exists():
+        try:
+            for e in json.loads(fp.read_text()):
+                if e.get("book") == book:
+                    add(e.get("title"), e.get("pdf_page"))
+        except Exception:
+            pass
+    _EB_BY_TITLE[book] = idx
+    return idx
+
+
+def _eb_page_for(book, title):
+    """The E flat page a tune sits on, or None when it cannot be settled.
+
+    A wrong page is worse than no page - it would print another tune's chords -
+    so a title must match exactly and must land on exactly one page. A title
+    that matches nothing, or matches more than one page, is refused rather than
+    guessed at.
+    """
+    k = _title_key(title)
+    if not k:
+        return None
+    hits = _eb_index(book).get(k)
+    if hits and len(hits) == 1:
+        return hits[0]
+    return None
+
+
+@app.get("/api/changes/{book}/{page}")
+def api_changes(book: str, page: int, key: str = "", instrument: str = "",
+                src: str = "", title: str = ""):
+    """One page's changes, in the written pitch of an instrument and/or moved
+    into a concert key. The chords the machine read are the E flat book's, so
+    with no instrument they come back as that E flat part; every chord keeps the
+    book's own quality and only the roots move. The read is a machine read and
+    says so, the same as /api/harmony.
+
+    Two things about the source are not trusted, and both are handled here. The
+    page: the read covers the E FLAT edition, so a page number from another
+    instrument names a different tune - `title` finds the tune by name instead,
+    and a title that cannot be settled is refused rather than showing another
+    tune's chords. The key: the vision read's key field is unreliable, so the
+    key is worked out from the chords unless the caller states one with `src`.
+    """
+    inst = instrument or "Eb"
+    if inst not in _INSTRUMENT_INTERVAL:
+        raise HTTPException(400, f"unknown instrument {instrument!r}")
+
+    resolved, matched = page, None
+    if inst != "Eb" and title:
+        ebp = _eb_page_for(book, title)
+        if ebp is None:
+            raise HTTPException(
+                404,
+                f"the chord read is the E flat edition and {title!r} was not "
+                f"matched in it - open the tune in E flat to read its changes",
+            )
+        resolved, matched = ebp, True
+    rec = (_harmony_book(book) or {}).get(str(resolved))
+    if rec is None:
+        raise HTTPException(404, "no changes were read for that page")
+    chords = rec.get("chords") or []
+    # A page the read covered but found no chords on is the same answer as a page
+    # it never covered - there are no changes here - so it refuses the same way
+    # rather than handing back an empty sheet the player cannot act on.
+    if not chords:
+        raise HTTPException(404, "no changes were read for that page")
+
+    # The key the vision read reports is not reliable, so the key is worked out
+    # from the chords themselves unless the caller states it. Everything here is
+    # written pitch, exactly as the machine read transcribed it.
+    det_root, det_minor = _detect_key(chords)
+    if src:
+        src_root, src_minor = _parse_key(src)
+    else:
+        src_root, src_minor = det_root, det_minor
+    if src_root is None:
+        src_root, src_minor = _parse_key(rec.get("key"))
+    src_written = _canonical_key(src_root, src_minor)
+
+    steps, semis, key_to, written_key = _changes_move(src_written, key, src_minor, inst)
+    out = [_shift_symbol(c, steps, semis) for c in chords]
+    return {
+        "book": book, "page": page, "page_read": resolved,
+        "title_matched": matched, "ok": rec.get("ok"),
+        "title": rec.get("title"), "composer": rec.get("composer"),
+        "key_from": rec.get("key"), "key_read": rec.get("key"),
+        "key_detected": (src_written + (" minor" if src_minor else " major")) if src_written else None,
+        "key_src": (src_written + (" minor" if src_minor else " major")) if src_written else None,
+        "detected": not src,
+        "key_to": key_to, "written_key": written_key,
+        "instrument": instrument or None, "moved": bool(steps or semis),
+        "handwritten": rec.get("handwritten"),
+        "chords": out, "chord_line": " | ".join(out),
+        "unclear": rec.get("unclear", 0), "notes": rec.get("notes"),
+        "source": rec.get("source", "openai vision - machine read, check the chart"),
+    }
+
+
+# -------------------------------------------------------------------- audio
+#
+# The app ships no recordings - the player brings their own file. It is stored
+# beside the app as `audio/<tune>.<ext>`, so one tune always resolves to the
+# same recording, and a second upload of that tune replaces the first. It is
+# served back with byte ranges so the player can seek and loop inside it, which
+# is exactly what an <audio> element needs to scrub.
+
+_AUDIO = _data_root("REALBOOK_AUDIO", _SIDE / "audio")
+_AUDIO.mkdir(exist_ok=True)
+MAX_AUDIO = 200 * 1024 * 1024
+_TUNE_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+
+
+def _tune_key(tune):
+    """A tune key becomes a filename, so it is checked and never trusted."""
+    t = (tune or "").strip()
+    if not _TUNE_KEY.match(t) or ".." in t:
+        raise HTTPException(400, "bad tune key")
+    return t
+
+
+def _audio_file(tune):
+    hits = [p for p in sorted(_AUDIO.glob(tune + ".*")) if p.is_file()]
+    return hits[0] if hits else None
+
+
+@app.get("/api/audio/{tune}")
+def api_audio(tune: str):
+    """Whether this tune has a recording, and what it is."""
+    tune = _tune_key(tune)
+    p = _audio_file(tune)
+    if p is None:
+        return {"tune": tune, "present": False}
+    st = p.stat()
+    return {"tune": tune, "present": True, "name": p.name, "ext": p.suffix.lower(),
+            "bytes": st.st_size, "uploaded": int(st.st_mtime),
+            "url": f"/api/audio/{tune}/file"}
+
+
+@app.post("/api/audio/{tune}")
+async def api_audio_upload(tune: str, request: Request):
+    """Store the player's recording for one tune. The body is the file itself
+    and its name rides in X-File-Name, so the extension can be kept."""
+    tune = _tune_key(tune)
+    body = await request.body()
+    if not body:
+        raise HTTPException(400, "empty upload")
+    if len(body) > MAX_AUDIO:
+        raise HTTPException(413, "recording is larger than 200 MB")
+    ext = re.sub(r"[^a-z0-9.]", "", Path(request.headers.get("x-file-name") or "").suffix.lower())[:8]
+    if not ext.startswith("."):
+        ext = ".bin"
+    for old in _AUDIO.glob(tune + ".*"):
+        old.unlink(missing_ok=True)
+    dest = _AUDIO / (tune + ext)
+    dest.write_bytes(body)
+    return {"tune": tune, "present": True, "name": dest.name, "bytes": len(body),
+            "url": f"/api/audio/{tune}/file"}
+
+
+@app.get("/api/audio/{tune}/file")
+def api_audio_file(tune: str):
+    """The recording itself. FileResponse answers Range requests, so the player
+    can seek and the browser can stream rather than download."""
+    tune = _tune_key(tune)
+    p = _audio_file(tune)
+    if p is None:
+        raise HTTPException(404, "no recording for that tune")
+    return FileResponse(p)
+
+
+@app.delete("/api/audio/{tune}")
+def api_audio_delete(tune: str):
+    """Forget a tune's recording."""
+    tune = _tune_key(tune)
+    hits = [p for p in _AUDIO.glob(tune + ".*") if p.is_file()]
+    for p in hits:
+        p.unlink(missing_ok=True)
+    return {"tune": tune, "present": False, "removed": len(hits)}
+
+
 @app.get("/api/plan")
 def api_plan(topic: str = "", key: str = "", level: str = "", instrument: str = ""):
     """One lesson plan: the key, the songs that use it, the scales to know, and
@@ -2242,9 +2771,223 @@ COACH_TOOLS = [
             "description": "Switch the main tab on the user's screen.",
             "parameters": {
                 "type": "object",
-                "properties": {"tab": {"type": "string", "enum": ["search", "jam", "coach"]}},
+                "properties": {"tab": {"type": "string", "enum": ["search", "jam", "coach", "tools"]}},
                 "required": ["tab"],
             },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "play_tune",
+            "description": "Play the player's own recording of a tune, following it on screen. The "
+                           "app ships no audio: a recording has to have been added first, and if "
+                           "there is none this says so rather than pretending. Use it when the "
+                           "user says 'play it', 'let me hear it' or 'run it'.",
+            "parameters": {
+                "type": "object",
+                "properties": {"q": {"type": "string", "description": "optional tune title; omit to play the tune already open"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "stop_playback",
+            "description": "Stop the recording, or pause it.",
+            "parameters": {
+                "type": "object",
+                "properties": {"action": {"type": "string", "enum": ["stop", "pause"]}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_speed",
+            "description": "Change how fast the recording plays WITHOUT changing the pitch, so a "
+                           "fast head can be worked up to. 1 is the record's own speed; 0.5 is "
+                           "half speed. Use for 'slow it down', 'take it slower', 'speed it up'.",
+            "parameters": {
+                "type": "object",
+                "properties": {"speed": {"type": "number", "description": "0.25 to 2; 1 is normal"}},
+                "required": ["speed"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_loop",
+            "description": "Loop a section of the recording. Give it either in whole BARS (from/to, "
+                           "the way a player speaks - 'loop the bridge', 'bars 3 to 7') or in "
+                           "SECONDS from the start of the audio (a/b). Bars need a bar map on the "
+                           "page; without one, say so and offer map_bars. When following the chart, "
+                           "the looped bars are the ones highlighted.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "a": {"type": "number", "description": "loop start in seconds"},
+                    "b": {"type": "number", "description": "loop end in seconds"},
+                    "from": {"type": "integer", "description": "first bar of the loop (1-based)"},
+                    "to": {"type": "integer", "description": "last bar of the loop; defaults to 'from'"},
+                    "on": {"type": "boolean", "description": "false clears the loop"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "follow_chart",
+            "description": "Turn the chart highlight on or off while the recording plays, so the "
+                           "bars being heard are boxed on the page. Optional and off by default. "
+                           "With no bar map it says so and highlights nothing - never guesses.",
+            "parameters": {
+                "type": "object",
+                "properties": {"on": {"type": "boolean"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "map_bars",
+            "description": "Start making a bar map: the recording plays and the player taps the "
+                           "start of each bar on the page, which is what lets the highlight "
+                           "follow the right page. Only offer this to the user; the taps are theirs.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "transpose_chart",
+            "description": "Move a tune's machine-read changes into another key and show them. Use "
+                           "for 'play it in F', 'put this in a friendlier key'. The printed page "
+                           "itself cannot be re-keyed; this is the chord list beside it.",
+            "parameters": {
+                "type": "object",
+                "properties": {"key": {"type": "string", "description": "concert key, e.g. F, Bb, Eb, F#"}},
+                "required": ["key"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "metronome",
+            "description": "Start, stop or set the built-in metronome (40-240 bpm). Use for "
+                           "'give me a click', 'metronome at 120', 'count me in'.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "on": {"type": "boolean", "description": "start (true) or stop (false)"},
+                    "bpm": {"type": "integer", "description": "40 to 240"},
+                    "beats": {"type": "integer", "description": "beats per bar, 2 to 7"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "tuner",
+            "description": "Start or stop the built-in microphone tuner, which names the note and "
+                           "how many cents off it is. Use for 'am I in tune', 'check my A'.",
+            "parameters": {
+                "type": "object",
+                "properties": {"on": {"type": "boolean"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "log_practice",
+            "description": "Record that the player worked on a tune today, so their practice log and "
+                           "streak stay true. Use when they say they practised, shedded, or worked on a tune.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tune": {"type": "string", "description": "the tune's name; leave out to log the tune that is open"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "practice_log",
+            "description": "Read the player's practice log: how many days in a row they have practised and "
+                           "which tunes they logged most recently. Use for 'how is my streak', 'what have I "
+                           "been practising'.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "what_to_play",
+            "description": "Suggest what to practise today, from the player's own practice log together with "
+                           "the jam-essential standards and the learning path. Every suggestion carries the "
+                           "reason for it. Use for 'what should I play', 'what should I practise today'.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_annotations",
+            "description": "Read what the player has marked on the chart that is open: the bars they have "
+                           "highlighted and the notes they have left. Use when they ask what they marked, "
+                           "or before adding to it.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "note_chart",
+            "description": "Leave a written note on the open chart page for the player to find later. Pass "
+                           "bar to pin it beside a numbered bar when a bar map exists; without a bar it goes "
+                           "near the top of the page. Use when they ask you to remember something about the "
+                           "tune, or to write something on the chart.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "The note itself, in the player's words."},
+                    "bar": {"type": "integer", "description": "Bar number to pin the note to, if known."},
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "highlight_bars",
+            "description": "Highlight a run of bars on the open chart page, the way the player would drag "
+                           "across them. Needs a bar map on the page - if there is none, say so and offer to "
+                           "make one with map_bars. Use when they say to mark, highlight or box some bars.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "from": {"type": "integer", "description": "First bar of the run."},
+                    "to": {"type": "integer", "description": "Last bar of the run; the same as from for one bar."},
+                },
+                "required": ["from"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "clear_annotations",
+            "description": "Remove every highlight and note from the open chart page. Use only when they ask "
+                           "to clear the page, never to tidy up on your own.",
+            "parameters": {"type": "object", "properties": {}},
         },
     },
 ]
@@ -2316,6 +3059,42 @@ HOW YOU WORK
   those notes in the tune. Use the key the chart already shows - do not guess it.
 - Only claim an action succeeded if the tool told you it did. If a tool fails,
   say so plainly.
+
+PLAYING, SLOWING DOWN AND LOOPING — THE PLAYER'S OWN RECORDING
+- The app ships no music. A tune only plays if the player has added their own
+  recording of it; play_tune tells you plainly when there is none, and you must
+  pass that on rather than implying you played something. Adding the file is
+  theirs to do, in the player bar under the chart.
+- play_tune / stop_playback / set_speed / set_loop drive the transport.
+  set_speed changes the tempo WITHOUT moving the pitch, so "slow it down" is
+  safe to promise - say the pitch stays put. set_loop takes whole bars (from/to)
+  when the page has a bar map, which is how a player speaks, and seconds (a/b)
+  otherwise; with no map, say the bars cannot be named yet rather than guessing.
+- follow_chart turns the on-page highlight on, and map_bars is how the player
+  makes the map that lets it follow the right bars; the taps are theirs, so hand
+  it over rather than doing it for them. If they ask to follow the chart and no
+  map exists yet, say there is nothing to highlight yet and offer to start one.
+- transpose_chart moves the machine-read changes into another key. Be precise
+  that this moves the chord list beside the page; the printed page itself is a
+  photo of the book and stays exactly as printed.
+- metronome and tuner are the built-in click and the microphone tuner. Start the
+  metronome for a tempo to shed against, and the tuner when they want to check
+  a note - it names the note and how many cents off it is. While the tuner is
+  listening, remember you still cannot hear them.
+
+MARKING UP THE PAGE
+- read_annotations reads what they have already highlighted and noted on the
+  page that is open. Look before you mark, so you add to their page instead of
+  burying it.
+- highlight_bars boxes a run of bars, the same as they would drag across them.
+  It needs a bar map on that page; with none it refuses, so say there is no map
+  yet and offer map_bars rather than pretending the bars are marked.
+- note_chart leaves a written note on the page for them to find later. With bar
+  it sits beside that bar. Write what they asked you to remember, in their words,
+  and keep it short - it is a note on a chart, not a paragraph.
+- clear_annotations removes every mark on the page. Only ever on their ask.
+- Marks belong to one page of one tune. If they turn the page, the marks they
+  made stay behind on the page they made them on, and that is correct.
 
 HOW YOU TEACH
 - Talk like a musician, not a textbook. One idea at a time.
@@ -2738,6 +3517,42 @@ def api_realtime_session():
         "client_secret": data.get("value"),
         "expires_at": data.get("expires_at"),
     }
+
+
+# ----------------------------------------------------- first-run book import
+#
+# The packaged desktop app ships small and copies the player's books into its
+# own data directory on first run (see importer.py). Progress is per item and
+# resumable, and the import never touches the player's own content - audio,
+# annotations and the practice log live outside the four book items.
+
+BOOK_SRC = os.environ.get("REALBOOK_SOURCE") or None
+BOOK_IMPORT = BookImport(BASE, BOOK_SRC)
+
+# First run: when a source is already known - from the environment on a
+# packaged launch, or from a folder the player chose once before - and the books
+# are not in place yet, begin (or resume) the import straight away. Progress is
+# always readable at /api/import/status, and the first-run screen in the app
+# reports it. When no source is known the import waits to be told one.
+if BOOK_IMPORT.source and BOOK_IMPORT.needs_import():
+    BOOK_IMPORT.start()
+
+
+@app.get("/api/import/status")
+def api_import_status():
+    """How far along the first-run book import is, per item."""
+    return BOOK_IMPORT.status()
+
+
+@app.post("/api/import/start")
+async def api_import_start(request: Request):
+    """Begin or resume the import. Returns at once; poll /api/import/status."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    src = (body or {}).get("source") if isinstance(body, dict) else None
+    return BOOK_IMPORT.start(src)
 
 
 @app.get("/", response_class=HTMLResponse)

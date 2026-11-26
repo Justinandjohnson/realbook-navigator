@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept B v5, Night Horn (saxophone, refined)</title>
+  <g fill="#000">
+    <path d="M96 66 C104 94 104 122 104 150 A46 46 0 0 0 196 150 V108"
+          fill="none" stroke="#000" stroke-width="36" stroke-linecap="round"/>
+    <path d="M178 122 C170 92 158 62 154 44 H244 C240 62 228 92 220 122 Z"/>
+    <path fill-rule="evenodd"
+          d="M196 28 A46 16 0 1 0 196 60 A46 16 0 1 0 196 28 Z
+             M196 37 A28 8 0 1 1 196 51 A28 8 0 1 1 196 37 Z"/>
+    <circle cx="80" cy="104" r="11"/>
+    <circle cx="76" cy="140" r="11"/>
+    <circle cx="84" cy="176" r="11"/>
+  </g>
+</svg>

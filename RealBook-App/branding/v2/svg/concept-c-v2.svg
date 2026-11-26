@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept C v2, Bell Note (study, strokes not yet baked)</title>
+  <g fill="#000">
+    <path d="M56 162 L56 238 L152 214 L152 186 Z"/>
+    <rect x="42" y="154" width="18" height="92" rx="9"/>
+    <rect x="146" y="44" width="26" height="170"/>
+    <path d="M159 44 A64 64 0 0 1 233 142" fill="none" stroke="#000" stroke-width="26" stroke-linecap="round"/>
+  </g>
+</svg>

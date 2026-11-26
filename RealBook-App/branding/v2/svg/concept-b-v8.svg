@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">RealBook Navigator — concept B v8, Night Horn (bold bell mouth)</title>
+  <g fill="#000">
+    <path d="M104 84 C112 108 112 128 112 148 A38 38 0 0 0 188 148 V116"
+          fill="none" stroke="#000" stroke-width="28" stroke-linecap="round"/>
+    <path d="M172 124 C168 98 158 64 154 46 H242 C238 66 226 98 218 124 Z"/>
+    <path fill-rule="evenodd"
+          d="M140 26 H246 A12 12 0 0 1 246 50 H140 A12 12 0 0 1 140 26 Z
+             M192 32 A34 6 0 1 1 192 44 A34 6 0 1 1 192 32 Z"/>
+    <circle cx="84" cy="118" r="11"/>
+    <circle cx="80" cy="150" r="11"/>
+  </g>
+</svg>

@@ -6,6 +6,12 @@
 <meta name="theme-color" content="#08090d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RealBook">
+<link rel="apple-touch-icon" href="/static/branding/apple-touch-icon.png">
+<link rel="icon" href="/static/branding/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/branding/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="64x64" href="/static/branding/logo-64.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
 <title>RealBook Navigator</title>
 <style>
 /* ============================================================
@@ -120,10 +126,11 @@ button{font:inherit; cursor:pointer; color:inherit; border:none; background:none
 .brand{display:flex; align-items:center; gap:11px}
 .mark{
   width:40px; height:40px; border-radius:13px; flex:none; display:grid; place-items:center;
-  background:linear-gradient(150deg, var(--amber), var(--amber-deep));
-  box-shadow:0 1px 0 rgba(255,255,255,.6) inset, 0 6px 18px rgba(217,155,69,.42);
+  overflow:hidden; background:#0b1220;
+  box-shadow:0 1px 0 rgba(255,255,255,.25) inset, 0 6px 18px rgba(0,0,0,.4);
   font-size:20px; line-height:1;
 }
+.mark img{width:100%; height:100%; object-fit:cover; display:block}
 h1{
   margin:0; font-family:var(--font-round); font-size:20px; font-weight:750; letter-spacing:-.02em;
 }
@@ -136,25 +143,31 @@ h1 span{
 
 /* ---------- segmented control ---------- */
 .seg{
-  position:relative; display:grid; grid-template-columns:1fr 1fr 1fr; gap:2px;
+  position:relative; display:grid; grid-template-columns:repeat(4, 1fr); gap:2px;
   padding:3px; border-radius:999px; margin:0 0 18px;
   background:var(--glass-bg); -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur);
   border:1px solid var(--glass-line);
   box-shadow:0 1px 0 var(--glass-hi) inset, var(--glass-shadow);
 }
 .seg-ind{
-  position:absolute; top:3px; bottom:3px; left:3px; width:calc(33.333% - 3px); border-radius:999px;
+  position:absolute; top:3px; bottom:3px; left:3px; width:calc(25% - 3px); border-radius:999px;
   background:var(--glass-bg-strong);
   box-shadow:0 1px 0 var(--glass-hi) inset, 0 4px 12px rgba(0,0,0,.3);
   transition:transform .38s cubic-bezier(.34,1.56,.5,1);
 }
 .seg[data-i="1"] .seg-ind{transform:translateX(calc(100% + 2px))}
 .seg[data-i="2"] .seg-ind{transform:translateX(calc(200% + 4px))}
+.seg[data-i="3"] .seg-ind{transform:translateX(calc(300% + 6px))}
 .tab{
   position:relative; z-index:1; padding:10px 8px; border-radius:999px; font-size:14.5px;
   font-weight:560; color:var(--dim); transition:color .25s ease; min-height:42px;
 }
 .tab.on{color:var(--tx); font-weight:700}
+/* Four tabs have to fit a 360px phone; the words wrap to two lines instead of
+   being clipped, which keeps every label readable. */
+@media (max-width:560px){
+  .tab{font-size:12.5px; padding:9px 3px; line-height:1.2}
+}
 
 /* ---------- search ---------- */
 .searchbar{display:flex; gap:10px; margin-bottom:14px}
@@ -293,16 +306,106 @@ input[type=search]::placeholder{color:var(--dim)}
   font:600 13.5px var(--font-round); cursor:pointer}
 .side .pick:active{transform:scale(.98)}
 @media (max-width:860px){
-  .sheet.split .panes{flex-direction:column}
-  .side{width:auto; max-width:none; max-height:46%; border-left:0; border-top:1px solid var(--glass-line)}
+  /* The reference panel slides UP over the chart instead of squeezing it, so
+     the notes stay full size and the panel only covers them when you ask. */
+  .panes{position:relative}
+  .side{
+    position:absolute; left:0; right:0; bottom:0; top:auto; z-index:6;
+    width:auto; max-width:none; max-height:68%;
+    border-left:0; border-top:1px solid var(--glass-line);
+    border-radius:20px 20px 0 0;
+    background:var(--glass-bg-strong);
+    -webkit-backdrop-filter:blur(34px) saturate(160%);
+    backdrop-filter:blur(34px) saturate(160%);
+    box-shadow:0 -16px 48px rgba(0,0,0,.55);
+    padding:14px 14px calc(22px + env(safe-area-inset-bottom));
+  }
 }
 /* The whole page, in view: fit to the height left between the header and the
    talk dock rather than filling the width and scrolling off the bottom. */
 .sheet .body img{
-  width:auto; max-width:100%; max-height:calc(100vh - 176px); height:auto; display:block;
+  width:auto; max-width:100%; max-height:calc(100dvh - 176px); height:auto; display:block;
   border-radius:var(--r-sm); background:#fff;
   box-shadow:0 1px 0 rgba(255,255,255,.5) inset, 0 14px 40px rgba(0,0,0,.45);
   animation:rise .45s cubic-bezier(.22,1,.36,1) both;
+}
+/* The chart sits in a shrink-wrap box so a highlight can be drawn over the
+   printed bars in the image's own coordinates, which means it follows every
+   zoom without any maths of its own. */
+.chartwrap{position:relative; display:inline-block; max-width:100%; line-height:0}
+.syncbox{
+  position:absolute; display:none; z-index:3; pointer-events:none; border-radius:5px;
+  background:rgba(240,184,102,.20);
+  box-shadow:0 0 0 1.5px rgba(240,184,102,.9) inset;
+  transition:left .05s linear, top .05s linear;
+}
+.mapping .chartwrap{cursor:crosshair}
+.mapping .chartwrap::after{
+  content:''; position:absolute; inset:0; z-index:4; pointer-events:none;
+  box-shadow:0 0 0 2px var(--amber) inset;
+}
+/* The annotation layer sits in the same coordinates as the sync box, so a
+   highlight drawn here follows the page through zoom for free. */
+.annlayer{position:absolute; inset:0; z-index:5; pointer-events:none; line-height:0}
+.annlayer .annband{
+  position:absolute; border-radius:5px;
+  background:rgba(111,208,140,.22);
+  box-shadow:0 0 0 1.5px rgba(111,208,140,.85) inset;
+}
+.annlayer .annband.live{background:rgba(111,208,140,.30); box-shadow:0 0 0 1.5px rgba(111,208,140,1) inset}
+.annlayer .annx{
+  position:absolute; right:-2px; top:-11px; width:22px; height:22px; border:0; border-radius:50%;
+  background:rgba(20,22,28,.92); color:#fff; font:600 12px var(--font-round); line-height:22px;
+  text-align:center; cursor:pointer; display:none; padding:0;
+}
+.annote .annlayer{pointer-events:auto}
+.annote .annlayer .annx{display:block}
+.annote .chartwrap{cursor:crosshair}
+.annote .chartwrap::after{
+  content:''; position:absolute; inset:0; z-index:6; pointer-events:none;
+  box-shadow:0 0 0 2px var(--green, #6fd08c) inset;
+}
+.annlayer .annnote{
+  position:absolute; width:26px; height:26px; margin:-13px 0 0 -13px; border:0; padding:0;
+  pointer-events:auto;   /* the layer around it stays click-through; the pin itself does not */
+  border-radius:50%; background:rgba(240,184,102,.92); color:#20160a;
+  font:600 13px var(--font-round); line-height:26px; text-align:center; cursor:pointer;
+  box-shadow:0 3px 10px rgba(0,0,0,.4);
+}
+.annlayer .annnote.empty{background:rgba(240,184,102,.5); color:#5b4620}
+.annlayer .annbub{
+  position:absolute; z-index:9; max-width:min(70vw, 260px); line-height:1.4;
+  pointer-events:auto;
+  padding:9px 11px; border-radius:12px; background:var(--glass-bg-strong);
+  -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur);
+  border:1px solid var(--glass-line); color:var(--tx); font:500 13px var(--font-round);
+  box-shadow:0 12px 32px rgba(0,0,0,.5); white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.annlayer .annbub b{display:block; font-weight:640; color:var(--amber); margin-bottom:4px; font-size:11.5px; letter-spacing:.04em; text-transform:uppercase}
+.annlayer .annbub textarea{
+  width:min(62vw, 230px); min-height:64px; resize:vertical; box-sizing:border-box;
+  border-radius:9px; border:1px solid var(--glass-line); background:rgba(0,0,0,.28);
+  color:var(--tx); font:500 13px var(--font-round); padding:8px 9px;
+}
+.annlayer .annbub .annrow{display:flex; gap:8px; margin-top:8px; flex-wrap:wrap}
+.annlayer .annbub button{
+  border:1px solid var(--glass-line); border-radius:10px; padding:8px 12px;
+  background:var(--glass-bg-strong); color:var(--tx); font:600 12.5px var(--font-round); cursor:pointer;
+}
+.annlayer .annbub button.go{background:linear-gradient(150deg,var(--amber),var(--amber-deep)); color:#20160a; border-color:transparent}
+.annbar{
+  position:fixed; left:50%; bottom:calc(84px + env(safe-area-inset-bottom)); transform:translateX(-50%);
+  z-index:95; display:flex; align-items:center; gap:10px; max-width:min(94vw, 560px);
+  padding:10px 14px; border-radius:16px; background:var(--glass-bg-strong);
+  -webkit-backdrop-filter:blur(22px) saturate(150%); backdrop-filter:blur(22px) saturate(150%);
+  border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
+  color:var(--tx); font:500 12.5px var(--font-round); line-height:1.35;
+}
+.annbar b{color:var(--green, #6fd08c)}
+.annbar button{
+  flex:none; border:0; border-radius:10px; padding:9px 13px;
+  background:linear-gradient(150deg,var(--amber),var(--amber-deep)); color:#20160a;
+  font:650 12.5px var(--font-round); cursor:pointer;
 }
 .links{
   flex:0 0 auto; max-height:46vh; overflow:auto;
@@ -310,9 +413,21 @@ input[type=search]::placeholder{color:var(--dim)}
   border-top:1px solid var(--glass-line);
   background:var(--glass-bg); -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur);
 }
+/* Nothing to put in the bottom strip (a chart has no exercise links) — do not
+   let its empty padding steal height from the page. */
+.links:empty{display:none}
 /* On a wide screen the changes + practice live in the reference panel, so the
    bottom strip would only steal height from the page. On a phone it stays. */
 @media (min-width:861px){ .sheet.split .links{display:none} }
+/* Phones: keep the header to ONE tight row. The title keeps its space and
+   ellipsises; turning the page (swipe) and zooming (pinch / double-tap) are
+   gestures, so only the three buttons you cannot reach that way stay. */
+@media (max-width:600px){
+  .sheet header{gap:7px; padding-top:calc(var(--pad-t) + 8px); padding-bottom:8px}
+  .sheet .title b{font-size:14.5px}
+  .iconbtn{width:36px; height:36px; border-radius:12px; font-size:14px}
+  #sh-zout, #sh-zin, #sh-prev, #sh-next{display:none}
+}
 #side-extras{margin-top:16px; border-top:1px solid var(--glass-line); padding-top:14px}
 #side-extras a{display:inline-block; padding:9px 14px; margin:0 7px 7px 0; font-size:13.5px; border-radius:999px;
   color:var(--tx); background:var(--glass-bg-strong); border:1px solid var(--glass-line);
@@ -426,6 +541,89 @@ input[type=search]::placeholder{color:var(--dim)}
   box-shadow:0 1px 0 var(--glass-hi) inset, 0 4px 14px rgba(0,0,0,.22);
 }
 .backbtn:active{transform:scale(.95)}
+
+/* ---------- tools: metronome & tuner ---------- */
+.tcard{
+  padding:17px 17px 19px; border-radius:var(--r-lg); color:var(--tx);
+  background:var(--glass-bg); -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur);
+  border:1px solid var(--glass-line);
+  box-shadow:0 1px 0 var(--glass-hi) inset, var(--glass-shadow);
+  margin-bottom:14px;
+}
+.tcard h3{margin:0 0 4px; font-family:var(--font-round); font-size:16px; font-weight:720; letter-spacing:-.01em}
+.tcard p.tip{margin:0 0 14px; color:var(--dim); font-size:12.5px; line-height:1.45}
+.tread{display:flex; align-items:center; gap:12px; margin:2px 0 12px}
+.tread .big{
+  flex:1; font-family:var(--font-round); font-size:44px; font-weight:740; line-height:1;
+  letter-spacing:-.02em; font-variant-numeric:tabular-nums;
+}
+.tread .big u{font-size:13px; font-weight:600; color:var(--dim); text-decoration:none; margin-left:6px}
+.tstep{
+  width:46px; height:46px; border-radius:14px; font-size:20px; color:var(--tx);
+  background:var(--glass-bg-strong); border:1px solid var(--glass-line);
+  box-shadow:0 1px 0 var(--glass-hi) inset, 0 4px 14px rgba(0,0,0,.22);
+}
+.tstep:active{transform:scale(.94)}
+.tslider{width:100%; accent-color:var(--amber); margin:0 0 14px}
+.tbeats{display:flex; gap:9px; align-items:center; margin:0 0 15px; min-height:18px}
+.tbeats i{
+  width:13px; height:13px; border-radius:50%; background:var(--glass-bg-strong);
+  border:1px solid var(--glass-line); transition:transform .09s ease, background .09s ease;
+}
+.tbeats i.first{box-shadow:0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent)}
+.tbeats i.on{background:var(--amber); transform:scale(1.34)}
+.trow{display:flex; gap:9px; flex-wrap:wrap; align-items:center}
+.tbtn{
+  padding:11px 17px; border-radius:14px; font-size:14px; font-weight:600; color:var(--tx);
+  background:var(--glass-bg-strong); border:1px solid var(--glass-line);
+  box-shadow:0 1px 0 var(--glass-hi) inset, 0 4px 14px rgba(0,0,0,.22);
+}
+.tbtn:active{transform:scale(.96)}
+.tbtn.on{
+  background:linear-gradient(150deg, var(--amber), var(--amber-deep)); color:#241605; border-color:transparent;
+  box-shadow:0 1px 0 rgba(255,255,255,.55) inset, 0 6px 16px rgba(217,155,69,.4);
+}
+.tbtn.wide{flex:1; text-align:center}
+.tnum{
+  padding:10px 13px; border-radius:12px; width:88px; color:var(--tx); font:600 15px var(--font-round);
+  background:var(--glass-bg-strong); border:1px solid var(--glass-line);
+}
+.tlab{color:var(--dim); font-size:12.5px}
+.tnote{
+  font-family:var(--font-round); font-size:56px; font-weight:740; line-height:1;
+  letter-spacing:-.03em; margin:2px 0 2px; transition:color .15s ease;
+}
+.tnote.off{color:var(--dim); opacity:.55}
+.tnote.intune{color:#6fd08c}
+.tmeter{
+  position:relative; height:11px; border-radius:6px; margin:12px 0 5px;
+  background:var(--glass-bg-strong); border:1px solid var(--glass-line); overflow:hidden;
+}
+.tmeter .mid{position:absolute; left:50%; top:0; bottom:0; width:1px; background:var(--glass-line)}
+.tmeter .needle{
+  position:absolute; top:-2px; bottom:-2px; width:3px; border-radius:2px; left:50%;
+  background:var(--amber); transform:translateX(-50%); transition:left .1s linear, background .15s ease;
+}
+.tmeter .needle.intune{background:#6fd08c}
+.tcents{display:flex; justify-content:space-between; color:var(--dim); font-size:11.5px; font-variant-numeric:tabular-nums}
+.tunerhint{color:var(--dim); font-size:12.5px; line-height:1.45; margin:13px 0 0; min-height:18px}
+.trefrow{display:flex; align-items:center; gap:9px; margin-top:13px; flex-wrap:wrap}
+.tlist{margin-top:4px}
+.tlist div{
+  display:flex; align-items:baseline; gap:10px; padding:9px 0;
+  border-bottom:1px solid var(--glass-line);
+}
+.tlist div:last-child{border-bottom:0}
+.tlist b{font-weight:600; font-size:14px; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.tlist i{font-style:normal; color:var(--dim); font-size:12px; flex:none}
+.tempty{color:var(--dim); font-size:12.5px; padding:9px 0}
+.tsug{margin-top:12px}
+.tsug div{
+  padding:11px 13px; margin-bottom:8px; border-radius:var(--r-sm);
+  background:var(--glass-bg-strong); border:1px solid var(--glass-line);
+}
+.tsug b{display:block; font-weight:640; font-size:14px; margin-bottom:3px}
+.tsug span{display:block; color:var(--dim); font-size:12.5px; line-height:1.45}
 .picklabel{margin:0 0 9px; font-size:10.5px; letter-spacing:.15em; text-transform:uppercase; color:var(--dim); opacity:.85}
 .pickrow{display:flex; flex-wrap:wrap; gap:7px; margin-bottom:17px}
 .pick{
@@ -493,7 +691,7 @@ input[type=search]::placeholder{color:var(--dim)}
 .sectionlabel{margin:14px 0 8px; font-size:10.5px; letter-spacing:.15em; text-transform:uppercase; color:var(--dim); opacity:.85}
 
 /* ---------- voice dock (push-to-talk, layer 1) ---------- */
-.wrap{padding-bottom:124px}
+.wrap{padding-bottom:calc(124px + env(safe-area-inset-bottom))}
 .vdock{position:fixed; left:0; right:0; bottom:0; z-index:80; display:flex; flex-direction:column;
   align-items:center; gap:7px; padding:10px 12px calc(14px + env(safe-area-inset-bottom));
   pointer-events:none; transition:opacity .25s, transform .25s}
@@ -514,6 +712,14 @@ input[type=search]::placeholder{color:var(--dim)}
 .vnote{pointer-events:auto; font-size:11.5px; line-height:1.45; color:var(--dim);
   text-align:center; max-width:440px; padding:0 6px; min-height:0}
 .vnote b{color:var(--tx); font-weight:600}
+#toast{position:fixed; left:50%; bottom:calc(96px + env(safe-area-inset-bottom));
+  transform:translate(-50%, 8px); z-index:120; max-width:min(88vw, 440px);
+  padding:11px 15px; border-radius:14px; background:var(--glass-bg-strong);
+  -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur);
+  border:1px solid var(--glass-line); box-shadow:0 14px 38px rgba(0,0,0,.5);
+  color:var(--tx); font:500 13.5px var(--font-round); text-align:center;
+  opacity:0; pointer-events:none; transition:opacity .18s ease, transform .18s ease}
+#toast.on{opacity:1; transform:translate(-50%, 0)}
 @media (prefers-reduced-motion: reduce){ .vdock{transition:none} .vtalk{transition:none} }
   .exlist{display:block}
   .exrow{display:block;width:100%;text-align:left;margin:8px 0;padding:12px 14px;
@@ -526,7 +732,7 @@ input[type=search]::placeholder{color:var(--dim)}
   .exnote{font-size:13px;color:var(--dim);line-height:1.5}
   .whoq{width:100%;padding:12px 14px;margin:2px 0 10px;border-radius:14px;
     border:1px solid var(--glass-line);background:var(--glass-bg-strong);color:var(--tx);
-    font:500 15px var(--font-round);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+    font:500 16px var(--font-round);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
   .whocard{display:block;width:100%;text-align:left;margin:8px 0;padding:12px 14px;
     border-radius:14px;border:1px solid var(--glass-line);background:var(--glass-bg-strong);
     color:var(--tx);cursor:pointer;transition:transform .18s cubic-bezier(.34,1.56,.5,1)}
@@ -536,6 +742,69 @@ input[type=search]::placeholder{color:var(--dim)}
   .whocard .exnote{display:block;font-size:12.5px;color:var(--dim);margin-top:7px;line-height:1.45}
 .chnote{margin:0 0 8px; font:600 13.5px var(--font-round); line-height:1.65; color:var(--tx)}
 .hidden{display:none !important}
+
+/* ---- the changes panel's own controls: move the tune to another key ---- */
+.txrow{display:flex; gap:7px; align-items:center; flex-wrap:wrap; margin:2px 0 9px}
+.txrow select{border:1px solid var(--glass-line); background:var(--glass-bg-strong);
+  color:var(--tx); border-radius:10px; padding:8px 9px; font:600 13px var(--font-round)}
+.txrow button{border:1px solid var(--glass-line); background:var(--glass-bg-strong);
+  color:var(--tx); border-radius:10px; padding:8px 10px; font:600 12.5px var(--font-round); cursor:pointer}
+.txrow button:active{transform:scale(.96)}
+.txrow .lbl{font:600 11px var(--font-round); color:var(--dim); text-transform:uppercase; letter-spacing:.08em}
+
+/* ---- the player bar along the bottom of a chart: the player's own recording ---- */
+.ply{display:none; align-items:center; gap:9px; flex-wrap:wrap;
+  padding:9px calc(var(--pad-r) + 12px) calc(9px + env(safe-area-inset-bottom)) calc(var(--pad-l) + 12px);
+  border-top:1px solid var(--glass-line); background:var(--glass-bg-strong);
+  -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur)}
+.sheet.can-play .ply{display:flex}
+.ply button{border:1px solid var(--glass-line); background:var(--glass-bg); color:var(--tx);
+  border-radius:11px; padding:8px 11px; font:600 13px var(--font-round); cursor:pointer;
+  -webkit-tap-highlight-color:transparent; touch-action:manipulation}
+.ply button:active{transform:scale(.95)}
+.ply button:disabled{opacity:.4; cursor:default}
+.ply .pp{min-width:48px; text-align:center; font-size:16px; padding:8px 6px}
+.ply .pp.on{background:linear-gradient(150deg,var(--amber),var(--amber-deep)); color:#241703; border-color:transparent}
+.ply .ab.on{background:rgba(111,208,140,.22); border-color:#6fd08c; color:#bfeccb}
+/* The player thinks in bars, not seconds, so a time loop can be set and read
+   back as whole bars whenever the page has a bar map. */
+.ply .loopbars{font:600 11.5px var(--font-round); color:#6fd08c; white-space:nowrap}
+.ply .barin{width:76px; padding:7px 8px; border-radius:9px; border:1px solid var(--glass-line);
+  background:rgba(0,0,0,.22); color:var(--tx); font:500 12px var(--font-round)}
+.ply .barin::placeholder{color:var(--dim)}
+.ply .seek{touch-action:none}
+.ply .seek{flex:1 1 130px; min-width:96px; height:24px; position:relative; cursor:pointer}
+.ply .seek .track{position:absolute; top:10px; left:0; right:0; height:4px; border-radius:2px; background:var(--glass-line)}
+.ply .seek .loopband{position:absolute; top:8px; height:8px; border-radius:4px;
+  background:rgba(111,208,140,.28); display:none}
+.ply .seek .fill{position:absolute; top:10px; left:0; height:4px; border-radius:2px;
+  background:linear-gradient(90deg,var(--amber),var(--amber-deep))}
+.ply .seek .mark{position:absolute; top:4px; width:2px; height:16px; border-radius:1px;
+  background:#6fd08c; display:none}
+.ply .tempo{display:flex; align-items:center; gap:6px; font:600 12px var(--font-round); color:var(--dim)}
+.ply .tempo input[type=range]{width:88px; accent-color:var(--amber)}
+.ply .clock{font:600 12px ui-monospace, SFMono-Regular, Menlo, monospace; color:var(--dim); min-width:74px}
+.ply .hint{font-size:12.5px; color:var(--dim); flex:1 1 170px; line-height:1.4}
+.ply .hint b{color:var(--tx); font-weight:600}
+.ply label.file{display:inline-flex}
+.ply input[type=file]{display:none}
+.ply .err{color:#ff9c8a; font-size:12px}
+/* Following the chart: a toggle, and the authoring controls that appear only
+   while a map is being made. */
+.ply .syncrow{display:flex; align-items:center; gap:8px; flex-wrap:wrap; width:100%;
+  padding-top:7px; margin-top:7px; border-top:1px solid var(--glass-line)}
+.ply .syncrow .slab{font-size:12.5px; color:var(--dim)}
+.ply .syncrow b{color:var(--tx); font-weight:600}
+.ply .synctog{background:var(--glass-bg-strong); border:1px solid var(--glass-line); color:var(--dim)}
+.ply .synctog.on{background:linear-gradient(150deg,var(--amber),var(--amber-deep)); color:#1b1206; border-color:transparent}
+.mapbar{position:fixed; left:0; right:0; bottom:0; z-index:90; display:flex; align-items:center;
+  gap:9px; flex-wrap:wrap; padding:11px 14px calc(13px + env(safe-area-inset-bottom));
+  background:linear-gradient(150deg,rgba(240,184,102,.20),rgba(0,0,0,.86));
+  -webkit-backdrop-filter:blur(24px) saturate(150%); backdrop-filter:blur(24px) saturate(150%);
+  border-top:1px solid var(--glass-line)}
+.mapbar .slab{font-size:13px; color:var(--tx); flex:1 1 150px; line-height:1.35}
+.mapbar .slab b{color:var(--amber)}
+.mapbar button{white-space:nowrap}
 
 @media (max-width:520px){
   h1{font-size:19px}
@@ -552,7 +821,7 @@ input[type=search]::placeholder{color:var(--dim)}
 <div class="wrap">
   <div class="topbar">
     <div class="brand">
-      <div class="mark">🎷</div>
+      <div class="mark"><img src="/static/branding/logo-64.png" alt="RealBook Navigator" width="40" height="40"></div>
       <div>
         <h1><b>RealBook</b> <span>Navigator</span></h1>
         <div class="sub" id="stats">loading…</div>
@@ -569,13 +838,14 @@ input[type=search]::placeholder{color:var(--dim)}
     <button class="tab on" data-tab="search">Find a tune</button>
     <button class="tab" data-tab="jam">Jam essentials</button>
     <button class="tab" data-tab="coach">Coach</button>
+    <button class="tab" data-tab="tools">Tools</button>
   </div>
 
   <section id="tab-search">
     <div class="searchbar">
       <label class="searchwrap">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input type="search" id="q" placeholder="Song name…" autocomplete="off" autofocus>
+        <input type="search" id="q" placeholder="Song name…" autocomplete="off" enterkeyhint="search">
       </label>
       <button class="clear" id="clear" aria-label="clear">✕</button>
     </div>
@@ -586,11 +856,13 @@ input[type=search]::placeholder{color:var(--dim)}
   <section id="tab-jam" class="hidden"></section>
 
   <section id="tab-coach" class="hidden"></section>
+  <section id="tab-tools" class="hidden"></section>
 </div>
 
 <div class="sheet" id="sheet">
   <header>
     <div class="title"><b id="sh-title"></b><i id="sh-meta"></i></div>
+    <button class="iconbtn" id="sh-ann" title="annotate" aria-label="annotate">✏️</button>
     <button class="iconbtn" id="sh-side-btn" title="reference panel" aria-label="reference panel">🎼</button>
     <button class="iconbtn" id="sh-zout" title="zoom out" aria-label="zoom out">−</button>
     <button class="iconbtn" id="sh-zin" title="zoom in" aria-label="zoom in">+</button>
@@ -600,12 +872,59 @@ input[type=search]::placeholder{color:var(--dim)}
     <button class="iconbtn" id="sh-close" aria-label="close">✕</button>
   </header>
   <div class="panes">
-    <div class="body"><img id="sh-img" alt="lead sheet"></div>
+    <div class="body"><div class="chartwrap"><img id="sh-img" alt="lead sheet"><div class="syncbox" id="sh-syncbox"></div><div class="annlayer" id="sh-annlayer"></div></div></div>
     <aside class="side" id="sh-side"></aside>
   </div>
+  <div class="ply" id="ply"></div>
   <div class="links" id="sh-links"></div>
 </div>
 
+<!-- First-run book import: shown only when the app's own data folder does not
+     yet hold the books (the packaged app, on its first launch). -->
+<div id="firstrun" hidden>
+  <div class="fr-card">
+    <h2>Bringing your books in</h2>
+    <p class="fr-msg" id="fr-msg">Checking…</p>
+    <div class="fr-src" id="fr-src">
+      <label for="fr-path">Folder that holds RealBook-All, RealBook-Eb, Library and Exercises</label>
+      <input id="fr-path" type="text" spellcheck="false" autocomplete="off" placeholder="/path/to/your/books">
+    </div>
+    <div class="fr-items" id="fr-items"></div>
+    <div class="fr-act">
+      <button class="cta" id="fr-go">Import books</button>
+      <button class="cta fr-ghost" id="fr-skip">Not now</button>
+    </div>
+  </div>
+</div>
+
+<style>
+/* Scoped to the first-run panel so nothing else in the app is affected. */
+#firstrun{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;
+  background:rgba(12,10,8,.72);padding:20px}
+#firstrun[hidden]{display:none}
+.fr-card{width:min(520px,100%);max-height:88vh;overflow:auto;background:#1b1712;
+  color:#f4efe6;border:1px solid #3a3128;border-radius:14px;padding:20px 20px 16px;
+  box-shadow:0 18px 50px rgba(0,0,0,.5);font-size:14px;line-height:1.5}
+.fr-card h2{margin:0 0 6px;font-size:18px}
+.fr-msg{margin:0 0 12px;color:#c8bda8}
+.fr-src{margin:0 0 12px}
+.fr-src[hidden]{display:none}
+.fr-src label{display:block;margin-bottom:5px;color:#c8bda8;font-size:12px}
+#fr-path{width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #3a3128;
+  background:#12100c;color:#f4efe6;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.fr-items{display:flex;flex-direction:column;gap:8px;margin:4px 0 14px}
+.fr-item{font-size:12px}
+.fr-item .fr-top{display:flex;justify-content:space-between;gap:10px;margin-bottom:3px}
+.fr-item .fr-name{font-weight:600}
+.fr-item .fr-note{color:#c8bda8}
+.fr-bar{height:6px;border-radius:4px;background:#2a241d;overflow:hidden}
+.fr-bar > i{display:block;height:100%;background:#d9a441;width:0}
+.fr-act{display:flex;gap:10px}
+.fr-ghost{background:transparent;border:1px solid #3a3128;color:#f4efe6}
+</style>
+
+<!-- idb 8.0.4 (ISC) - the one local store, shared with the desktop webview. -->
+<script src="/static/vendor/idb.js"></script>
 <script>
 const $ = s => document.querySelector(s);
 let BOOKS = [], INSTRUMENTS = [], activeInst = "", activeBook = "", PAGES = {};
@@ -698,9 +1017,30 @@ async function run(){
 
 const esc = s => (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
+// A short-lived message anyone can raise, anywhere in the page. The player bar
+// has its own note line for file trouble, but the practice card and the coach
+// need to say plainly when something could not be done, and they are not inside
+// the player. One element, one timeout, so a second message replaces the first
+// instead of stacking.
+function notice(msg){
+  if (!msg) return;
+  let el = document.getElementById('toast');
+  if (!el){
+    el = document.createElement('div');
+    el.id = 'toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(notice._t);
+  notice._t = setTimeout(() => el.classList.remove('on'), 3200);
+}
+
 // ---------- sheet viewer
 async function openSheet(r){
   cur = { ...r };
+  txKey = '';
+  txSrc = '';
   $('#sheet').classList.add('open');
   document.body.style.overflow = 'hidden';
   await showPage();
@@ -711,6 +1051,8 @@ async function showPage(){
   $('#sh-title').textContent = r.title;
   const img = $('#sh-img');
   img.style.animation = 'none'; void img.offsetWidth; img.style.animation = '';
+  $('#sheet').classList.remove('can-play');
+  if (window.Player) Player.stop();
 
   if (r.ex){
     // A page of a practice book, not a chart.
@@ -741,6 +1083,9 @@ async function showPage(){
   renderSideExtras(r, links);
   renderChanges(r);
   autoKeyDrill(r);
+  $('#sheet').classList.add('can-play');
+  if (window.Player) Player.open(r);
+  if (window.Anno) Anno.open(r);
 }
 
 // The key and its fingers should be there without being asked for: read the key
@@ -772,21 +1117,61 @@ function renderSideExtras(r, links){
 
 // The chord changes, read straight off the chart in the book by a vision model.
 // It is a machine read, so it says so, and it says when a chord was unclear.
+// They come back in the key the printed chart is in, and can be moved to any
+// other key: only the root of a symbol moves, the quality the player reads is
+// the book's own and is carried through untouched.
+const TX_KEYS = ['C','Db','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
+let txKey = '';   // '' = the key the chart is printed in
+let txSrc = '';   // '' = trust the detected source key
+
 async function renderChanges(r){
   const box = $('#sh-changes');
   if (!box || !r || !r.book) return;
   let d;
-  try { d = await api(`/api/harmony/${r.book}/${r.pdf_page}`); }
-  catch (e) { return; }
+  try {
+    const parts = [`instrument=${encodeURIComponent(activeInst)}`];
+    if (txKey) parts.push(`key=${encodeURIComponent(txKey)}`);
+    if (txSrc) parts.push(`src=${encodeURIComponent(txSrc)}`);
+    // The chord read covers the E flat edition, so a page number from another
+    // instrument names a different tune. Hand the title over and let the server
+    // find the tune by name; if it cannot, it says so instead of showing
+    // another tune's chords.
+    const tname = r.tune || r.title;
+    if (activeInst !== 'Eb' && tname) parts.push(`title=${encodeURIComponent(tname)}`);
+    d = await api(`/api/changes/${r.book}/${r.pdf_page}?${parts.join('&')}`);
+  } catch (e) { return; }
+  if (d && d.detail) {
+    box.innerHTML =
+      '<h3>Changes</h3>' +
+      `<p class="exnote">${esc(d.detail)}</p>`;
+    return;
+  }
   if (!d || !d.chords || !d.chords.length) return;
-  const key = d.key ? `<i> · key ${esc(d.key)}</i>` : '';
-  const hand = d.handwritten ? ' <i>· handwritten page</i>' : '';
+
+  const here = d.key_detected || '';
+  const tag = activeInst === 'Eb' ? 'detected' : 'detected · E\u266d read';
+  const srcOpts = [`<option value="">${here ? tag + ': ' + esc(here) : 'as read'}</option>`]
+    .concat(TX_KEYS.map(k =>
+      `<option value="${esc(k)}"${k === txSrc ? ' selected' : ''}>${esc(k)}</option>`)).join('');
+  const dstOpts = [''].concat(TX_KEYS).map(k =>
+    `<option value="${esc(k)}"${k === txKey ? ' selected' : ''}>` +
+    `${k ? esc(k) : 'as written' + (d.written_key ? ' (' + esc(d.written_key) + ')' : '')}</option>`).join('');
   box.innerHTML =
-    '<h3>Changes, read from the page' + key + '</h3>' +
+    '<h3>Changes, read from the page</h3>' +
+    '<div class="txrow"><span class="lbl">Chart in</span>' +
+      `<select id="tx-src">${srcOpts}</select>` +
+      '<span class="lbl">play in</span>' +
+      `<select id="tx-key">${dstOpts}</select></div>` +
     `<p class="chnote">${esc(d.chord_line)}</p>` +
-    `<p class="exnote">Machine-read from the chart${hand}` +
+    `<p class="exnote">Machine-read from the chart${d.handwritten ? ' <i>· handwritten page</i>' : ''}` +
     (d.unclear ? ` · ${d.unclear} unclear` : '') +
-    ' — check the chart before you trust it.</p>';
+    ' — check the chart before you trust it.' +
+    (d.moved && d.key_to ? ` Moved to <b>${esc(d.key_to)}</b>; only the roots moved.` : '') + '</p>';
+
+  const srcSel = box.querySelector('#tx-src');
+  if (srcSel) srcSel.addEventListener('change', () => { txSrc = srcSel.value; renderChanges(r); });
+  const sel = box.querySelector('#tx-key');
+  if (sel) sel.addEventListener('change', () => { txKey = sel.value; renderChanges(r); });
 }
 
 // The viewer serves two things — a chart from a Real Book, and a page from a
@@ -898,7 +1283,13 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft') goPage(pageNo() - 1);
   if (e.key === 'ArrowRight') goPage(pageNo() + 1);
 });
-function close(){ $('#sheet').classList.remove('open'); document.body.style.overflow=''; cur=null; }
+function close(){
+  $('#sheet').classList.remove('open');
+  $('#sheet').classList.remove('can-play');
+  if (window.Player) Player.stop();
+  if (window.Anno) Anno.close();
+  document.body.style.overflow=''; cur=null;
+}
 
 // ---------- swipe between pages (mobile)
 let tx = 0, ty = 0;
@@ -906,6 +1297,9 @@ const sheetBody = document.querySelector('.sheet .body');
 sheetBody.addEventListener('touchstart', e => { const t=e.changedTouches[0]; tx=t.clientX; ty=t.clientY; }, {passive:true});
 sheetBody.addEventListener('touchend', e => {
   if (!cur) return;
+  // While a hand is marking the page, a drag belongs to the mark, not to the
+  // page turn - otherwise marking bars 5 to 8 would also flip to page 42.
+  if ($('#sheet').classList.contains('annote') || $('#sheet').classList.contains('mapping')) return;
   const t = e.changedTouches[0], dx = t.clientX - tx, dy = t.clientY - ty;
   if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6){
     goPage(pageNo() + (dx < 0 ? 1 : -1));
@@ -936,14 +1330,16 @@ async function loadJam(){
 
 // ---------- tabs
 function switchTab(name){
-  const i = name === 'jam' ? 1 : (name === 'coach' ? 2 : 0);
+  const i = name === 'jam' ? 1 : (name === 'coach' ? 2 : (name === 'tools' ? 3 : 0));
   const seg = $('#seg');
   seg.dataset.i = String(i);
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === name));
   $('#tab-search').classList.toggle('hidden', name !== 'search');
   $('#tab-jam').classList.toggle('hidden', name !== 'jam');
   $('#tab-coach').classList.toggle('hidden', name !== 'coach');
+  $('#tab-tools').classList.toggle('hidden', name !== 'tools');
   if (name === 'coach') coachLoad();
+  if (name === 'tools') toolsLoad();
 }
 document.querySelectorAll('.tab').forEach(t =>
   t.addEventListener('click', () => switchTab(t.dataset.tab)));
@@ -1419,6 +1815,27 @@ function coachState(){
     song_plan: (function(){ const e = document.querySelector('#side-songplan h3'); return e ? e.textContent : null; })(),
     essentials: (function(){ const e = document.querySelector('#tab-jam h2, #tab-jam h3'); return e ? e.textContent : null; })(),
     tracks: (function(){ const e = document.querySelector('#side-extras a'); return e ? e.textContent : null; })(),
+    // What the transport is doing, so "slow this down" or "loop that section"
+    // has something real to act on instead of a guess.
+    playback: (window.Player ? {
+      tune: Player.tune,
+      recording: Player.recording,
+      playing: Player.playing,
+      speed: Player.speed,
+      loop: Player.loop,
+      following_chart: Player.sync,
+      bars_mapped: Player.mapBars(),
+      map_page: Player.mapPage,
+      metronome: window.Metro ? Metro.on : false,
+      metronome_bpm: window.Metro ? Metro.bpm : null,
+      tuner: window.Tuner ? window.Tuner.running : false,
+    } : null),
+    // The practice log's last known state - the streak, and whether today has
+    // been logged. Null until the store has been read once.
+    practice: (window.Practice ? window.Practice.peek : null),
+    // What is marked on the page that is open right now. Read straight from the
+    // annotation layer, which is synchronous (the marks are already in memory).
+    annotations: (window.Anno ? Anno.list() : null),
   };
 }
 
@@ -1791,9 +2208,206 @@ window.Coach = {
         }
 
         case 'go_tab': {
-          const t = ['search', 'jam', 'coach'].indexOf(args.tab) >= 0 ? args.tab : 'search';
+          const t = ['search', 'jam', 'coach', 'tools'].indexOf(args.tab) >= 0 ? args.tab : 'search';
           switchTab(t);
           return { ok: true, tab: t };
+        }
+
+        // ---- playback, speed, the loop and the chart following it
+        case 'play_tune': {
+          if (!window.Player) return { ok: false, error: 'The player is not available.' };
+          if (args.q){
+            const rows = (await coachSearch(args.q)).filter(r => r.valid && r.pdf_page);
+            if (!rows.length) return { ok: false, error: `No chart found for "${args.q}"` };
+            switchTab('search');
+            $('#q').value = rows[0].title;
+            await run();
+            openSheet(rows[0]);
+          }
+          if (!cur) return { ok: false, error: 'No tune is open, so there is nothing to play.' };
+          if (!Player.recording){
+            return { ok: false, error: `No recording is attached to "${cur.title}" yet. The player brings their own file - the app ships no audio.` };
+          }
+          Player.play();
+          return { ok: true, playing: true, tune: cur.title, speed: Player.speed };
+        }
+
+        case 'stop_playback': {
+          if (!window.Player) return { ok: false, error: 'The player is not available.' };
+          if (String(args.action || 'stop') === 'pause') Player.pause(); else Player.stop();
+          return { ok: true, playing: Player.playing };
+        }
+
+        case 'set_speed': {
+          if (!window.Player) return { ok: false, error: 'The player is not available.' };
+          if (!Player.recording) return { ok: false, error: 'No recording is attached to this tune.' };
+          const s = Number(args.speed);
+          if (!isFinite(s)) return { ok: false, error: 'set_speed needs a speed, for example 0.7 for slower.' };
+          Player.setSpeed(s);
+          return { ok: true, speed: Player.speed, pitch_unchanged: true };
+        }
+
+        case 'set_loop': {
+          if (!window.Player) return { ok: false, error: 'The player is not available.' };
+          if (!Player.recording) return { ok: false, error: 'No recording is attached to this tune.' };
+          if (args.on === false){
+            Player.setLoop(null, null, false);
+            return { ok: true, loop: Player.loop };
+          }
+          // A player thinks in bars, so a bar range is accepted as well as
+          // seconds - but only when the page has a bar map to name them from.
+          if (args.from != null){
+            const r = Player.loopBars(Number(args.from), args.to != null ? Number(args.to) : undefined);
+            if (r && r.error) return { ok: false, error: r.error };
+            return { ok: true, loop: Player.loop, bars: { from: r.from, to: r.to } };
+          }
+          const a = Number(args.a), b = Number(args.b);
+          if (!isFinite(a) || !isFinite(b) || b <= a){
+            return { ok: false, error: 'A loop needs a start and an end in seconds, with the end after the start.' };
+          }
+          Player.setLoop(a, b, true);
+          return { ok: true, loop: Player.loop };
+        }
+
+        case 'follow_chart': {
+          if (!window.Player) return { ok: false, error: 'The player is not available.' };
+          if (!cur) return { ok: false, error: 'No tune is open.' };
+          Player.setSync(args.on !== false);
+          const bars = Player.mapBars();
+          if (Player.sync && !bars){
+            return { ok: true, following_chart: true, bars_mapped: 0,
+                     note: 'There is no bar map for this recording yet, so nothing can be highlighted. Use map_bars to make one.' };
+          }
+          return { ok: true, following_chart: Player.sync, bars_mapped: bars };
+        }
+
+        case 'map_bars': {
+          if (!window.Player) return { ok: false, error: 'The player is not available.' };
+          if (!cur) return { ok: false, error: 'No tune is open.' };
+          if (!Player.recording) return { ok: false, error: 'The tune needs a recording before its bars can be mapped.' };
+          Player.startMap();
+          return { ok: true, mapping: true,
+                   howto: 'The recording is playing. Tap the start of each bar on the page as you hear it, then press Save on the bar that appears at the bottom.' };
+        }
+
+        // ---- the changes, moved into another key
+        case 'transpose_chart': {
+          if (!cur || cur.ex) return { ok: false, error: 'Open a tune first.' };
+          const KS = ['C','Db','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
+          const want = String(args.key || '').trim();
+          if (!want) return { ok: false, error: 'Name the key to play it in.' };
+          const canon = KS.find(x => x.toLowerCase() === want.toLowerCase());
+          if (!canon) return { ok: false, error: `"${want}" is not a key I can use.` };
+          txKey = canon;
+          if (window.CoachSide) CoachSide.toggle(true);
+          await renderChanges(cur);
+          // Only the chord line itself (p.chnote) means the page really has a
+          // machine-read changes list - a page the read found nothing on renders
+          // its refusal as p.exnote instead, and that is not a list to move.
+          const line = document.querySelector('#sh-changes p.chnote');
+          if (!line) return { ok: false, error: 'There is no machine-read changes list for this page, so it cannot be moved.' };
+          return { ok: true, playing_in: canon, changes: line.textContent };
+        }
+
+        // ---- the metronome and the tuner
+        case 'metronome': {
+          if (!window.Metro) return { ok: false, error: 'The metronome is not available.' };
+          // Build and wire the panel FIRST. The click is started through the
+          // same state changes the buttons make, and a button only learns the
+          // new state once the panel exists to show it - wiring after the start
+          // left the button reading "Start" while the click was already running.
+          if (args.on) switchTab('tools');
+          toolsLoad();
+          if (args.bpm != null) Metro.setBpm(Number(args.bpm));
+          if (args.beats != null) Metro.setBeats(Number(args.beats));
+          if (args.on != null) Metro.setOn(args.on);
+          return { ok: true, running: Metro.on, bpm: Metro.bpm, beats: Metro.beats };
+        }
+
+        case 'tuner': {
+          if (!window.Tuner) return { ok: false, error: 'The tuner is still loading.' };
+          if (args.on === false){
+            window.Tuner.stop();
+            toolsLoad();
+            return { ok: true, running: false };
+          }
+          switchTab('tools');
+          toolsLoad();
+          const go = document.querySelector('#t-go');
+          if (!window.Tuner.running && go) go.click();
+          await new Promise(r => setTimeout(r, 350));
+          return { ok: true, running: window.Tuner.running,
+                   note: window.Tuner.running ? undefined : 'The microphone did not open - the browser may be waiting for permission.' };
+        }
+
+        case 'log_practice': {
+          if (!window.Practice) return { ok: false, error: 'The practice log is not available.' };
+          let title = (args.tune || '').trim();
+          if (!title && cur) title = cur.tune || cur.title || '';
+          if (!title) return { ok: false, error: 'There is no tune open to log, and none was named.' };
+          await Practice.log(title, { book: cur && cur.book ? cur.book : null });
+          toolsShow();
+          const ps = await Practice.summary();
+          return { ok: true, logged: title, streak: ps.streak, days: ps.days,
+                   note: ps.today ? undefined : 'Logged, but the log says nothing earlier for today - it is logged now.' };
+        }
+
+        case 'practice_log': {
+          if (!window.Practice) return { ok: false, error: 'The practice log is not available.' };
+          const s = await Practice.summary();
+          return { ok: true, streak: s.streak, practised_today: s.today, days_on_file: s.days, tunes: s.tunes,
+                   recent: s.recent.slice(0, 8).map(x => ({ tune: x.title, when: Practice.ago(x.day) })) };
+        }
+
+        case 'what_to_play': {
+          if (!window.Practice) return { ok: false, error: 'The practice log is not available.' };
+          const sug = await Practice.whatToPlay();
+          toolsShow();
+          return { ok: true, suggestions: sug.map(x => ({ what: x.title, why: x.why })) };
+        }
+
+        case 'read_annotations': {
+          if (!window.Anno) return { ok: false, error: 'The chart annotations are not available.' };
+          const a = Anno.list();
+          const barWord = (f, t) => (f != null && t != null) ? (f === t ? String(f) : f + ' to ' + t) : 'a marked area';
+          return { ok: true, tune: a.tune, page: a.page,
+            highlights: a.highlights.map(h => ({ bars: barWord(h.from, h.to), id: h.id })),
+            notes: a.notes.map(n => ({ id: n.id, text: n.text })),
+            nothing_marked: !a.highlights.length && !a.notes.length };
+        }
+
+        case 'note_chart': {
+          if (!window.Anno) return { ok: false, error: 'The chart annotations are not available.' };
+          if (!cur) return { ok: false, error: 'No chart is open, so there is nothing to write on.' };
+          const text = String(args.text == null ? '' : args.text).trim();
+          if (!text) return { ok: false, error: 'A note needs some words.' };
+          let x = 0.5, y = 0.42, at = null;
+          if (args.bar != null) {
+            const row = Anno.bandFromRows(Number(args.bar), Number(args.bar));
+            if (!row){
+              return { ok: false, error: 'There is no bar map on this page, so bar ' + args.bar + ' cannot be found. Make a bar map first.' };
+            }
+            x = row.x0; y = row.y0; at = Number(args.bar);
+          }
+          await Anno.addNote(x, y, text);
+          toolsShow();
+          return { ok: true, wrote: text, beside_bar: at, notes_on_page: Anno.list().notes.length };
+        }
+
+        case 'highlight_bars': {
+          if (!window.Anno) return { ok: false, error: 'The chart annotations are not available.' };
+          if (!cur) return { ok: false, error: 'No chart is open, so there is nothing to highlight.' };
+          const hb = await Anno.highlightBars(Number(args.from), Number(args.to == null ? args.from : args.to));
+          toolsShow();
+          return { ok: true, highlighted: (hb && hb.from != null && hb.to != null)
+            ? (hb.from === hb.to ? String(hb.from) : hb.from + ' to ' + hb.to) : 'that area' };
+        }
+
+        case 'clear_annotations': {
+          if (!window.Anno) return { ok: false, error: 'The chart annotations are not available.' };
+          await Anno.clearAll();
+          toolsShow();
+          return { ok: true, cleared: true };
         }
 
         default:
@@ -2187,15 +2801,26 @@ window.Coach = {
 
   window.CoachSide = { render: renderSide, toggle: toggleSide, showNote: showNote, showPlan: showPlan, showKeyDrill: showKeyDrill, showSongPlan: showSongPlan };
   if (btn) btn.addEventListener('click', () => toggleSide());
+  // Tap anywhere outside the panel to dismiss it. On a phone the panel floats
+  // over the chart, so the chart itself is the natural "click outside"; on a
+  // wide screen the panel sits beside the page and should stay put.
+  if (sheetEl) sheetEl.addEventListener('click', (e) => {
+    if (!sheetEl.classList.contains('split')) return;
+    if (window.matchMedia('(min-width:861px)').matches) return;
+    if (e.target.closest('#sh-side') || e.target.closest('#sh-side-btn')) return;
+    toggleSide(false);
+  });
   // Auto-split when a chart opens on a wide screen.
   let wasOpen = false;
   if (window.MutationObserver){
     new MutationObserver(() => {
       const open = sheetEl.classList.contains('open');
       if (open && !wasOpen){
-        // A chart gets the reference pane (on a phone it stacks below the
-        // page); a practice book keeps the page full width.
-        if (cur && !cur.ex) toggleSide(true); else toggleSide(false);
+        // On a wide screen a chart gets the reference pane beside the page.
+        // On a narrow screen the pane would cover the chart, so leave it
+        // closed — the fingering lives behind the 🎼 button there.
+        const wide = window.matchMedia('(min-width:861px)').matches;
+        if (cur && !cur.ex && wide) toggleSide(true); else toggleSide(false);
       }
       wasOpen = open;
     }).observe(sheetEl, { attributes: true, attributeFilter: ['class'] });
@@ -2215,7 +2840,7 @@ window.Coach = {
   function apply(){
     if (!img.naturalWidth) return;
     const availW = Math.max(120, body.clientWidth  - 20);
-    const availH = Math.max(120, window.innerHeight - 170);
+    const availH = Math.max(120, body.clientHeight - 96);
     const s = Math.min(availW / img.naturalWidth, availH / img.naturalHeight) * z;
     img.style.maxWidth  = 'none';
     img.style.maxHeight = 'none';
@@ -2234,6 +2859,9 @@ window.Coach = {
   new MutationObserver(reset).observe(img, { attributes: true, attributeFilter: ['src'] });
   img.addEventListener('dblclick', function(){ z = (z === 1 ? 2.5 : 1); apply(); });
   window.addEventListener('resize', apply);
+  // The visual viewport changes when Safari's toolbars or the keyboard move;
+  // re-fit the page so it never hides under them.
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', apply);
 
   // Two fingers to pinch, and ctrl/command + wheel to zoom — the two habits
   // people already have.
@@ -2328,7 +2956,1653 @@ window.Coach = {
   document.addEventListener('pointerleave', endDrag);
 })();
 
+// ------------------------------------------------------------ local storage
+//
+// Everything the player accumulates — their bar maps, their practice log, their
+// notes on the charts — lives in one IndexedDB database. IndexedDB is the one
+// store that behaves the same in a plain browser and inside the desktop app's
+// webview, so there is exactly one code path and no second storage scheme to
+// keep in step. The page is served from 127.0.0.1, and the desktop app adds a
+// host of its own, so a record is never looked up by origin alone — every key
+// carries the tune it belongs to.
+const DB = (function(){
+  const NAME = 'realbook', VERSION = 1;
+  const STORES = ['maps', 'practice', 'annotations'];
+  let opening = null;
+
+  function open(){
+    if (!opening){
+      opening = window.idb.openDB(NAME, VERSION, {
+        upgrade(db){
+          for (const s of STORES) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s);
+        }
+      });
+    }
+    return opening;
+  }
+
+  return {
+    async get(store, key){ return (await open()).get(store, key); },
+    // idb's own order is put(storeName, value, key) - not (value, key). Handing
+    // it the two arguments the other way round throws a NotFoundError against a
+    // store named by the value object, so every write would fail silently.
+    async put(store, key, val){ return (await open()).put(store, val, key); },
+    async del(store, key){ return (await open()).delete(store, key); },
+    async keys(store){ return (await open()).getAllKeys(store); },
+    async all(store){ return (await open()).getAll(store); },
+  };
+})();
+
+// ---------- the practice log: what you played, on which day
+//
+// One record per day, keyed by the day itself, so a day counts as practised
+// exactly when a record exists for it and a streak is a walk back over the
+// keys. It all stays on this machine - no account, no network.
+
+const Practice = (function(){
+  let last = null;              // the last summary, for the synchronous read_screen
+  function ymd(d){
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function today(){ return ymd(new Date()); }
+  function daysAgo(n){ const d = new Date(); d.setDate(d.getDate() - n); return ymd(d); }
+
+  // How a day reads back to a player: a bare date means nothing at a glance.
+  function ago(day){
+    if (!day) return '';
+    if (day === today()) return 'today';
+    if (day === daysAgo(1)) return 'yesterday';
+    const n = Math.round((Date.parse(today()) - Date.parse(day)) / 86400000);
+    return n > 1 ? n + ' days ago' : day;
+  }
+
+  async function log(title, extra){
+    const t = (title || '').trim();
+    if (!t) throw new Error('There is nothing to log yet.');
+    const day = today();
+    const rec = (await DB.get('practice', day)) || { day: day, items: [] };
+    if (!rec.items.some(it => it.title === t)){
+      rec.items.push(Object.assign({ title: t, at: Date.now() }, extra || {}));
+    }
+    rec.at = Date.now();
+    await DB.put('practice', day, rec);
+    return rec;
+  }
+
+  async function days(){
+    const recs = await DB.all('practice');
+    return recs.filter(r => r && r.day).sort((a, b) => (a.day < b.day ? 1 : -1));
+  }
+
+  // A day counts when a record exists for it. The run is walked back from
+  // today; when today has no record yet the run still stands from yesterday,
+  // so an evening that has not happened yet does not read as a broken streak.
+  // A day with no record breaks it - the walk stops there.
+  async function streak(){
+    const have = new Set((await days()).map(r => r.day));
+    let n = 0, i = have.has(today()) ? 0 : 1;
+    while (have.has(daysAgo(i))){ n++; i++; }
+    return n;
+  }
+
+  // Every distinct tune, newest first, flattened out of the day records.
+  async function logged(){
+    const out = [];
+    for (const r of await days()){
+      const seen = new Set();
+      for (const it of (r.items || [])){
+        if (it && it.title && !seen.has(it.title)){ seen.add(it.title); out.push({ title: it.title, day: r.day, at: it.at }); }
+      }
+    }
+    return out;
+  }
+
+  async function summary(){
+    const recs = await days();
+    const flat = await logged();
+    const s = {
+      streak: await streak(),
+      today: recs.some(r => r.day === today()),
+      days: recs.length,
+      tunes: new Set(flat.map(x => x.title)).size,
+      recent: flat.slice(0, 12),
+    };
+    last = { streak: s.streak, today: s.today, days: s.days, tunes: s.tunes };
+    return s;
+  }
+
+  // What should I play today. The log decides what is worth a second pass and
+  // what has never been touched; the jam list and the learning path fill the
+  // rest, so the answer is useful on the very first day too. Every line
+  // carries its reason, because a suggestion with no reason is a guess.
+  async function whatToPlay(){
+    const flat = await logged();
+    const seen = new Set(flat.map(x => x.title));
+    const out = [];
+
+    const firstSeen = new Map();
+    for (const x of flat) if (!firstSeen.has(x.title)) firstSeen.set(x.title, x.day);
+    for (const [title, day] of firstSeen){
+      if (out.length >= 2) break;
+      out.push({ kind: 'tune', title: title, why: 'You worked on this ' + ago(day) + '. A second pass is how a tune sticks.' });
+    }
+
+    try {
+      const jam = await api('/api/jam');
+      for (const tier of (jam.tiers || [])){
+        for (const t of (tier.tunes || [])){
+          const title = t.title || t.name;
+          if (title && !seen.has(title) && !out.some(o => o.title === title)){
+            out.push({ kind: 'tune', title: title, why: 'A core standard you have not logged yet - ' + tier.name.replace(/^Tier \d+ — /, '') + '.', key: t.key });
+            break;
+          }
+        }
+        if (out.length >= 4) break;
+      }
+    } catch (e) { /* the jam list is a nicety; its absence must not break the answer */ }
+
+    try {
+      const curr = await api('/api/coach/curriculum');
+      const lvls = curr.levels || [];
+      const lv = lvls[Math.min(lvls.length - 1, Math.floor(seen.size / 4))] || lvls[0];
+      const sk = lv && (lv.skills || [])[0];
+      if (sk){
+        out.push({ kind: 'skill', title: sk.name, why: 'From ' + lv.name + ': ' + (sk.why || lv.goal || '') });
+      }
+    } catch (e) {}
+
+    return out;
+  }
+
+  // The log leaves the machine only when the player asks it to, and comes back
+  // through the same day-and-tune merge the log itself uses, so a file that is
+  // exported and re-imported lands on exactly the state it left.
+  async function exportLog(){
+    const recs = await days();
+    const payload = { app: 'RealBook Navigator', kind: 'practice-log', version: 1, exported: new Date().toISOString(), days: recs };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'realbook-practice-' + today() + '.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return recs.length;
+  }
+
+  async function importLog(text){
+    // A file the player picked by hand is the likeliest place for the wrong
+    // file to arrive, so a bad one gets one plain sentence rather than whatever
+    // the JSON parser happened to say.
+    let data;
+    try { data = JSON.parse(text); }
+    catch (e){ throw new Error('That file is not readable as a practice log.'); }
+    const recs = Array.isArray(data) ? data : (data && data.days);
+    if (!Array.isArray(recs)) throw new Error('That file does not look like a practice log.');
+    let n = 0;
+    for (const r of recs){
+      if (!r || !r.day) continue;
+      const cur = (await DB.get('practice', r.day)) || { day: r.day, items: [] };
+      const have = new Set(cur.items.map(it => it.title));
+      for (const it of (r.items || [])){
+        if (it && it.title && !have.has(it.title)){ cur.items.push(it); have.add(it.title); }
+      }
+      cur.at = Date.now();
+      await DB.put('practice', r.day, cur);
+      n++;
+    }
+    return n;
+  }
+
+  return { today, daysAgo, ago, log, days, streak, logged, summary, whatToPlay, exportLog, importLog,
+           // A synchronous look at the last summary. IndexedDB is async, and
+           // read_screen is not - so the coach reads the last true value rather
+           // than waiting, or guessing.
+           get peek(){ return last; } };
+})();
+window.Practice = Practice;
+
+// Warm the log once at startup, so read_screen has something true to report
+// before the Tools tab has ever been opened.
+Practice.summary().catch(() => {});
+
+// ---------- annotations: the player's own marks on a page
+//
+// A highlight and a note are both kept against ONE tune and ONE page, in the
+// browser's own store, so marking page 40 can never mark page 41 and no account
+// or network is involved. A highlight is a rectangle in the page's normalized
+// coordinates - the same coordinates the sync box already uses - so it follows
+// the page through every zoom without any maths of its own.
+
+const Anno = (function(){
+  const store = 'annotations';
+  let key = null, on = false, seq = 0, drag = null;
+  let rec = { tune: '', page: null, bands: [], notes: [] };
+
+  function nid(){ return Date.now().toString(36) + '-' + (seq++).toString(36); }
+  function keyOf(tune, page){ return String(tune || '') + '|' + String(page == null ? '' : page); }
+  function layer(){ return document.querySelector('#sh-annlayer'); }
+  function sheetEl(){ return document.querySelector('#sheet'); }
+  function clamp(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); }
+
+  // A bar map, when the player has made one, is what lets a rough drag snap to
+  // whole bars and lets the coach name a bar at all. Without it the marks still
+  // save - they just follow the hand rather than the barline.
+  function mapBars(){
+    // Only a map made on THIS page can name bars here - on another page the
+    // boxes would point at the wrong music, so it counts as no map.
+    const m = window.Player && window.Player.mapHere;
+    return Array.isArray(m) && m.length ? m : null;
+  }
+
+  function bandFromRows(from, to){
+    const m = mapBars();
+    if (!m) return null;
+    from = clamp(Math.round(from), 1, m.length);
+    to = clamp(Math.round(to), 1, m.length);
+    if (to < from){ const t = from; from = to; to = t; }
+    const rows = m.slice(from - 1, to);
+    const ys = rows.map(r => r.y), xs = rows.map(r => r.x);
+    const x0 = clamp(Math.min.apply(null, xs) - 0.02, 0.005, 0.99);
+    const x1 = clamp(Math.max.apply(null, xs) + 0.06, x0 + 0.02, 0.998);
+    const y0 = clamp(Math.min.apply(null, ys) - 0.030, 0.002, 0.99);
+    const y1 = clamp(Math.max.apply(null, ys) + 0.055, y0 + 0.02, 0.998);
+    return { x0: x0, y0: y0, x1: x1, y1: y1, from: from, to: to };
+  }
+
+  // ---------------------------------------------------------------- drawing
+  function render(){
+    const el = layer();
+    if (!el) return;
+    el.innerHTML = '';
+    rec.bands.forEach(function(b){
+      const d = document.createElement('div');
+      d.className = 'annband';
+      d.dataset.id = b.id;
+      d.style.left = (b.x0 * 100) + '%';
+      d.style.top = (b.y0 * 100) + '%';
+      d.style.width = Math.max(1, (b.x1 - b.x0) * 100) + '%';
+      d.style.height = Math.max(1, (b.y1 - b.y0) * 100) + '%';
+      d.title = (b.from && b.to) ? ('Bars ' + b.from + ' to ' + b.to) : 'Highlight';
+      const x = document.createElement('button');
+      x.className = 'annx';
+      x.type = 'button';
+      x.textContent = '×';
+      x.setAttribute('aria-label', 'remove highlight');
+      x.addEventListener('click', function(ev){ ev.stopPropagation(); removeBand(b.id); });
+      d.appendChild(x);
+      el.appendChild(d);
+    });
+    rec.notes.forEach(function(n){
+      const d = document.createElement('button');
+      d.className = 'annnote' + (n.text ? '' : ' empty');
+      d.type = 'button';
+      d.dataset.id = n.id;
+      d.style.left = (n.x * 100) + '%';
+      d.style.top = (n.y * 100) + '%';
+      d.textContent = n.text ? '\u270e' : '\uff0b';
+      d.title = n.text || 'Add a note';
+      d.addEventListener('click', function(ev){ ev.stopPropagation(); openNote(n); });
+      el.appendChild(d);
+    });
+  }
+
+  function closeBubble(){
+    const el = layer();
+    if (!el) return;
+    const bub = el.querySelector('.annbub');
+    if (!bub) return;
+    const nid2 = bub.dataset.for;
+    bub.remove();
+    const n = rec.notes.filter(function(o){ return o.id === nid2; })[0];
+    // A pin the player opened and then left empty is not a note, so it does not
+    // stay behind as a stray dot.
+    if (n && !n.text) removeNote(nid2);
+  }
+
+  function openNote(n){
+    closeBubble();
+    const el = layer();
+    if (!el) return;
+    const bub = document.createElement('div');
+    bub.className = 'annbub';
+    bub.dataset.for = n.id;
+    const head = document.createElement('b');
+    head.textContent = n.text ? 'Your note' : 'Add a note';
+    bub.appendChild(head);
+    if (on){
+      const ta = document.createElement('textarea');
+      ta.value = n.text || '';
+      ta.placeholder = 'What do you want to remember here?';
+      bub.appendChild(ta);
+      const row = document.createElement('div');
+      row.className = 'annrow';
+      const save = document.createElement('button');
+      save.type = 'button';
+      save.className = 'go';
+      save.textContent = 'Save';
+      save.addEventListener('click', function(ev){ ev.stopPropagation(); editNote(n.id, ta.value).then(closeBubble); });
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.textContent = 'Delete';
+      del.addEventListener('click', function(ev){ ev.stopPropagation(); removeNote(n.id).then(closeBubble); });
+      row.appendChild(save);
+      row.appendChild(del);
+      bub.appendChild(row);
+      setTimeout(function(){ ta.focus(); }, 0);
+    } else {
+      const p = document.createElement('div');
+      p.textContent = n.text || 'No note here yet \u2014 tap the pencil to write one.';
+      bub.appendChild(p);
+    }
+    if (n.x > 0.55) bub.style.right = ((1 - n.x) * 100) + '%';
+    else bub.style.left = (n.x * 100) + '%';
+    bub.style.top = (Math.min(0.84, n.y) * 100) + '%';
+    el.appendChild(bub);
+  }
+
+  // ---------------------------------------------------------------- storage
+  async function save(){
+    if (!key) return;
+    try {
+      await DB.put(store, key, { tune: rec.tune, page: rec.page, bands: rec.bands, notes: rec.notes, saved: Date.now() });
+    } catch (e){ notice('Could not save that mark: ' + (e && e.message)); }
+  }
+
+  async function load(){
+    try {
+      const got = await DB.get(store, key);
+      if (got && Array.isArray(got.bands)) rec.bands = got.bands;
+      if (got && Array.isArray(got.notes)) rec.notes = got.notes;
+    } catch (e){
+      // The store being unavailable is not the same as the page having no marks,
+      // so say so rather than pretending the page is clean.
+      notice('This browser would not open its local store, so marks cannot be saved here.');
+    }
+  }
+
+  // --------------------------------------------------------------- gestures
+  function relPct(e){
+    const r = layer().getBoundingClientRect();
+    return { x: clamp((e.clientX - r.left) / (r.width || 1), 0.002, 0.998),
+             y: clamp((e.clientY - r.top) / (r.height || 1), 0.002, 0.998) };
+  }
+
+  function down(e){
+    if (!on) return;
+    if (e.target.closest && e.target.closest('.annband, .annnote, .annbub')) return;
+    const p = relPct(e);
+    const el = document.createElement('div');
+    el.className = 'annband live';
+    layer().appendChild(el);
+    drag = { x0: p.x, y0: p.y, el: el };
+    el.style.left = (p.x * 100) + '%';
+    el.style.top = (p.y * 100) + '%';
+    el.style.width = '0.5%';
+    el.style.height = '0.5%';
+    try { layer().setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+  }
+
+  function move(e){
+    if (!drag) return;
+    const p = relPct(e);
+    drag.el.style.left = (Math.min(drag.x0, p.x) * 100) + '%';
+    drag.el.style.top = (Math.min(drag.y0, p.y) * 100) + '%';
+    drag.el.style.width = Math.max(0.5, Math.abs(p.x - drag.x0) * 100) + '%';
+    drag.el.style.height = Math.max(0.5, Math.abs(p.y - drag.y0) * 100) + '%';
+    e.preventDefault();
+  }
+
+  async function up(e){
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    d.el.remove();
+    const p = relPct(e);
+    const x0 = Math.min(d.x0, p.x), x1 = Math.max(d.x0, p.x);
+    const y0 = Math.min(d.y0, p.y), y1 = Math.max(d.y0, p.y);
+    // A tap (no real movement) drops a note where the finger landed; a drag
+    // marks a band. One gesture, whichever the hand meant.
+    if (x1 - x0 < 0.025 && y1 - y0 < 0.025) await addNote(d.x0, d.y0, '');
+    else await addBand(x0, y0, x1, y1);
+  }
+
+  // ----------------------------------------------------------------- actions
+  async function addBand(x0, y0, x1, y1){
+    let b = { id: nid(), x0: clamp(x0, 0.002, 0.996), y0: clamp(y0, 0.002, 0.996),
+              x1: clamp(x1, 0.004, 0.998), y1: clamp(y1, 0.004, 0.998) };
+    // With a bar map to hand a rough drag becomes whole bars, which is what
+    // "bars 5 to 8" means; without one the band stays where the hand drew it.
+    const m = mapBars();
+    if (m){
+      const rows = m.map(function(r, i){ return { r: r, i: i }; })
+                    .filter(function(o){ return o.r.y >= b.y0 - 0.04 && o.r.y <= b.y1 + 0.04; });
+      if (rows.length){
+        const snap = bandFromRows(rows[0].i + 1, rows[rows.length - 1].i + 1);
+        if (snap){ b.y0 = snap.y0; b.y1 = snap.y1; b.from = snap.from; b.to = snap.to; }
+      }
+    }
+    rec.bands.push(b);
+    await save();
+    render();
+    if (b.from && b.to) notice('Bar ' + b.from + ' to ' + b.to + ' highlighted.');
+    else notice('Highlight saved. Tap the \u00d7 to remove it.');
+    return b;
+  }
+
+  async function removeBand(bid){
+    const i = rec.bands.findIndex(function(o){ return o.id === bid; });
+    if (i < 0) return false;
+    rec.bands.splice(i, 1);
+    await save();
+    render();
+    notice('Highlight removed.');
+    return true;
+  }
+
+  async function addNote(x, y, text){
+    const n = { id: nid(), x: clamp(x, 0.01, 0.99), y: clamp(y, 0.01, 0.99), text: (text || '').trim(), at: Date.now() };
+    rec.notes.push(n);
+    await save();
+    render();
+    if (!n.text) openNote(n);
+    return n;
+  }
+
+  async function editNote(nid2, text){
+    const n = rec.notes.filter(function(o){ return o.id === nid2; })[0];
+    if (!n) return null;
+    n.text = (text || '').trim();
+    await save();
+    render();
+    return n;
+  }
+
+  async function removeNote(nid2){
+    const i = rec.notes.findIndex(function(o){ return o.id === nid2; });
+    if (i < 0) return false;
+    rec.notes.splice(i, 1);
+    await save();
+    render();
+    return true;
+  }
+
+  async function clearAll(){
+    rec.bands = [];
+    rec.notes = [];
+    await save();
+    render();
+    return true;
+  }
+
+  // ------------------------------------------------------------- page + mode
+  async function open(r){
+    closeBubble();
+    const tune = (r && (r.tune || r.title)) || '';
+    const page = r && (r.pdf_page != null ? r.pdf_page : r.page);
+    if (r && r.ex){
+      // Practice-shelf pages are not annotated; their text lives in the book.
+      key = null;
+      rec = { tune: '', page: null, bands: [], notes: [] };
+      render();
+      return;
+    }
+    key = keyOf(tune, page);
+    rec = { tune: tune, page: page, bands: [], notes: [] };
+    await load();
+    render();
+  }
+
+  function close(){
+    closeBubble();
+    setMode(false);
+    key = null;
+    rec = { tune: '', page: null, bands: [], notes: [] };
+    const el = layer();
+    if (el) el.innerHTML = '';
+  }
+
+  function setMode(v){
+    on = !!v;
+    const s = sheetEl();
+    if (s) s.classList.toggle('annote', on);
+    const btn = document.querySelector('#sh-ann');
+    if (btn) btn.classList.toggle('accent', on);
+    const old = document.querySelector('.annbar');
+    if (old) old.remove();
+    if (on){
+      const bar = document.createElement('div');
+      bar.className = 'annbar';
+      const span = document.createElement('span');
+      span.innerHTML = 'Tap the page to add a note, or <b>drag across the bars</b> to highlight them.';
+      const done = document.createElement('button');
+      done.type = 'button';
+      done.textContent = 'Done';
+      done.addEventListener('click', function(){ setMode(false); });
+      bar.appendChild(span);
+      bar.appendChild(done);
+      document.body.appendChild(bar);
+    } else {
+      closeBubble();
+    }
+    return on;
+  }
+
+  return {
+    open: open, close: close, setMode: setMode, get mode(){ return on; },
+    render: render, list: list, highlightBars: highlightBars, addNote: addNote,
+    editNote: editNote, removeNote: removeNote, removeBand: removeBand, clearAll: clearAll,
+    bandFromRows: bandFromRows,
+    _down: down, _move: move, _up: up, _closeBubble: closeBubble,
+    _cancel: function(){ if (drag){ drag.el.remove(); drag = null; } },
+  };
+
+  function list(){
+    return {
+      tune: rec.tune, page: rec.page,
+      highlights: rec.bands.map(function(b){ return { id: b.id, from: b.from || null, to: b.to || null }; }),
+      notes: rec.notes.map(function(n){ return { id: n.id, text: n.text }; }),
+    };
+  }
+
+  async function highlightBars(from, to){
+    const b = bandFromRows(from, to);
+    if (!b) throw new Error('There is no bar map on this page, so the bars cannot be named. Make a bar map first.');
+    rec.bands.push({ id: nid(), x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, from: b.from, to: b.to });
+    await save();
+    render();
+    return b;
+  }
+})();
+window.Anno = Anno;
+
+(function(){
+  const btn = document.querySelector('#sh-ann');
+  if (btn) btn.addEventListener('click', function(){ Anno.setMode(!Anno.mode); });
+  const el = document.querySelector('#sh-annlayer');
+  if (el){
+    el.addEventListener('pointerdown', function(e){ Anno._down(e); });
+    el.addEventListener('pointermove', function(e){ Anno._move(e); });
+    el.addEventListener('pointerup', function(e){ Anno._up(e); });
+    el.addEventListener('pointercancel', function(){ Anno._cancel(); });
+  }
+  document.addEventListener('click', function(e){
+    if (e.target.closest && e.target.closest('.annbub, .annnote')) return;
+    Anno._closeBubble();
+  });
+})();
+
+// ---------- the player: the tune's own recording, slowed without moving pitch
+//
+// The app ships no recordings, so the player brings their own and it is kept
+// beside the app (POST /api/audio/<tune>). The browser does the time-stretch
+// itself — HTMLMediaElement.preservesPitch — so a slow-down never moves the
+// pitch and nothing extra has to load. A media element has no loopStart/loopEnd
+// any more, so the A→B loop is a requestAnimationFrame watcher on currentTime
+// (about 16 ms, inaudible inside a practice loop).
+(function(){
+  const bar = document.querySelector('#ply');
+  if (!bar) return;
+
+  const audio = new Audio();
+  audio.preload = 'auto';
+  audio.preservesPitch = true;
+  audio.webkitPreservesPitch = true;
+  audio.mozPreservesPitch = true;
+
+  let tune = null, has = false, dur = 0, rate = 1;
+  let A = null, B = null, loopOn = true, raf = null;
+  // Following the page: `map` is one {t, x, y} per bar - the media time that
+  // bar starts at and where it sits on the page - so the highlight is drawn
+  // from the player's own marks and the tempo never enters into it.
+  let map = null, sync = false, mapping = false, wasPlaying = false;
+  const FILE = '<input type="file" id="ply-file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.flac,.aiff">';
+
+  const fm = s => {
+    if (!isFinite(s) || s < 0) s = 0;
+    const m = Math.floor(s / 60), x = Math.floor(s % 60);
+    return m + ':' + String(x).padStart(2, '0');
+  };
+  const esc = s => (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+  // A tune's name is the key its recording is filed under, so it has to be a
+  // plain filename. Anything else becomes a dash.
+  function tuneKey(r){
+    const s = ((r && (r.tune || r.title)) || '').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
+    return s || 'untitled';
+  }
+
+  // ---- following the printed page
+  //
+  // The recording is the clock: the bar being heard is the last bar whose start
+  // time has passed. Slowing down never moves a start time (currentTime is
+  // media time, not wall time), so the highlight stays on the bar that is
+  // actually sounding at any speed, and an A→B loop resets the clock, so the
+  // highlight repeats over exactly the looped bars.
+
+  function barAt(t){
+    if (!map || !map.length) return -1;
+    let lo = 0, hi = map.length - 1, hit = -1;
+    while (lo <= hi){
+      const mid = (lo + hi) >> 1;
+      if (map[mid].t <= t){ hit = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return hit;
+  }
+
+  // The band a bar's row occupies, from the marks tapped into that row, so the
+  // highlight covers the printed staff instead of cutting across it.
+  function rowBand(i){
+    const b = map[i];
+    let lo = b.y, hi = b.y;
+    for (const m of map){
+      if (Math.abs(m.y - b.y) < 0.06){ lo = Math.min(lo, m.y); hi = Math.max(hi, m.y); }
+    }
+    const h = Math.min(0.13, Math.max(0.042, (hi - lo) + 0.058));
+    return { top: Math.max(0, lo - 0.030), h };
+  }
+
+  function drawSync(){
+    const box = document.querySelector('#sh-syncbox');
+    if (!box) return;
+    // A map belongs to one page of one tune. If the page on screen is not the
+    // page it was made on, following it would light up the wrong bars, so it
+    // stays off and the message says why.
+    const onPage = mapFor == null || mapPage == null || String(mapFor) === String(mapPage);
+    const i = ((sync || mapping) && onPage) ? barAt(audio.currentTime) : -1;
+    if (i < 0){ box.style.display = 'none'; return; }
+    const b = map[i], nx = map[i + 1];
+    // A bar runs to the next bar along; at the end of a line of music - or the
+    // end of the page - it runs to the margin.
+    const sameRow = nx && Math.abs(nx.y - b.y) < 0.06;
+    const right = sameRow ? nx.x : 0.995;
+    const band = rowBand(i);
+    box.style.left = (b.x * 100) + '%';
+    box.style.top = (band.top * 100) + '%';
+    box.style.width = (Math.max(0.02, right - b.x) * 100) + '%';
+    box.style.height = (band.h * 100) + '%';
+    box.style.display = 'block';
+  }
+
+  function syncMsg(){
+    const m = bar.querySelector('#ply-syncmsg');
+    if (!m) return;
+    if (mapping){ m.innerHTML = 'Next to mark: <b>' + (map.length + 1) + '</b>'; return; }
+    if (!sync){ m.textContent = ''; return; }
+    if (!map || !map.length){
+      m.innerHTML = 'No bar map for this recording yet — make one and the page follows you.';
+      return;
+    }
+    if (mapFor != null && mapPage != null && String(mapFor) !== String(mapPage)){
+      m.innerHTML = 'Your bar map was made on page <b>' + mapFor + '</b>, not this one.';
+      return;
+    }
+    const i = barAt(audio.currentTime);
+    m.innerHTML = 'Following bar <b>' + (i < 0 ? 1 : i + 1) + '</b> of <b>' + map.length + '</b>.';
+  }
+
+  // Naming a loop in BARS is the thing every slow-downer gets wrong: the player
+  // thinks in bars, not seconds. When the page has a bar map, a loop can be set
+  // and read back as whole bars, and typing a bar range is as valid as dragging.
+  // A bar map belongs to ONE page of one tune. On any other page its bars mean
+  // nothing, so the loop treats a map made elsewhere as no map at all - the same
+  // rule the sync highlight already follows.
+  function mapHere(){
+    if (!map || !map.length) return null;
+    if (mapFor == null || mapPage == null) return map;
+    return String(mapFor) === String(mapPage) ? map : null;
+  }
+
+  function barRange(){
+    const mm = mapHere();
+    if (!mm || A === null || B === null) return null;
+    let i = 0;
+    while (i < mm.length && mm[i].t < A - 0.02) i++;
+    if (i >= mm.length) return null;
+    let j = i;
+    while (j + 1 < mm.length && mm[j + 1].t < B - 0.02) j++;
+    return [i + 1, j + 1];
+  }
+
+  function loopFromBars(f, t2){
+    const mm = mapHere();
+    // Without a loaded recording there is no end time to fall back on, so a bar
+    // range cannot be turned into real seconds - the loop would end before it
+    // started. Refuse instead of half-doing it.
+    if (!mm || !(dur > 0)) return false;
+    f = Math.max(1, Math.min(mm.length, f));
+    t2 = Math.max(1, Math.min(mm.length, t2));
+    if (f > t2){ const s = f; f = t2; t2 = s; }
+    A = mm[f - 1].t;
+    B = (t2 < mm.length) ? mm[t2].t : dur;   // the end of bar N is the start of bar N+1
+    if (!(B > A)) B = dur;
+    loopOn = true;
+    return [f, t2];
+  }
+
+  function applyBars(txt){
+    const s = String(txt || '').trim();
+    const m = s.match(/(\d+)\s*(?:-|–|—|to|through)\s*(\d+)/i) || s.match(/^(\d+)$/);
+    if (!m){ notice('Type a bar range like 3-7.'); return false; }
+    if (!mapHere()){
+      notice('There is no bar map for this recording, so its bars cannot be named. Map the bars first.');
+      return false;
+    }
+    if (!(dur > 0)){
+      notice('The recording could not be loaded, so its bars cannot be looped.');
+      return false;
+    }
+    const f = parseInt(m[1], 10), t2 = m[2] ? parseInt(m[2], 10) : f;
+    const r = loopFromBars(f, t2);
+    const lb = bar.querySelector('#ply-loop'); if (lb) lb.classList.add('on');
+    paint();
+    notice('Looping bars ' + r[0] + ' to ' + r[1] + '.');
+    return true;
+  }
+
+  function paint(){
+    const q = s => bar.querySelector(s);
+    const pct = dur ? (audio.currentTime / dur) * 100 : 0;
+    const f = q('.seek .fill'); if (f) f.style.width = pct + '%';
+    const band = q('.seek .loopband');
+    if (band && A !== null && B !== null && dur){
+      band.style.left = (A / dur * 100) + '%';
+      band.style.width = (((B - A) / dur) * 100) + '%';
+      band.style.display = 'block';
+    } else if (band){ band.style.display = 'none'; }
+    const ma = q('.seek .mark.a'), mb = q('.seek .mark.b');
+    if (ma){ ma.style.left = (A !== null && dur ? (A / dur) * 100 : 0) + '%'; ma.style.display = A !== null ? 'block' : 'none'; }
+    if (mb){ mb.style.left = (B !== null && dur ? (B / dur) * 100 : 0) + '%'; mb.style.display = B !== null ? 'block' : 'none'; }
+    const c = q('.clock'); if (c) c.textContent = fm(audio.currentTime) + ' / ' + fm(dur);
+    const lb = q('#ply-loopbars');
+    if (lb){ const r = barRange(); lb.textContent = r ? ('bars ' + r[0] + '–' + r[1]) : ''; }
+    const pp = q('#ply-pp'); if (pp) pp.textContent = audio.paused ? '▶' : '❚❚';
+    const dot = q('.pp'); if (dot) dot.classList.toggle('on', !audio.paused);
+    drawSync();
+    syncMsg();
+  }
+
+  function tick(){
+    if (loopOn && A !== null && B !== null && B > A && audio.currentTime >= B - 0.02){
+      audio.currentTime = A;
+    }
+    paint();
+    raf = requestAnimationFrame(tick);
+  }
+  function run(){ if (raf === null) raf = requestAnimationFrame(tick); }
+  function halt(){ if (raf !== null){ cancelAnimationFrame(raf); raf = null; } paint(); }
+
+  audio.addEventListener('loadedmetadata', () => { dur = audio.duration || 0; paint(); });
+  audio.addEventListener('play', run);
+  audio.addEventListener('pause', halt);
+  audio.addEventListener('ended', () => { audio.currentTime = A !== null ? A : 0; halt(); });
+  audio.addEventListener('error', () => { halt(); if (has) notice('That file could not be played in this browser.'); });
+
+  function notice(msg){ bar.insertAdjacentHTML('afterbegin', '<span class="err">' + esc(msg) + '</span>'); }
+
+  function wireFile(){
+    const f = bar.querySelector('#ply-file');
+    if (!f) return;
+    f.addEventListener('change', () => { if (f.files && f.files[0]) upload(f.files[0]); });
+  }
+
+  function render(){
+    if (!has){
+      bar.innerHTML =
+        '<span class="hint">Play along with your own recording of this tune — it is kept <b>on this machine</b>.</span>' +
+        '<label class="file"><button id="ply-add">＋ Add a recording</button>' + FILE + '</label>';
+      const add = bar.querySelector('#ply-add');
+      if (add) add.addEventListener('click', e => { e.preventDefault(); const f = bar.querySelector('#ply-file'); if (f) f.click(); });
+      wireFile();
+      return;
+    }
+    bar.innerHTML =
+      '<button class="pp" id="ply-pp" title="play / pause">▶</button>' +
+      '<div class="seek" id="ply-seek"><div class="track"></div><div class="loopband"></div>' +
+        '<div class="fill"></div><div class="mark a"></div><div class="mark b"></div></div>' +
+      '<span class="clock">0:00 / 0:00</span>' +
+      '<span class="tempo"><span id="ply-rate">' + rate.toFixed(2) + '×</span>' +
+        '<input type="range" id="ply-tempo" min="0.5" max="1.5" step="0.05" value="' + rate + '"></span>' +
+      '<button class="ab" id="ply-a" title="set the loop start">A</button>' +
+      '<button class="ab" id="ply-b" title="set the loop end">B</button>' +
+      '<button class="ab" id="ply-loop" title="loop on / off">Loop</button>' +
+      '<span class="loopbars" id="ply-loopbars"></span>' +
+      '<input class="barin" id="ply-barin" type="text" inputmode="numeric" size="7" ' +
+        'placeholder="bars 3-7" title="type a bar range, or drag across the bar above, to loop it">' +
+      '<label class="file"><button id="ply-rep" title="use a different recording">⇄</button>' + FILE + '</label>' +
+      '<div class="syncrow">' +
+        '<button class="synctog" id="ply-sync">Follow the chart</button>' +
+        '<span class="slab" id="ply-syncmsg"></span>' +
+        '<button class="ab" id="ply-mapnew" hidden>Make a bar map</button>' +
+        '<button class="ab" id="ply-remap" hidden>Map again</button>' +
+        '<button class="ab" id="ply-mapdel" hidden>Delete map</button>' +
+      '</div>';
+
+    const pp = bar.querySelector('#ply-pp');
+    if (pp) pp.addEventListener('click', () => { audio.paused ? audio.play().catch(()=>{}) : audio.pause(); });
+
+    const seek = bar.querySelector('#ply-seek');
+    if (seek){
+      let sd = null;                                  // the drag in progress, if any
+      const at = e => {
+        const b = seek.getBoundingClientRect();
+        if (!dur || !b.width) return null;
+        return Math.max(0, Math.min(dur, ((e.clientX - b.left) / b.width) * dur));
+      };
+      const liveBand = (lo, hi) => {
+        const band = seek.querySelector('.loopband');
+        if (!band) return;
+        band.style.left = (lo / dur * 100) + '%';
+        band.style.width = ((hi - lo) / dur * 100) + '%';
+        band.style.display = 'block';
+      };
+      seek.addEventListener('pointerdown', e => {
+        const t = at(e); if (t === null) return;
+        sd = { from: t, to: t, moved: false, x0: e.clientX };
+        try { seek.setPointerCapture(e.pointerId); } catch (e2){}
+      });
+      seek.addEventListener('pointermove', e => {
+        if (!sd) return;
+        if (Math.abs(e.clientX - sd.x0) > 6) sd.moved = true;
+        const t = at(e); if (t === null) return;
+        sd.to = t;
+        if (sd.moved) liveBand(Math.min(sd.from, sd.to), Math.max(sd.from, sd.to));
+      });
+      seek.addEventListener('pointerup', e => {
+        if (!sd) return;
+        const wasDrag = sd.moved;
+        const t = at(e) ?? sd.to;
+        const lo = Math.min(sd.from, t), hi = Math.max(sd.from, t);
+        sd = null;
+        if (wasDrag && hi - lo > 0.15){
+          const mm = mapHere();
+          if (mm && mm.length && dur > 0){
+            // Snap to whole bars when the page has a map, the way the bar entry does.
+            const snapLo = () => { let k = 0; for (let i = 0; i < mm.length; i++) if (mm[i].t <= lo + 0.02) k = i; return mm[k].t; };
+            let k = 0; while (k < mm.length && mm[k].t < hi - 0.02) k++;
+            A = snapLo();
+            B = (k < mm.length) ? mm[k].t : dur;
+            if (!(B > A)) B = dur;
+          } else { A = lo; B = hi; }
+          loopOn = true;
+          const lbb = bar.querySelector('#ply-loop'); if (lbb) lbb.classList.add('on');
+          const r = barRange();
+          notice(r ? ('Looping bars ' + r[0] + ' to ' + r[1] + '.') : 'Loop set.');
+        } else {
+          audio.currentTime = t;                       // a plain tap still seeks
+        }
+        paint();
+      });
+      seek.addEventListener('pointercancel', () => { sd = null; paint(); });
+    }
+
+    const tp = bar.querySelector('#ply-tempo');
+    if (tp) tp.addEventListener('input', () => {
+      rate = parseFloat(tp.value) || 1;
+      audio.playbackRate = rate;                       // preservesPitch keeps the horn in tune
+      const lab = bar.querySelector('#ply-rate'); if (lab) lab.textContent = rate.toFixed(2) + '×';
+    });
+
+    const a = bar.querySelector('#ply-a'), b2 = bar.querySelector('#ply-b');
+    if (a) a.addEventListener('click', () => { A = audio.currentTime; if (B !== null && B <= A) B = null; paint(); });
+    if (b2) b2.addEventListener('click', () => { B = audio.currentTime; if (A !== null && B <= A) A = null; paint(); });
+    const lp = bar.querySelector('#ply-loop');
+    if (lp){ lp.classList.toggle('on', loopOn); lp.addEventListener('click', () => { loopOn = !loopOn; lp.classList.toggle('on', loopOn); }); }
+    const bi = bar.querySelector('#ply-barin');
+    if (bi) bi.addEventListener('change', () => { if (bi.value.trim()) applyBars(bi.value); });
+    const rep = bar.querySelector('#ply-rep');
+    if (rep) rep.addEventListener('click', e => { e.preventDefault(); const f = bar.querySelector('#ply-file'); if (f) f.click(); });
+    wireFile();
+
+    const tg = bar.querySelector('#ply-sync');
+    if (tg){
+      tg.classList.toggle('on', sync);
+      tg.textContent = sync ? 'Following the chart' : 'Follow the chart';
+      tg.addEventListener('click', () => { sync = !sync; render(); drawSync(); });
+    }
+    const mn = bar.querySelector('#ply-mapnew');
+    if (mn){ mn.hidden = !(sync && !map); mn.addEventListener('click', beginMap); }
+    const rm = bar.querySelector('#ply-remap');
+    if (rm){ rm.hidden = !map; rm.addEventListener('click', beginMap); }
+    const md = bar.querySelector('#ply-mapdel');
+    if (md){ md.hidden = !map; md.addEventListener('click', forgetMap); }
+    paint();
+  }
+
+  // ---- authoring a bar map
+  //
+  // Marking is done on the page itself: the player taps the start of each bar
+  // as they hear it, so one tap gives both the time and the place and the
+  // highlight is drawn from those same marks. Nothing is ever invented - if the
+  // page has not been marked, there is nothing to follow and it says so.
+
+  let prevMap = null, mapFor = null, mapPage = null, dbErr = null;
+
+  function markTap(e){
+    const img = document.querySelector('#sh-img');
+    if (!img || e.target !== img) return;
+    const r = img.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    e.stopPropagation();                 // and do not also dismiss the side panel
+    e.preventDefault();
+    mark((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  }
+
+  function mark(x, y){
+    map.push({
+      t: Math.max(0, audio.currentTime),
+      x: Math.min(0.999, Math.max(0.001, x)),
+      y: Math.min(0.999, Math.max(0.001, y)),
+    });
+    drawSync();
+    syncMsg();
+    const next = document.querySelector('#map-next');
+    if (next) next.textContent = 'bar ' + (map.length + 1);
+    const undo = document.querySelector('#map-undo');
+    if (undo) undo.disabled = !map.length;
+  }
+
+  function beginMap(){
+    if (!has) return;
+    prevMap = map;
+    if (document.querySelector('#ply-mapbar')) return;
+    map = [];
+    mapping = true;
+    wasPlaying = !audio.paused;
+    const sh = document.querySelector('#sheet'); if (sh) sh.classList.add('mapping');
+    const el = document.createElement('div');
+    el.className = 'mapbar'; el.id = 'ply-mapbar';
+    el.innerHTML =
+      '<span class="slab">Tap the <b>start of each bar</b> on the page as you hear it. Next: <b id="map-next">bar 1</b>.</span>' +
+      '<button class="ab" id="map-undo">Undo</button>' +
+      '<button class="ab" id="map-save">Save map</button>' +
+      '<button class="ab" id="map-cancel">Cancel</button>';
+    document.body.appendChild(el);
+    el.querySelector('#map-undo').addEventListener('click', () => { if (map.length){ map.pop(); drawSync(); syncMsg(); paintMapNext(); } });
+    el.querySelector('#map-save').addEventListener('click', () => endMap(true));
+    el.querySelector('#map-cancel').addEventListener('click', () => endMap(false));
+    document.addEventListener('click', markTap, true);
+    paintMapNext();
+    syncMsg();
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
+  }
+
+  function paintMapNext(){
+    const next = document.querySelector('#map-next');
+    if (next) next.textContent = 'bar ' + (map.length + 1);
+    const undo = document.querySelector('#map-undo');
+    if (undo) undo.disabled = !map.length;
+  }
+
+  async function endMap(save){
+    document.removeEventListener('click', markTap, true);
+    const sh = document.querySelector('#sheet'); if (sh) sh.classList.remove('mapping');
+    const el = document.querySelector('#ply-mapbar'); if (el) el.remove();
+    mapping = false;
+    if (save && map.length){
+      const rec = { tune, page: mapPage, bars: map, saved: Date.now() };
+      try {
+        await DB.put('maps', tune, rec);
+        mapFor = mapPage;
+        sync = true;
+      } catch (err){
+        dbErr = 'Could not save the bar map: ' + (err && err.message);
+      }
+    } else {
+      if (save) dbErr = 'A bar map needs at least one bar marked.';
+      map = prevMap;
+    }
+    if (!wasPlaying) audio.pause();
+    render();
+    if (dbErr){ notice(dbErr); dbErr = null; }
+  }
+
+  async function forgetMap(){
+    map = null; mapFor = null; sync = false;
+    try { await DB.del('maps', tune); }
+    catch (err){ dbErr = 'Could not delete the bar map: ' + (err && err.message); }
+    render();
+    if (dbErr){ notice(dbErr); dbErr = null; }
+  }
+
+  async function load(t){
+    tune = t;
+    A = B = null; dur = 0; rate = 1;
+    map = null; mapFor = null; sync = false; mapping = false; dbErr = null;
+    audio.playbackRate = 1;
+    try {
+      const d = await api('/api/audio/' + encodeURIComponent(t));
+      has = !!(d && d.present);
+    } catch (e) { has = false; }
+    if (has){
+      audio.src = '/api/audio/' + encodeURIComponent(t) + '/file';
+      // The bar map lives in the browser's own store, keyed by the tune.
+      try {
+        const stored = await DB.get('maps', t);
+        if (stored && Array.isArray(stored.bars) && stored.bars.length){
+          map = stored.bars;
+          mapFor = stored.page == null ? null : stored.page;
+        }
+      } catch (e){
+        dbErr = 'This browser would not open its local store, so following the page is unavailable: ' + (e && e.message);
+      }
+    } else {
+      audio.removeAttribute('src');
+    }
+    render();
+    if (dbErr){ notice(dbErr); dbErr = null; }
+  }
+
+  async function upload(file){
+    const t = tune; if (!t) return;
+    try {
+      const res = await fetch('/api/audio/' + encodeURIComponent(t), {
+        method: 'POST', body: file, headers: { 'X-File-Name': file.name || 'recording' }
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      await load(t);
+      audio.play().catch(() => {});
+    } catch (e) {
+      notice('Could not save that recording: ' + esc(e.message));
+    }
+  }
+
+  window.Player = {
+    tuneKey,
+    open(r){
+      mapPage = (r && r.pdf_page != null) ? r.pdf_page : (r && r.page != null ? r.page : null);
+      load(tuneKey(r));
+    },
+    stop(){
+      if (mapping) endMap(false);
+      try { audio.pause(); } catch (e) {}
+      try { audio.currentTime = 0; } catch (e) {}
+      halt();
+    },
+    get audio(){ return audio; },
+
+    // ---- the controls the coach drives as well as the player
+    get tune(){ return tune; },
+    get recording(){ return has; },
+    get playing(){ return !audio.paused; },
+    play(){ return audio.play().catch(() => {}); },
+    pause(){ audio.pause(); },
+    seek(t){ if (isFinite(t)) audio.currentTime = Math.max(0, Math.min(dur || 0, t)); paint(); },
+    get speed(){ return rate; },
+    setSpeed(r){
+      rate = Math.min(2, Math.max(0.25, Number(r) || 1));
+      audio.playbackRate = rate;
+      const tp = bar.querySelector('#ply-tempo'); if (tp) tp.value = rate;
+      const lab = bar.querySelector('#ply-rate'); if (lab) lab.textContent = rate.toFixed(2) + '×';
+      paint();
+      return rate;
+    },
+    get loop(){ return { a: A, b: B, on: loopOn }; },
+    loopBars(f, t2){
+      // Returns the loop on success, or {error} saying why it could not be set,
+      // so the coach can pass on the real reason instead of one guess.
+      if (!mapHere()) return { error: 'There is no bar map for this recording, so its bars cannot be named. Use map_bars first, or give the loop start and end in seconds.' };
+      if (!(dur > 0)) return { error: 'The recording is not loaded, so its bars cannot be looped yet.' };
+      const r = loopFromBars(Number(f), t2 == null ? Number(f) : Number(t2));
+      if (!r) return { error: 'Those bars are not on this page.' };
+      const lb = bar.querySelector('#ply-loop'); if (lb) lb.classList.add('on');
+      paint();
+      return { from: r[0], to: r[1], a: A, b: B, on: loopOn };
+    },
+    setLoop(a, b, on){
+      if (a != null) A = Math.max(0, Math.min(dur || 0, Number(a)));
+      if (b != null) B = Math.max(0, Math.min(dur || 0, Number(b)));
+      if (A != null && B != null && B <= A) B = null;
+      if (on != null) loopOn = !!on;
+      paint();
+      return { a: A, b: B, on: loopOn };
+    },
+    // Follow the printed page: the map and the toggle behind it. `sync` off
+    // with no map is explained, never guessed at.
+    get sync(){ return sync; },
+    setSync(v){
+      sync = !!v;
+      render();
+      drawSync();
+      return sync;
+    },
+    get map(){ return map ? map.slice() : null; },
+    // The same map, but only when it was made on the page on screen - anything
+    // that names bars (the loop, an annotation) must ask for this one.
+    get mapHere(){ const mm = mapHere(); return mm ? mm.slice() : null; },
+    get page(){ return mapPage; },      // the page on screen right now
+    get mapPage(){ return mapFor; },    // the page the saved map was made on
+    startMap(){ beginMap(); },
+    cancelMap(){ endMap(false); },
+    mapBars(){ return map ? map.length : 0; },
+    clearMap(){ return forgetMap(); },
+  };
+})();
+
+// ================================================================ tools
+// A metronome and a tuner, both entirely in the browser. The metronome queues
+// its clicks off the audio clock - never off a timer, which drifts - and the
+// tuner reads the microphone through pitchy's McLeod detector, showing a note
+// only when it is sure of it.
+
+const Metro = (function(){
+  let ctx = null, timer = null, raf = 0, next = 0, beat = 0, on = false;
+  let bpm = 96, beats = 4, accent = true;
+  let taps = [];
+  const queue = [];                       // clicks scheduled, waiting to light
+  let ui = null;
+
+  function ac(){
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx;
+  }
+
+  function click(at, first){
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'square';
+    o.frequency.value = first ? 1760 : 1100;
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(first ? 0.5 : 0.22, at + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.05);
+    o.connect(g).connect(ctx.destination);
+    o.start(at); o.stop(at + 0.06);
+  }
+
+  // Queue every click that falls inside the next 120 ms. The timer only polices
+  // the queue; the audio clock decides when each click really sounds.
+  function sched(){
+    while (next < ctx.currentTime + 0.12){
+      const i = beat % beats;
+      click(next, accent && i === 0);
+      queue.push({ t: next, i });
+      next += 60 / bpm;
+      beat++;
+    }
+  }
+
+  let litBeat = -1;                       // the beat the ruler is showing
+  function light(){
+    const now = ctx.currentTime;
+    // A beat stays lit until the next one sounds, so the beat that has most
+    // recently passed is remembered rather than reset - resetting it would
+    // blink each beat for a single frame.
+    while (queue.length && queue[0].t <= now) litBeat = queue.shift().i;
+    if (ui) ui.beats(litBeat);
+    raf = requestAnimationFrame(light);
+  }
+
+  function start(){
+    ac();
+    next = ctx.currentTime + 0.08;
+    beat = 0; queue.length = 0; litBeat = -1;
+    timer = setInterval(sched, 25);
+    raf = requestAnimationFrame(light);
+    on = true;
+  }
+
+  function stop(){
+    clearInterval(timer); timer = null;
+    cancelAnimationFrame(raf); raf = 0;
+    queue.length = 0; litBeat = -1;
+    on = false;
+    if (ui) ui.beats(-1);
+  }
+
+  return {
+    get on(){ return on; },
+    get bpm(){ return bpm; },
+    get beats(){ return beats; },
+    setUi(u){ ui = u; },
+    // Idempotent, so the coach can say "start the metronome" without having to
+    // know whether it is already running.
+    setOn(v){
+      const want = !!v;
+      if (want !== on){ want ? start() : stop(); }
+      if (ui) ui.state();
+      return on;
+    },
+    toggle(){ on ? stop() : start(); if (ui) ui.state(); },
+    setBpm(v){ bpm = Math.max(40, Math.min(240, Math.round(v))); if (ui) ui.bpm(); },
+    nudge(d){ this.setBpm(bpm + d); },
+    setBeats(n){ beats = Math.max(2, Math.min(7, n)); },
+    setAccent(v){ accent = !!v; },
+    // Tap tempo: the mean of the last few gaps, which settles on a steady tap.
+    tap(){
+      const t = performance.now();
+      if (taps.length && t - taps[taps.length - 1] > 2000) taps = [];
+      taps.push(t);
+      if (taps.length > 5) taps.shift();
+      if (taps.length >= 2){
+        let sum = 0;
+        for (let i = 1; i < taps.length; i++) sum += taps[i] - taps[i - 1];
+        this.setBpm(60000 / (sum / (taps.length - 1)));
+      }
+    },
+  };
+})();
+
+// `const Metro` makes a script-scoped binding, not a window property, and the
+// coach reaches it through window - so put it there explicitly, the same way
+// Player and Tuner are exposed.
+window.Metro = Metro;
+
+function toolsMarkup(){
+  const opts = [2, 3, 4, 5, 6, 7]
+    .map(n => '<option value="' + n + '"' + (n === 4 ? ' selected' : '') + '>' + n + '</option>').join('');
+  return '' +
+  '<div class="coachhead"><h2>Tools</h2>' +
+    '<p>A metronome, a tuner and your practice log, right here — so you never leave the chart.</p></div>' +
+
+  '<div class="tcard">' +
+    '<h3>Metronome</h3>' +
+    '<p class="tip">Keep time while you shed. The first beat of the bar is accented.</p>' +
+    '<div class="tread">' +
+      '<button class="tstep" id="m-down" aria-label="slower">−</button>' +
+      '<div class="big"><span id="m-bpm">96</span><u>BPM</u></div>' +
+      '<button class="tstep" id="m-up" aria-label="faster">+</button>' +
+    '</div>' +
+    '<div class="tbeats" id="m-dots"></div>' +
+    '<input class="tslider" id="m-slide" type="range" min="40" max="240" step="1" value="96" aria-label="tempo">' +
+    '<div class="trow">' +
+      '<button class="tbtn wide" id="m-go">Start</button>' +
+      '<button class="tbtn" id="m-tap" title="tap four beats to set the tempo">Tap</button>' +
+    '</div>' +
+    '<div class="trefrow">' +
+      '<span class="tlab">Beats per bar</span>' +
+      '<select class="tnum" id="m-beats">' + opts + '</select>' +
+      '<label class="tlab"><input type="checkbox" id="m-acc" checked> Accent first beat</label>' +
+    '</div>' +
+  '</div>' +
+
+  '<div class="tcard">' +
+    '<h3>Tuner</h3>' +
+    '<p class="tip">Play into the microphone. A note appears only when it is clear ' +
+      'enough to trust, so the readout never flickers.</p>' +
+    '<div class="tnote off" id="t-note">—</div>' +
+    '<div class="tmeter"><div class="mid"></div><div class="needle" id="t-needle"></div></div>' +
+    '<div class="tcents"><span>−50¢</span><span id="t-hz">— Hz</span><span>+50¢</span></div>' +
+    '<div class="trow" style="margin-top:14px">' +
+      '<button class="tbtn wide" id="t-go">Start listening</button>' +
+    '</div>' +
+    '<p class="tunerhint" id="t-hint">The microphone is off.</p>' +
+    '<div class="trefrow"><span class="tlab">Reference A4</span>' +
+      '<input class="tnum" id="t-a4" type="number" min="400" max="480" step="1" value="440">' +
+      '<span class="tlab">Hz</span>' +
+      '<button class="tbtn" id="t-spell" title="name the notes with flats or sharps">♭</button></div>' +
+  '</div>' +
+
+  '<div class="tcard">' +
+    '<h3>Practice log</h3>' +
+    '<p class="tip">Every tune you log is kept on this machine — no account, no network.</p>' +
+    '<div class="tread">' +
+      '<div class="big"><span id="pr-streak">0</span><u>day streak</u></div>' +
+    '</div>' +
+    '<p class="tunerhint" id="pr-today">Nothing logged yet.</p>' +
+    '<div class="trow">' +
+      '<button class="tbtn wide" id="pr-log">Log this tune</button>' +
+      '<button class="tbtn" id="pr-what">What should I play today?</button>' +
+    '</div>' +
+    '<div id="pr-sug"></div>' +
+    '<h3 style="margin-top:18px">Recent</h3>' +
+    '<div class="tlist" id="pr-list"></div>' +
+    '<div class="trow" style="margin-top:12px">' +
+      '<button class="tbtn" id="pr-export">Export the log</button>' +
+      '<button class="tbtn" id="pr-import">Import</button>' +
+      '<input type="file" id="pr-file" accept="application/json,.json" style="display:none">' +
+    '</div>' +
+  '</div>';
+}
+
+let toolsBuilt = false, toolsRefresh = null;
+// Show the Tools tab and bring whatever it is displaying up to date. The panel
+// is only built once, so anything that changes the state from outside (the
+// coach, a key press) needs this rather than toolsLoad alone.
+function toolsShow(){
+  switchTab('tools');
+  toolsLoad();
+  if (toolsRefresh) toolsRefresh();
+}
+function toolsLoad(){
+  const el = $('#tab-tools');
+  if (!el || toolsBuilt) return;
+  el.innerHTML = toolsMarkup();
+  toolsBuilt = true;
+
+  // ---- metronome
+  const dots = $('#m-dots');
+  const ruler = () => {
+    let h = '';
+    for (let i = 0; i < Metro.beats; i++) h += '<i' + (i === 0 ? ' class="first"' : '') + '></i>';
+    dots.innerHTML = h;
+  };
+  const lightDots = i => {
+    const kids = dots.children;
+    for (let k = 0; k < kids.length; k++) kids[k].classList.toggle('on', k === i);
+  };
+  Metro.setUi({
+    beats: lightDots,
+    bpm(){ $('#m-bpm').textContent = Metro.bpm; $('#m-slide').value = Metro.bpm; },
+    state(){ const b = $('#m-go'); b.textContent = Metro.on ? 'Stop' : 'Start'; b.classList.toggle('on', Metro.on); },
+  });
+  ruler(); lightDots(-1);
+  $('#m-down').addEventListener('click', () => Metro.nudge(-1));
+  $('#m-up').addEventListener('click', () => Metro.nudge(1));
+  $('#m-slide').addEventListener('input', e => Metro.setBpm(e.target.value));
+  $('#m-go').addEventListener('click', () => Metro.toggle());
+  $('#m-tap').addEventListener('click', () => Metro.tap());
+  $('#m-beats').addEventListener('change', e => { Metro.setBeats(+e.target.value); ruler(); });
+  $('#m-acc').addEventListener('change', e => Metro.setAccent(e.target.checked));
+
+  // ---- tuner
+  const tNote = $('#t-note'), tNeedle = $('#t-needle'), tHz = $('#t-hz'),
+        tHint = $('#t-hint'), tGo = $('#t-go'), tA4 = $('#t-a4'), tSpell = $('#t-spell');
+
+  // Flats by default, because this is a jazz app: a horn player reads Bb, Eb, Ab.
+  let spell = 'flat';
+  try { spell = localStorage.getItem('rb.tuner.spelling') || 'flat'; } catch (e) {}
+  const paintSpell = () => { tSpell.textContent = spell === 'sharp' ? '♯' : '♭'; };
+  paintSpell();
+  if (window.Tuner) window.Tuner.setSpelling(spell);
+  tSpell.addEventListener('click', () => {
+    spell = spell === 'sharp' ? 'flat' : 'sharp';
+    try { localStorage.setItem('rb.tuner.spelling', spell); } catch (e) {}
+    if (window.Tuner) window.Tuner.setSpelling(spell);
+    paintSpell();
+  });
+
+  function paintRead(p){
+    if (!p){
+      tNote.textContent = '—';
+      tNote.classList.add('off'); tNote.classList.remove('intune');
+      tNeedle.style.left = '50%'; tNeedle.classList.remove('intune');
+      tHz.textContent = '— Hz';
+      return;
+    }
+    const inTune = Math.abs(p.cents) <= 5;
+    tNote.textContent = p.name;
+    tNote.classList.remove('off');
+    tNote.classList.toggle('intune', inTune);
+    tNeedle.style.left = Math.max(2, Math.min(98, 50 + p.cents * 0.96)) + '%';
+    tNeedle.classList.toggle('intune', inTune);
+    tHz.textContent = p.hz.toFixed(1) + ' Hz';
+  }
+
+  tGo.addEventListener('click', async () => {
+    if (!window.Tuner){ tHint.textContent = 'The tuner is still loading…'; return; }
+    if (window.Tuner.running){
+      window.Tuner.stop();
+      tGo.textContent = 'Start listening'; tGo.classList.remove('on');
+      paintRead(null);
+      return;
+    }
+    tHint.textContent = 'Asking for the microphone…';
+    const ok = await window.Tuner.start({
+      a4: parseFloat(tA4.value) || 440,
+      spelling: spell,
+      onPitch: paintRead,
+      onState: s => { tHint.textContent = s; },
+    });
+    tGo.textContent = ok ? 'Stop' : 'Start listening';
+    tGo.classList.toggle('on', ok);
+    if (!ok) paintRead(null);
+  });
+  tA4.addEventListener('input', () => {
+    if (window.Tuner) window.Tuner.setA4(parseFloat(tA4.value) || 440);
+  });
+
+  // ---- practice log
+  const prRefresh = async () => {
+    let s;
+    try { s = await Practice.summary(); }
+    catch (e){ const n = $('#pr-today'); if (n) n.textContent = 'The local store would not open, so the log is unavailable.'; return; }
+    const st = $('#pr-streak'); if (st) st.textContent = String(s.streak);
+    const note = $('#pr-today');
+    if (note){
+      note.textContent = !s.days
+        ? 'Nothing logged yet — log the tune you are working on and the streak starts today.'
+        : (s.today
+            ? 'Logged today. ' + s.days + ' day' + (s.days === 1 ? '' : 's') + ' on file, ' + s.tunes + ' tune' + (s.tunes === 1 ? '' : 's') + '.'
+            : 'Not logged today yet — the streak stands at ' + s.streak + (s.streak === 1 ? ' day' : ' days') + '.');
+    }
+    const list = $('#pr-list');
+    if (list){
+      const recent = s.recent.slice(0, 8);
+      list.innerHTML = recent.length
+        ? recent.map(x => '<div><b>' + esc(x.title) + '</b><i>' + esc(Practice.ago(x.day)) + '</i></div>').join('')
+        : '<div class="tempty">No tunes logged yet.</div>';
+    }
+  };
+
+  const prLog = $('#pr-log');
+  if (prLog) prLog.addEventListener('click', async () => {
+    const title = (cur && (cur.tune || cur.title)) || '';
+    if (!title){ notice('Open a tune first, then log it.'); return; }
+    try { await Practice.log(title, { book: cur.book || null }); notice('Logged ' + title + '.'); }
+    catch (e){ notice('Could not log that: ' + (e && e.message)); }
+    prRefresh();
+  });
+
+  const prWhat = $('#pr-what');
+  if (prWhat) prWhat.addEventListener('click', async () => {
+    const box = $('#pr-sug');
+    if (!box) return;
+    box.innerHTML = '<p class="tunerhint">Thinking…</p>';
+    try {
+      const sug = await Practice.whatToPlay();
+      box.innerHTML = sug.length
+        ? '<div class="tsug">' + sug.map(x =>
+            '<div><b>' + esc(x.title) + '</b><span>' + esc(x.why) + '</span></div>').join('') + '</div>'
+        : '<p class="tunerhint">Nothing to suggest yet.</p>';
+    } catch (e){ box.innerHTML = '<p class="tunerhint">Could not work that out: ' + esc(e && e.message) + '</p>'; }
+  });
+
+  const prExport = $('#pr-export');
+  if (prExport) prExport.addEventListener('click', async () => {
+    try { const n = await Practice.exportLog(); if (!n) notice('The log is empty, so there is nothing to export yet.'); }
+    catch (e){ notice('Could not export the log: ' + (e && e.message)); }
+  });
+
+  const prFile = $('#pr-file'), prImport = $('#pr-import');
+  if (prImport && prFile) prImport.addEventListener('click', () => prFile.click());
+  if (prFile) prFile.addEventListener('change', async () => {
+    const f = prFile.files && prFile.files[0];
+    prFile.value = '';
+    if (!f) return;
+    try { const n = await Practice.importLog(await f.text()); notice('Merged ' + n + ' day' + (n === 1 ? '' : 's') + ' into the log.'); }
+    catch (e){ notice('Could not read that file: ' + (e && e.message)); }
+    prRefresh();
+  });
+
+  prRefresh();
+  toolsRefresh = prRefresh;
+}
+
+// ---------- first-run book import
+//
+// The packaged app ships without the books; on first launch they are copied
+// into the app's own data folder (server side), item by item. This panel only
+// appears while that is still outstanding, so it never gets in the way of the
+// browser or a returning player. It polls the server for honest progress.
+const FirstRun = (() => {
+  let timer = 0;
+  const el = id => document.getElementById(id);
+  const fmt = n => {
+    const u = ['B','KB','MB','GB']; let i = 0, v = n || 0;
+    while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+    return v.toFixed(i && v < 10 ? 1 : 0) + ' ' + u[i];
+  };
+  const pct = it => {
+    if (it.status === 'done') return 100;
+    const t = it.bytes || it.files || 0;
+    const d = it.bytes_done || it.files_done || 0;
+    return t ? Math.min(100, Math.round(100 * d / t)) : (it.status === 'running' ? 5 : 0);
+  };
+  function stop(){ if (timer) { clearInterval(timer); timer = 0; } }
+  function render(st){
+    const box = el('firstrun'); if (!box) return;
+    // Stay visible while anything is still being copied, even after the four
+    // items look "present" - a part is only really done when it is done.
+    if (!st || (!st.needs_import && !st.running)){ box.hidden = true; stop(); return; }
+    box.hidden = false;
+    const src = st.source;
+    el('fr-src').hidden = !!src;
+    if (!src){
+      el('fr-msg').textContent = 'This app keeps its own copy of your books. '
+        + 'Tell it where they are - the folder that holds RealBook-All, RealBook-Eb, '
+        + 'Library and Exercises - and it will copy them in, one part at a time.';
+    } else if (st.running){
+      el('fr-msg').textContent = 'Importing your books. You can leave this open; '
+        + 'if it stops, starting again carries on where it left off.';
+    } else {
+      el('fr-msg').textContent = 'Books not in place yet, from ' + src + '.';
+    }
+    el('fr-items').innerHTML = (st.items || []).map(it => {
+      const label = { 'RealBook-All':'The full books', 'RealBook-Eb':'The E flat books',
+                      'Library':'The practice Library', 'Exercises':'The exercise shelves' }[it.item] || it.item;
+      let note = it.status;
+      if (it.status === 'running') note = fmt(it.bytes_done || 0) + ' of ' + fmt(it.bytes) ;
+      else if (it.status === 'done' || it.present) note = 'in place';
+      else if (it.status === 'failed') note = 'failed: ' + (it.error || 'unknown');
+      else if (it.status === 'missing') note = 'not found in that folder';
+      return `<div class="fr-item"><div class="fr-top"><span class="fr-name">${esc(label)}</span>`
+        + `<span class="fr-note">${esc(note)}</span></div>`
+        + `<div class="fr-bar"><i style="width:${pct(it)}%"></i></div></div>`;
+    }).join('');
+    el('fr-go').textContent = st.running ? 'Importing…' : 'Import books';
+    el('fr-go').disabled = !!st.running || (!src && !(el('fr-path').value || '').trim());
+  }
+  async function poll(){ render(await api('/api/import/status').catch(() => null)); }
+  async function check(){
+    const st = await api('/api/import/status').catch(() => null);
+    if (!st || !st.needs_import) return;      // books already there: stay out of the way
+    render(st);
+    if (st.running) timer = setInterval(poll, 1000);
+  }
+  document.addEventListener('DOMContentLoaded', () => {
+    const go = el('fr-go'), skip = el('fr-skip'), path = el('fr-path');
+    if (!go) return;
+    go.addEventListener('click', async () => {
+      const src = (path.value || '').trim();
+      const body = src ? JSON.stringify({ source: src }) : '{}';
+      const r = await api('/api/import/start', { method:'POST',
+        headers:{ 'Content-Type':'application/json' }, body }).catch(() => null);
+      if (r && r.started === false) notice(r.reason || 'The import did not start.');
+      render(r && r.status); 
+      if (!timer) timer = setInterval(poll, 1000);
+    });
+    skip.addEventListener('click', () => { el('firstrun').hidden = true; stop(); });
+    go.disabled = true;               // until a source is known or typed
+    path.addEventListener('input', () => { go.disabled = !path.value.trim(); });
+    check();
+  });
+  return { check, stop };
+})();
+
 boot();
+</script>
+<script type="module">
+// The tuner is the only part of the app that needs a module: pitchy 4 is ESM.
+// Everything it exposes is on window.Tuner, so the plain script above (which
+// owns the panel) can drive it without knowing how it works.
+import { PitchDetector } from '/static/vendor/pitchy.js';
+
+const NAMES_SHARP = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const NAMES_FLAT  = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+const CLARITY = 0.9;      // below this the detector is guessing, so nothing is shown
+const HOLD_MS = 450;      // keep the last sure reading this long, to stop flicker
+
+let ctx = null, stream = null, analyser = null, buf = null, det = null, raf = 0;
+let a4 = 440, onPitch = null, onState = null, held = null, heldAt = 0;
+// Flat by default: this is a jazz app, and a horn player reads Bb, Eb and Ab.
+let spelling = 'flat';
+
+function noteOf(hz){
+  const midi = 69 + 12 * Math.log2(hz / a4);
+  const m = Math.round(midi);
+  const names = spelling === 'sharp' ? NAMES_SHARP : NAMES_FLAT;
+  return {
+    name: names[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1),
+    cents: Math.max(-50, Math.min(50, Math.round((midi - m) * 100))),
+    hz,
+  };
+}
+
+function frame(){
+  analyser.getFloatTimeDomainData(buf);
+  const [hz, clarity] = det.findPitch(buf, ctx.sampleRate);
+  const now = performance.now();
+  if (hz > 0 && clarity > CLARITY){
+    held = noteOf(hz); heldAt = now;
+    if (onPitch) onPitch(held);
+  } else if (held && now - heldAt < HOLD_MS){
+    if (onPitch) onPitch(held);
+  } else {
+    held = null;
+    if (onPitch) onPitch(null);
+  }
+  raf = requestAnimationFrame(frame);
+}
+
+window.Tuner = {
+  get running(){ return !!raf; },
+
+  async start(opts){
+    opts = opts || {};
+    a4 = opts.a4 || 440;
+    onPitch = opts.onPitch || null;
+    onState = opts.onState || null;
+    if (opts.spelling) spelling = opts.spelling === 'sharp' ? 'sharp' : 'flat';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      if (onState) onState('This browser will not open the microphone.');
+      return false;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      });
+    } catch (e) {
+      if (onState) onState('The microphone was refused. Allow it for this site, then try again.');
+      return false;
+    }
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') await ctx.resume();
+    const src = ctx.createMediaStreamSource(stream);
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    det = PitchDetector.forFloat32Array(analyser.fftSize);
+    buf = new Float32Array(analyser.fftSize);
+    src.connect(analyser);                 // analysis only; nothing is played back
+    if (onState) onState('Listening — play a long note.');
+    if (raf) cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(frame);
+    return true;
+  },
+
+  stop(){
+    if (raf){ cancelAnimationFrame(raf); raf = 0; }
+    if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+    if (ctx){ try { ctx.close(); } catch (e) {} ctx = null; }
+    analyser = null; det = null; buf = null; held = null;
+    if (onPitch) onPitch(null);
+    if (onState) onState('The microphone is off.');
+  },
+
+  setA4(v){ a4 = v || 440; },
+
+  // A horn player reads flats; a piano player may prefer sharps.
+  setSpelling(s){
+    spelling = s === 'sharp' ? 'sharp' : 'flat';
+    if (held) held = noteOf(held.hz);
+    if (onPitch && held) onPitch(held);
+  },
+  get spelling(){ return spelling; },
+};
 </script>
 </body>
 </html>

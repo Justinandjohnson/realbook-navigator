@@ -117,7 +117,7 @@ check("router hard-pins DeepSeek by exclusion", j.get("excluded_families", 0) >=
 
 r = c.get("/api/coach/tools")
 _names = [t.get("name") for t in r.json().get("tools", [])]
-check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 25,
+check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 41,
       f"{len(_names)} tools")
 check("the coach can enumerate scale ids", "list_scales" in _names)
 check("the coach can reach the practice shelf",
@@ -132,6 +132,22 @@ check("the coach can browse by composer", "find_by_creator" in _names)
 check("the coach can read the changes", "get_changes" in _names)
 check("the coach can drill a key", "key_drill" in _names)
 check("the coach can plan a song", "song_plan" in _names)
+check("the coach can play the recording", "play_tune" in _names and "stop_playback" in _names)
+check("the coach can slow the recording without moving the pitch", "set_speed" in _names)
+check("the coach can loop a section", "set_loop" in _names)
+check("the coach can follow the chart while it plays", "follow_chart" in _names and "map_bars" in _names)
+check("the coach can move the changes to another key", "transpose_chart" in _names)
+check("the coach can run the metronome and the tuner",
+      "metronome" in _names and "tuner" in _names)
+check("the coach can log practice and read the log",
+      "log_practice" in _names and "practice_log" in _names and "what_to_play" in _names)
+check("the coach can mark up the chart",
+      all(n in _names for n in ("read_annotations", "note_chart", "highlight_bars", "clear_annotations")))
+_gotab = next((t for t in c.get("/api/coach/tools").json().get("tools", [])
+               if t.get("name") == "go_tab"), {})
+check("the coach can switch to the tools tab",
+      "tools" in (_gotab.get("parameters", {}).get("properties", {})
+                  .get("tab", {}).get("enum", [])))
 
 r = c.get("/api/coach/scales")
 _sc = r.json()
@@ -446,6 +462,106 @@ check("a page past the end is refused", r.status_code == 404)
 r = c.get("/api/library/search", params={"q": "DMAJ7", "limit": 3})
 _j = r.json()
 check("the book search can also find changes", r.status_code == 200 and "changes" in _j)
+
+# ------------------------------------------------------- changes / transpose
+# The chord read covers the E FLAT edition, so another instrument's page number
+# names a different tune. The route resolves the tune by name instead, and
+# refuses rather than showing another tune's chords.
+_chpage = None
+if _one:
+    for _p in (60, 40, 100):
+        if c.get(f"/api/harmony/{_one}/{_p}").status_code == 200:
+            _chpage = _p
+            break
+if _chpage:
+    _base = c.get(f"/api/harmony/{_one}/{_chpage}").json()
+    r = c.get(f"/api/changes/{_one}/{_chpage}")
+    _cg = r.json()
+    check("the changes can be read without moving them",
+          r.status_code == 200 and _cg.get("moved") is False
+          and _cg.get("chords") == _base.get("chords"),
+          f"{len(_cg.get('chords') or [])} chords, key {_cg.get('key_to')}")
+    check("moved changes still admit they were machine read",
+          "machine read" in (_cg.get("source") or "").lower())
+    r = c.get(f"/api/changes/{_one}/{_chpage}", params={"key": "Bb"})
+    _cb = r.json()
+    check("the changes can be moved to another key",
+          r.status_code == 200 and _cb.get("moved") is True
+          and _cb.get("key_to") == "Bb major"
+          and _cb.get("chords") != _base.get("chords"),
+          f"key_to={_cb.get('key_to')}")
+    r = c.get(f"/api/changes/{_one}/{_chpage}", params={"instrument": "Eb"})
+    check("the E flat part keeps the book's own chords",
+          r.status_code == 200 and r.json().get("chords") == _base.get("chords"))
+    r = c.get(f"/api/changes/{_one}/{_chpage}", params={"instrument": "Kazoo"})
+    check("an instrument we do not know is refused", r.status_code == 400)
+    r = c.get(f"/api/changes/{_one}/99999")
+    check("changes for a page past the end are refused", r.status_code == 404)
+    r = c.get(f"/api/changes/{_one}/{_chpage}",
+              params={"instrument": "C", "title": "ZZZ NOT A REAL TUNE"})
+    check("another instrument's page is refused when the tune is not matched",
+          r.status_code == 404 and "E flat edition" in r.json().get("detail", ""),
+          (r.json().get("detail") or "")[:60])
+    r = c.get(f"/api/changes/{_one}/{_chpage}",
+              params={"instrument": "C", "title": "AUTUMN IN NEW YORK"})
+    _ca = r.json()
+    check("a matched tune is read from its E flat page in the player's own key",
+          r.status_code == 200 and _ca.get("title_matched") is True
+          and _ca.get("written_key") == "F major" and _ca.get("chords", [""])[0] == "G-7",
+          f"page_read={_ca.get('page_read')} written_key={_ca.get('written_key')}")
+else:
+    check("the changes can be read without moving them", False, "no page with changes found")
+
+# ------------------------------------------------------------------ audio
+# The app ships no recordings; the player brings their own. One file per tune,
+# served back with byte ranges so an <audio> element can seek and loop inside it.
+import pathlib as _pl
+AUDIO_DIR = _pl.Path("/Users/jjohnson/Jazz/RealBook-App/audio")
+TUNE = "zzz-selftest"
+c.delete(f"/api/audio/{TUNE}")             # start clean whatever a run left behind
+r = c.get(f"/api/audio/{TUNE}")
+check("a tune with no recording says so",
+      r.status_code == 200 and r.json().get("present") is False)
+_blob = b"RIFF" + bytes(range(256)) * 16   # a small stand-in for a recording
+r = c.post(f"/api/audio/{TUNE}", content=_blob, headers={"X-File-Name": "take.mp3"})
+_j = r.json()
+check("a recording can be stored against a tune",
+      r.status_code == 200 and _j.get("present") is True and _j.get("bytes") == len(_blob),
+      f"{_j.get('name')} {_j.get('bytes')} bytes")
+r = c.get(f"/api/audio/{TUNE}")
+_j = r.json()
+check("the stored recording reports its kind and size",
+      _j.get("present") is True and _j.get("ext") == ".mp3" and _j.get("bytes") == len(_blob))
+r = c.get(f"/api/audio/{TUNE}/file")
+check("the recording is served back byte for byte",
+      r.status_code == 200 and r.content == _blob)
+r = c.get(f"/api/audio/{TUNE}/file", headers={"Range": "bytes=0-99"})
+check("the recording answers a byte range",
+      r.status_code == 206 and len(r.content) == 100
+      and r.headers.get("content-range") == f"bytes 0-99/{len(_blob)}",
+      f"{r.status_code} {r.headers.get('content-range')}")
+r = c.post(f"/api/audio/{TUNE}", content=_blob + b"x", headers={"X-File-Name": "second.wav"})
+_j = r.json()
+check("a second recording replaces the first",
+      r.status_code == 200 and str(_j.get("name", "")).endswith(".wav")
+      and _j.get("bytes") == len(_blob) + 1)
+check("only one recording is kept per tune",
+      len(list(AUDIO_DIR.glob(TUNE + ".*"))) == 1)
+r = c.post(f"/api/audio/{TUNE}", content=b"")
+check("an empty upload is refused", r.status_code == 400)
+r = c.post(f"/api/audio/{TUNE}", content=_blob, headers={"X-File-Name": "no/pe/../.bin"})
+check("a hostile file name cannot escape the audio folder",
+      r.status_code == 200
+      and all(p.parent == AUDIO_DIR for p in AUDIO_DIR.glob(TUNE + ".*")))
+r = c.get("/api/audio/a..b")
+check("a tune key cannot climb out of its folder", r.status_code in (400, 404))
+r = c.delete(f"/api/audio/{TUNE}")
+check("a recording can be forgotten",
+      r.status_code == 200 and r.json().get("removed") == 1)
+r = c.get(f"/api/audio/{TUNE}")
+check("the forgotten recording is gone", r.json().get("present") is False)
+check("the audio folder is left clean",
+      not list(AUDIO_DIR.glob(TUNE + ".*")))
 
 print()
 if fails:
