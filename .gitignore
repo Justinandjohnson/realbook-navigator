@@ -20,6 +20,9 @@ RealBook-App/cache/
 **/__pycache__/
 *.pyc
 
+# --- PyInstaller's work and dist directories (build-sidecar.sh) ---
+RealBook-App/build/
+
 # --- scratch preview renders (kit review sheets and the like) ---
 _*.png
 
