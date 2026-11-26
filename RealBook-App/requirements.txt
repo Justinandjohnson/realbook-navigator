@@ -15,4 +15,4 @@ pymupdf>=1.24
 # Optional. Only imported at runtime when REALBOOK_SENTRY_DSN is set; see the
 # "crash reporting" block in server.py. Leave installed so the packaged sidecar
 # can report errors when an operator turns it on.
-sentry-sdk>=2.0
+sentry-sdk>=2.75.0
