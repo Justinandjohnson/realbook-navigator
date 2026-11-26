@@ -89,6 +89,7 @@ cd "$APP"
   --hidden-import notation_ai \
   --hidden-import fingering \
   --hidden-import transcribe \
+  --hidden-import onnxruntime \
   --collect-binaries pymupdf \
   --collect-data pymupdf \
   --exclude-module torch \
