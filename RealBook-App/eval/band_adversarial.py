@@ -50,6 +50,12 @@ for name, grid, kw in [
     ("a grid with a non-dict bar", {"bars": ["x"]}, {}),
     ("a grid of 2000 bars", {"bars": [{"cells": []}] * 2000}, {}),
     ("a 13-beat time signature", {"bars": [{"cells": []}], "time": 13}, {}),
+    ("a meter this band cannot count", {"bars": [{"cells": []}], "time": "7/8"}, {}),
+    ("an unreadable meter string", {"bars": [{"cells": []}], "time": "quick"}, {}),
+    ("a meter that is not a value", {"bars": [{"cells": []}], "time": {"n": 1}}, {}),
+    ("a zero-beat meter", {"bars": [{"cells": []}], "time": 0}, {}),
+    ("a non-power-of-two denominator", {"bars": [{"cells": []}], "time": "6/7"}, {}),
+    ("a meter with a zero denominator", {"bars": [{"cells": []}], "time": "4/0"}, {}),
 ]:
     try:
         band.arrange(grid, "swing-medium", **kw)
@@ -76,6 +82,16 @@ for name, kw in [
         check(name + " is refused", "fine" not in name, str(e)[:52])
     except Exception as e:                                   # noqa: BLE001
         check(name + " is refused", False, "wrong exception: %r" % e)
+
+# The chart model's own meter string is what /api/grid serves, so it must be accepted
+# - a real chart carries "4/4", not the number 4.
+for _ok_meter in ("4/4", "3/4", "6/8", "5/4", "2/2"):
+    try:
+        band.arrange({"bars": [{"cells": [{"beat": 1, "chord": "C"}]}], "time": _ok_meter},
+                     "swing-medium")
+        check("the meter %s is accepted" % _ok_meter, True)
+    except Exception as e:                                   # noqa: BLE001
+        check("the meter %s is accepted" % _ok_meter, False, repr(e)[:52])
 
 for name, style in [("an unknown style", "nirvana"), ("a numeric style", 7)]:
     try:

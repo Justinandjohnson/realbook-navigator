@@ -1,5 +1,11 @@
 # Spec Delta
 
+> **Superseded by the `local-release` change.** The hosted pipeline this delta describes cannot run
+> on this account — the runner minutes are refused, so no job ever started. A release is now built,
+> checked, scanned and installed on this machine by `RealBook-App/src-tauri/scripts/release.sh`, and
+> no automation builds Windows: that is a manual step on a Windows machine, stated plainly in
+> `.github/AGENTS.md`.
+
 ## Purpose
 
 Builds and publishes the desktop application for macOS and for Windows from one tag, on each

@@ -7,6 +7,11 @@
 # (verified by a repo-wide search), so an npm updater would be a bot that never
 # runs. Add one here if a JS toolchain is ever introduced.
 #
+# There is deliberately NO "github-actions" entry either: the hosted workflows
+# were removed by the `local-release` change (the account's runner minutes are
+# refused, so no job ever started), and with them went the only reason to track
+# Actions versions.
+#
 # Conflict guidance: no extra `registries:` or versioning strategy is needed; the
 # repo uses plain public PyPI and crates.io.
 version: 2
@@ -30,11 +35,3 @@ updates:
       day: "monday"
     open-pull-requests-limit: 5
     labels: ["dependencies", "rust"]
-
-  # Keep the GitHub Actions used by the workflows current too.
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-    labels: ["dependencies", "ci"]

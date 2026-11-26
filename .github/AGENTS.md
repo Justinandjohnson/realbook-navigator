@@ -1,14 +1,16 @@
 # How RealBook Navigator manages itself
 
-This repository is run as a one-person project with an agent as the teammate. Everything below is
-GitHub-native, so it works the same whether the owner is at the keyboard or not.
+This repository is run as a one-person project with an agent as the teammate. The intake and the
+record live on GitHub; the work and the release happen on this machine. Nothing here needs a hosted
+build runner, a repository secret, or a settings toggle.
 
 ## The loop
 
 ```
 user reports  ->  it arrives structured  ->  triage  ->  label the issue "ai-fix"
-     ->  the coding agent picks it up  ->  it opens a pull request
-     ->  CI + a review run  ->  you read the PR and approve  ->  merge
+     ->  you hand the issue to a local agent session  ->  it opens a pull request
+     ->  the checks run locally  ->  you read the PR and approve  ->  merge
+     ->  a release is built here by one script
 ```
 
 Each step is a real, verifiable thing in this repo:
@@ -20,51 +22,51 @@ Each step is a real, verifiable thing in this repo:
    integration reference it) so the report carries the stack trace.
 3. **Triage.** You read the report and decide. Labels: `bug` / `enhancement` (from the form),
    `triage` (unreviewed), `ai-fix` (**hand this to the agent**), `wontfix`.
-4. **The agent.** Applying the **`ai-fix`** label runs the Claude Code Action (below) against the
-   issue. It works in a branch and opens a **pull request**. It never pushes to `master`.
-5. **CI + review.** The pull request runs the checks and a review pass.
+4. **The agent.** The **`ai-fix`** label marks the issue as ready to hand over. You give the issue
+   to a **local agent session** (an OpenCode session in this checkout, or the `report` skill for a
+   bug in OpenCode itself). The agent works in a branch and opens a **pull request**. It never
+   pushes to `master`.
+5. **The checks.** The run before a merge is the same one a release uses, and it runs here:
+   `cd RealBook-App && /opt/homebrew/bin/python3 test_app.py` must print `ALL PASS`, and every
+   change must pass `openspec validate <change> --strict`. A pull request is a sharing point, not a
+   build queue.
 6. **You approve.** Nothing merges without your approval. Reviewing a PR is the same as reviewing a
    teammate's.
+7. **Release.** `RealBook-App/src-tauri/scripts/release.sh` is the one release method: it gates on
+   the tests and on every change validating, builds the sidecar if it is missing, builds the
+   application and the disk image, scans the built bundle for the live keys, installs the
+   application into `/Applications`, and then **prints** the push and tag commands. It never pushes
+   and never tags.
 
-## The agent-on-label tool: `anthropics/claude-code-action@v1`
+## Handing an issue to the agent
 
-The one current best tool for "a labelled issue is handed to a coding agent that opens a PR" is the
-Anthropic **Claude Code Action**. It is a general-purpose action that answers questions and
-implements changes, and — the reason it is the pick here — it has a **first-class label trigger**
-input rather than a hand-rolled `if:` on event payloads:
+There is no label-triggered bot, and none is needed: the agent is the session you are already
+talking to. Give it the issue number or the text, and it can read the repository, make the change in
+a branch, run the checks, and open the pull request. The `ai-fix` label is the marker you leave on
+an issue to say "this is approved to work on"; it costs nothing and triggers nothing by itself.
 
-| Input | Value | Meaning |
+If you later want the label to start an agent automatically, that is a hosted runner and a paid
+plan — which is exactly what this project chose not to depend on.
+
+## What is local and what is hosted
+
+| Piece | Where it runs | Cost |
 |---|---|---|
-| `label_trigger` | `"ai-fix"` | run when this label is applied to an issue |
-| `anthropic_api_key` | `${{ secrets.ANTHROPIC_API_KEY }}` | the one key that turns it on |
+| Issue intake (the forms) | GitHub | free |
+| Dependabot (`pip`, `cargo`) | GitHub | free |
+| The agent's work | a local session on this machine | your own model spend |
+| The checks (`test_app.py`, `openspec validate`) | this machine | free |
+| The build (sidecar, application, disk image) | this machine | free |
+| The secrets scan | this machine | free |
 
-The wiring is committed at `.github/workflows/claude.yml` and fires on
-`issues: types: [labeled]`. Verified against the action's own `docs/usage.md` (2026-11-25):
+There is deliberately **no GitHub Actions workflow**: this account's runner minutes are refused
+("recent account payments have failed or your spending limit needs to be increased"), so a
+tag-triggered pipeline never started a single job. The two workflows that existed for that were
+removed in the `local-release` change, and Dependabot no longer tracks Actions versions.
 
-- `label_trigger` — "The label name that triggers the action when applied to an issue".
-- default trigger phrase is `@claude`, so a maintainer can also just comment `@claude fix this`.
+## One honest limit
 
-### Turning the loop on (two things, both yours)
-
-The workflow is **inert** until both exist — nothing runs and no change is made until then:
-
-1. **Create the secret.** Repo → Settings → Secrets and variables → Actions → New repository
-   secret → name `ANTHROPIC_API_KEY`, value an Anthropic API key (or use Bedrock / Vertex / a
-   Claude Code OAuth token — see the action's `docs/cloud-providers.md`).
-2. **Create the label and apply it.** Add a label named **`ai-fix`** to the repository, then put it
-   on the issue you want handled.
-
-> Only a repository admin can add the secret and the label. On a fork-based public repo, restrict
-> who can trigger the agent; the action's `docs/security.md` covers `allowed_bots` and
-> `allowed_non_write_users`.
-
-### Prerequisite: Actions must be allowed to open PRs
-
-Repo → Settings → Actions → General → **Workflow permissions** → allow read and write, and tick
-**"Allow GitHub Actions to create and approve pull requests"** so the agent can open its PR.
-
-## Why GitHub is the spine
-
-Everything above is a file in this repository or a setting on it: the intake is `.github/`, the
-crash reporter is one guarded block in `server.py`, the update bot is `dependabot.yml`, and the
-agent is one workflow. Nothing depends on a laptop being awake except the app itself.
+Nothing automated builds the **Windows** installers. Tauri and PyInstaller cannot cross-compile, so
+that build has to run on a Windows machine. Until it is done on one, a release carries the macOS
+application and disk image and no Windows installer — and it says so, rather than implying a
+Windows build that does not exist.

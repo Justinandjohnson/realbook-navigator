@@ -77,6 +77,48 @@ def _as_int(v, default, what):
         raise ArrangeError("the %s was not a whole number" % what)
 
 
+def _time_signature(v):
+    """(beats a bar, numerator, denominator) from the chart model's own meter.
+
+    The `songbook` model stores the meter as a string — "4/4", "3/4", "6/8" — which is
+    what a real chart carries and what `/api/grid` serves, so the band must read it.
+    A whole number of beats is still accepted, because the engine's own fixture and
+    older callers pass that. Beats are counted in quarter notes, the unit the rest of
+    the engine uses, and the numerator/denominator ride along so the MIDI time
+    signature is the chart's own rather than always /4. Anything else is refused in
+    plain words — there is no default and no fallback.
+    """
+    if v is None or v == "":
+        num, den = 4, 4
+    elif isinstance(v, bool):
+        raise ArrangeError("the chart's time signature was not readable")
+    elif isinstance(v, int):
+        num, den = v, 4
+    elif isinstance(v, float):
+        if v != int(v):
+            raise ArrangeError("the chart's time signature was not readable")
+        num, den = int(v), 4
+    elif isinstance(v, str):
+        head, sep, tail = v.strip().partition("/")
+        try:
+            num = int(head.strip())
+            den = int(tail.strip()) if sep else 4
+        except ValueError:
+            raise ArrangeError("the chart's time signature %r was not readable" % v)
+    else:
+        raise ArrangeError("the chart's time signature was not readable")
+    if den < 1 or (den & (den - 1)):
+        raise ArrangeError("the chart's time signature was not readable")
+    if (num * 4) % den:
+        raise ArrangeError(
+            "the chart's time signature %d/%d is not one this band can play - it counts "
+            "whole quarter-note beats a bar (4/4, 3/4, 6/8, 5/4)" % (num, den))
+    beats = num * 4 // den
+    if not (2 <= beats <= 12):
+        raise ArrangeError("the chart's time signature must be between 2 and 12 beats a bar")
+    return beats, num, den
+
+
 def validate_grid(grid):
     """Normalise and check the input chart. Raises ArrangeError with a plain message."""
     if not isinstance(grid, dict):
@@ -86,13 +128,8 @@ def validate_grid(grid):
         raise ArrangeError("the chart has no bars, so there is nothing to play")
     if len(bars) > 1024:
         raise ArrangeError("the chart is longer than 1024 bars")
-    time = grid.get("time")
-    try:
-        time = int(time) if time else 4
-    except (TypeError, ValueError):
-        raise ArrangeError("the chart's time signature was not readable")
-    if not (2 <= time <= 12):
-        raise ArrangeError("the chart's time signature must be between 2 and 12 beats a bar")
+    time, _tnum, _tden = _time_signature(grid.get("time"))
+    meter = (_tnum, _tden)
     clean = []
     for b in bars:
         if not isinstance(b, dict):
@@ -122,6 +159,7 @@ def validate_grid(grid):
         "style": grid.get("style"),
         "tempo": _num(grid.get("tempo")),
         "time": time,
+        "meter": meter,
         "bars": clean,
     }
 
@@ -195,7 +233,8 @@ def arrange(grid, style_id=None, *, tempo=None, seed=0, choruses=1,
     click = mf.track("Click")
 
     cond.track_name("RealBook band — %s" % style["name"])
-    cond.time_signature(0, beats)
+    num, den = g["meter"]
+    cond.time_signature(0, num, den.bit_length() - 1)
     ks = _key_sharps(g["key"], g["minor"])
     if ks is not None:
         cond.key_signature(0, ks, g["minor"])
@@ -288,7 +327,7 @@ def arrange(grid, style_id=None, *, tempo=None, seed=0, choruses=1,
 
     return {
         "style": sid, "style_name": style["name"], "tempo": base_tempo, "beats": beats,
-        "key": g["key"], "minor": g["minor"],
+        "meter": list(g["meter"]), "key": g["key"], "minor": g["minor"],
         "count_in": count_in, "count_in_seconds": round(count_in_seconds, 6),
         "choruses": choruses, "transpose_per_chorus": transpose_per_chorus,
         "tempo_increase": tempo_increase, "a4": a4, "tuning_cents": round(cents, 3),

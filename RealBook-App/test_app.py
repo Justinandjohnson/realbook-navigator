@@ -977,6 +977,28 @@ check("a band track can be forgotten",
 c.delete(f"/api/audio/{_BT}")
 check("the band folder is left clean", not list(server._BAND.glob(_BT + ".*")))
 
+# ---- the chart's own meter: /api/grid serves a string like "4/4" (the model's own
+# field), while the engine's fixture passes a whole number of beats. Both must arrange
+# the same, and the chart's numerator/denominator must survive into the MIDI rather than
+# every chart being emitted as /4.
+_plain = _arrange(grid=_GRID, style="swing-medium", seed=1)
+_metered = _arrange(grid=dict(_GRID, time="4/4"), style="swing-medium", seed=1)
+check("the model's own meter string arranges the same as a whole number of beats",
+      _plain.status_code == 200 and _metered.status_code == 200
+      and _plain.content == _metered.content,
+      f"{len(_metered.content)} bytes")
+check("the chart's own meter rides into the arrangement",
+      _band_map(_metered).get("meter") == [4, 4], str(_band_map(_metered).get("meter")))
+_six8 = _arrange(grid=dict(_GRID, time="6/8"), style="swing-medium", seed=1)
+_sig = [p for evs in _midi(_six8.content)[3] for (t, kind, mt, p) in evs
+        if kind == "meta" and mt == 0x58]
+check("a 6/8 chart is written as 6/8 and counts three quarter-note beats a bar",
+      _six8.status_code == 200 and _sig and _sig[0][:2] == b"\x06\x03"
+      and _band_map(_six8).get("beats") == 3,
+      f"{_sig[0][:2].hex() if _sig else 'no time signature'}")
+check("a meter the band cannot count is refused in plain words",
+      _arrange(grid=dict(_GRID, time="7/8")).status_code == 400)
+
 # ---- the vendored synth and bank ship permissively licensed and pinned
 _V = server.APP / "static" / "vendor"
 check("SpessaSynth is vendored with its Apache-2.0 licence",

@@ -5925,8 +5925,14 @@ const FirstRun = (() => {
   async function getGrid(){
     const t = curTune();
     if (!t) return { error: 'No tune with a page is open.' };
+    // The grid read is the E flat edition, so a page number from another
+    // instrument names a different tune. Hand the title over and let the server
+    // find the page by name, the same way the chord view does; the server says
+    // so rather than grid another tune when it cannot match it.
+    const q = ['instrument=' + encodeURIComponent(activeInst || 'Eb')];
+    if ((activeInst || 'Eb') !== 'Eb' && t.title) q.push('title=' + encodeURIComponent(t.title));
     let res;
-    try { res = await fetch('/api/grid/' + encodeURIComponent(t.book) + '/' + encodeURIComponent(t.page)); }
+    try { res = await fetch('/api/grid/' + encodeURIComponent(t.book) + '/' + encodeURIComponent(t.page) + '?' + q.join('&')); }
     catch (e){ return { error: 'The chart grid could not be fetched: ' + (e && e.message) }; }
     if (!res.ok){
       return { error: 'This tune has no chart grid yet, and the band plays from a grid. ' +
@@ -6099,41 +6105,48 @@ const FirstRun = (() => {
     }
   }
 
-  // ---- the offline synth (loaded on first use, so the app is unchanged until then)
-  let synthModP = null, sfP = null;
-  const loadSynth = () => (synthModP || (synthModP = import('/static/vendor/spessasynth_core.min.js')));
-  const loadBank = () => (sfP || (sfP = fetch('/static/vendor/GeneralUserGS.sf3').then(r => {
-    if (!r.ok) throw new Error('the sound bank could not be loaded (HTTP ' + r.status + ')');
-    return r.arrayBuffer();
-  })));
+  // ---- the offline synth, on a worker so a long arrangement cannot freeze the page.
+  // The synthesis itself lives in band-render.js; this side only starts the worker,
+  // hands it the arrangement's MIDI and resolves with the WAV it sends back. There is
+  // no in-page fallback: if the worker cannot start, the render fails and the status
+  // says so rather than quietly blocking the interface the way it used to.
+  let renderWorker = null, renderSeq = 0;
+  const renderWaiting = new Map();
 
-  async function synthRender(midiArrayBuffer, opts){
-    opts = opts || {};
-    const m = await loadSynth();
-    const sf = await loadBank();
-    const sampleRate = opts.sampleRate || 44100;
-    const midi = m.BasicMIDI.fromArrayBuffer(midiArrayBuffer);
-    const bank = m.SoundBankLoader.fromArrayBuffer(sf);
-    const synth = new m.SpessaSynthProcessor(sampleRate, { eventsEnabled: false });
-    synth.soundBankManager.addSoundBank(bank, 'main');
-    await synth.ready;
-    try { synth.setSystemParameter('autoAllocateVoices', true); } catch (e) {}
-    const seq = new m.SpessaSynthSequencer(synth);
-    seq.loadNewSongList([midi]);
-    seq.play();
-    const dur = Math.max(Number(opts.seconds) || 0, Number(midi.duration) || 0) + 1.5;
-    const count = Math.ceil(sampleRate * dur);
-    const left = new Float32Array(count), right = new Float32Array(count);
-    const BS = 128;
-    let filled = 0;
-    while (filled < count){
-      seq.processTick();
-      const n = Math.min(BS, count - filled);
-      synth.process(left, right, filled, n);
-      filled += n;
+  function renderWorkerStart(){
+    if (renderWorker) return renderWorker;
+    try {
+      renderWorker = new Worker('/static/band-render.js', { type: 'module' });
+    } catch (e) {
+      throw new Error('the band renderer could not start: ' + ((e && e.message) || e));
     }
-    const wave = m.audioToWav([left, right], sampleRate);
-    return new Blob([wave], { type: 'audio/wav' });
+    renderWorker.onmessage = (ev) => {
+      const msg = ev.data || {};
+      const w = renderWaiting.get(msg.id);
+      if (!w) return;
+      renderWaiting.delete(msg.id);
+      if (msg.ok) w.resolve(new Blob([msg.wave], { type: 'audio/wav' }));
+      else w.reject(new Error(msg.error || 'the band renderer failed'));
+    };
+    renderWorker.onerror = (ev) => {
+      const err = new Error('the band renderer stopped: ' + ((ev && ev.message) || 'unknown error'));
+      for (const w of renderWaiting.values()) w.reject(err);
+      renderWaiting.clear();
+      renderWorker = null;   // the next render starts a fresh worker rather than posting into a dead one
+    };
+    return renderWorker;
+  }
+
+  function synthRender(midiArrayBuffer, opts){
+    return new Promise((resolve, reject) => {
+      let w;
+      try { w = renderWorkerStart(); } catch (e) { reject(e); return; }
+      const id = ++renderSeq;
+      renderWaiting.set(id, { resolve: resolve, reject: reject });
+      const midi = midiArrayBuffer.slice(0);   // transferred, so the caller's buffer stays valid
+      w.postMessage({ id: id, midi: midi,
+        opts: { sampleRate: (opts && opts.sampleRate) || 44100, seconds: opts && opts.seconds } }, [midi]);
+    });
   }
   window.BandSynth = { render: synthRender };
 

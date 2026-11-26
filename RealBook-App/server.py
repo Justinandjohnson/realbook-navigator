@@ -1868,23 +1868,45 @@ def api_chart_delete(cid: str):
 
 
 @app.get("/api/grid/{book}/{page}")
-def api_grid(book: str, page: int):
+def api_grid(book: str, page: int, instrument: str = "", title: str = ""):
     """The bar grid for one scanned page, computed on demand and cached.
 
     Computed from the same vision path the chord read uses, cached in its own
     file under grid_ai/ (never in the harmony records). A page with no
     machine-read chords, or one the vision path cannot grid, is refused.
+
+    The page is not trusted, for the same reason /api/changes does not trust
+    it: the read covers the E FLAT edition, so a page number from another
+    instrument names a different tune. When the caller is on another instrument
+    and hands over a title, the E flat page is found by name first (the very
+    same `_eb_page_for` the chord route uses, so the grid and the chords always
+    come from one page rather than two).
     """
     if book not in BOOK_META:
         raise HTTPException(404, "unknown book")
-    rec = (_harmony_book(book) or {}).get(str(page))
+    inst = instrument or "Eb"
+    if inst not in _INSTRUMENT_INTERVAL:
+        raise HTTPException(400, f"unknown instrument {instrument!r}")
+    resolved = page
+    if inst != "Eb" and title:
+        ebp = _eb_page_for(book, title)
+        if ebp is None:
+            raise HTTPException(
+                404,
+                f"the grid read is the E flat edition and {title!r} was not "
+                f"matched in it - open the tune in E flat to grid it",
+            )
+        resolved = ebp
+    rec = (_harmony_book(book) or {}).get(str(resolved))
     if rec is None or not (rec.get("chords") or []):
         raise HTTPException(404, "no changes were read for that page")
     pdf = _book_pdf("Eb", book)
     try:
-        return songbook_grid.build_grid(book, page, pdf, rec, GRID_AI)
+        grid = songbook_grid.build_grid(book, resolved, pdf, rec, GRID_AI)
     except songbook_grid.NoGrid as e:
         raise HTTPException(422, f"no grid for this page: {e}")
+    grid["page_read"] = resolved
+    return grid
 
 
 # -------------------------------------------------------------------- audio
@@ -2597,7 +2619,8 @@ async def api_band_arrange(request: Request):
         )
     except band_engine.ArrangeError as e:
         raise HTTPException(400, str(e))
-    meta = {k: res[k] for k in ("style", "style_name", "tempo", "beats", "key", "minor",
+    meta = {k: res[k] for k in ("style", "style_name", "tempo", "beats", "meter", "key",
+                                "minor",
                                 "count_in", "count_in_seconds", "choruses",
                                 "transpose_per_chorus", "tempo_increase", "a4",
                                 "tuning_cents", "mute_bass", "mute_drums",

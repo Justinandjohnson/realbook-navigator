@@ -1,5 +1,11 @@
 # Spec Delta
 
+> **Superseded in part by the `local-release` change.** The label-triggered hosted agent described
+> here cannot run on this account (the runner minutes are refused), and its workflow was removed. The
+> loop that does work is local: the issue is handed to a local agent session, which opens a pull
+> request. Everything else in this delta — the crash reporting, the structured intake, the
+> dependency updates — stands.
+
 ## Purpose
 
 How RealBook Navigator runs itself once people other than the owner use it: crashes file an issue,

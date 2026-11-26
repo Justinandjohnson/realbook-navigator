@@ -233,3 +233,47 @@ measured against the running system, not with what the code appears to do.
       on the generated track), the synth and bank chosen with their licences and pinned
       versions, and an explicit list of what was **NOT** verified.
   - Evidence: `openspec/changes/band-playback/VERIFICATION.md`.
+
+## 8. Follow-up, after the merge (the three items this change's VERIFICATION left open)
+
+- [x] 8.1 The band pane's page numbering, resolved against the app's own rule
+  - Evidence: the pane sent `cur.pdf_page` raw, and on an instrument other than the one the chord
+    read covers (it reads the E flat edition) that number names a **different tune**. Measured live:
+    `/api/search?q=autumn&inst=C` → `pdf_page 46` while `&inst=Eb` → `pdf_page 40`;
+    `/api/grid/rb1/46` → **422** while `/api/grid/rb1/40` → **200, 32 bars, AUTUMN IN NEW YORK**; and
+    `/api/changes/rb1/46` without a title is a different tune ("Beneath It All", 13 chords).
+    `/api/grid` now takes the same `instrument` + `title` hand-off `/api/changes` already has —
+    `def api_grid(book, page, instrument="", title="")`, resolving through `_eb_page_for`, 404 when
+    the title is not in the E flat read, 400 on an unknown instrument, `page_read` in the reply — and
+    the pane's `getGrid()` sends `instrument` plus the title whenever the instrument is not E flat.
+    Verified live: `/api/grid/rb1/46?instrument=C&title=AUTUMN%20IN%20NEW%20YORK` → 200 with
+    `page_read 40`, 32 bars, 54 cells; `/api/grid/rb1/46` → 422; a wrong title → 404;
+    `instrument=Zz` → 400. In the browser, opening AUTUMN IN NEW YORK on the C instrument probes that
+    exact URL and the band plays. The `normaliseGrid` seam this change flagged was checked at the
+    same time: `build_grid`'s shape (`bars[].cells[]` plus a flat `cells[]`) passes through it
+    unchanged.
+- [x] 8.2 The chart's metre, which the engine could not read
+  - Evidence: `validate_grid` did `int(grid.get("time"))` while the model and `/api/grid` serve the
+    metre as a string (`songbook/model.py` `time: str = "4/4"`), so `Band.play()` refused with "the
+    chart's time signature was not readable" in 38 ms and the synth never ran (which is also why no
+    earlier rAF figure was ever a synth baseline). `band/arrange.py` now has `_time_signature(v)`
+    returning `(beats, num, den)` — an int, a `"N/D"` string, or nothing (4/4) — refusing exactly and
+    plainly when it cannot count the value; the denominator rides through `cond.time_signature` and
+    the `X-Band-Map` header carries `meter`. Verified: int `4` and the string `"4/4"` arrange
+    **byte-identical**; metre `[4, 4]`; `"6/8"` written as meta `0x58` payload `06 03` with 3
+    quarter-note beats; `"7/8"` → 400. Three real bugs were found doing it: a two-target unpack of a
+    three-value return, locals named `_num`/`_den` shadowing the module's own `_num()` helper (making
+    every call raise `TypeError: 'int' object is not callable`), and `arrange()` building its own
+    result dict, so the new `meter` key had to be added there too or every request 500'd.
+- [x] 8.3 The render moved off the main thread
+  - Evidence: the synthesis loop ran inline and blocked the page. Measured on the live app **before**:
+    a single `requestAnimationFrame` gap of **961 ms** while the band rendered. The loop now lives in
+    `static/band-render.js`, a module worker (`new Worker('/static/band-render.js', {type:'module'})`)
+    that imports the vendored synth, fetches the bank once and posts the WAV back as a transferable
+    ArrayBuffer; `window.BandSynth.render(midi, opts) → Promise<Blob>` is unchanged, so the band pane
+    changed only in how the worker is started and awaited. Measured **after**: the same render gave
+    **max gap 21 ms, 0 gaps over 60 ms, 0 over 100 ms**, the same 32-bar tune rendered 49.63 s of
+    audio served as 8,753,896 b `RIFF/WAVE`, `errs: []`, and the worker's own script fetched with
+    status 200. **No fallback**: with `band-render.js` blocked at the network layer, `Band.play()`
+    returns `{ok:false, error:"render failed"}` in 61 ms and leaves the player untouched rather than
+    pretending to have a track.
