@@ -1,0 +1,7 @@
+{"source": "Real Book Vol. 1 (Eb), p. 405 - layout read from the chart image",
+ "title": "Yes or No", "composer": "Wayne Shorter", "instrument": "Eb",
+ "form_note": "A = 14 bars incl. 1st/2nd ending, bridge 16, AABA = 58; D.S. al 2nd ending",
+ "layout": {"form": ["A", "A", "B", "A"],
+  "sections": {
+   "A": [["B7sus4", 4], ["BMA7", 4], ["F#-7", 0.5], ["B7", 0.5], ["EMA7", 0.5], ["D7", 0.5], ["GMA7", 2], ["C#-7", 2]],
+   "B": [["F#-7b5", 2], ["B7b9", 2], ["E-7", 2], ["A7", 2], ["D-7", 2], ["G7", 2], ["CMA7", 2], ["F#-7", 1], ["B7", 1]]}}}
