@@ -1528,9 +1528,13 @@ def _key_interval(root_from, root_to):
 # spellings themselves live at the top of this section (_CONCERT_MAJOR).
 
 def _canonical_key(root, minor):
-    """'D#' -> 'Eb'; 'C#' minor stays 'C#'; None stays None."""
+    """'D#' -> 'Eb'; 'C#' minor stays 'C#'; None stays None.
+
+    A string that is not a key at all (a hostile caller's stand-in) is None, so
+    the caller prints the solo in C rather than crashing on a missing note name.
+    """
     letter, alter = _split_root(root)
-    if letter is None:
+    if letter is None or letter not in _NAT:
         return None
     return (_CONCERT_MINOR if minor else _CONCERT_MAJOR)[_tone(letter, alter)]
 
@@ -1867,6 +1871,63 @@ def api_chart_delete(cid: str):
     return {"id": cid, "removed": True}
 
 
+class _GridRefused(Exception):
+    """The grid for a page cannot be served, with the HTTP status to use."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _grid_read(book, page, instrument="", title=""):
+    """The bar grid for one scanned page, or `_GridRefused(status, reason)`.
+
+    The one place the grid is read. `/api/grid` serves it and the solo's
+    alignment lays notes out on it, and both call this - so the bars the solo is
+    quantised against and the bars the grid route hands back can never disagree.
+
+    Computed from the same vision path the chord read uses, cached in its own
+    file under grid_ai/ (never in the harmony records). A page with no
+    machine-read chords, or one the vision path cannot grid, is refused.
+
+    The page is not trusted, for the same reason /api/changes does not trust
+    it: the read covers the E FLAT edition, so a page number from another
+    instrument names a different tune. When the caller is on another instrument
+    and hands over a title, the E flat page is found by name first (the very
+    same `_eb_page_for` the chord route uses, so the grid and the chords always
+    come from one page rather than two).
+    """
+    if book not in BOOK_META:
+        raise _GridRefused(404, "unknown book")
+    try:
+        resolved = int(page)
+    except (TypeError, ValueError):
+        raise _GridRefused(400, "the page must be a number")
+    inst = instrument or "Eb"
+    if inst not in _INSTRUMENT_INTERVAL:
+        raise _GridRefused(400, f"unknown instrument {instrument!r}")
+    if inst != "Eb" and title:
+        ebp = _eb_page_for(book, title)
+        if ebp is None:
+            raise _GridRefused(
+                404,
+                f"the grid read is the E flat edition and {title!r} was not "
+                f"matched in it - open the tune in E flat to grid it",
+            )
+        resolved = ebp
+    rec = (_harmony_book(book) or {}).get(str(resolved))
+    if rec is None or not (rec.get("chords") or []):
+        raise _GridRefused(404, "no changes were read for that page")
+    pdf = _book_pdf("Eb", book)
+    try:
+        grid = songbook_grid.build_grid(book, resolved, pdf, rec, GRID_AI)
+    except songbook_grid.NoGrid as e:
+        raise _GridRefused(422, f"no grid for this page: {e}")
+    grid["page_read"] = resolved
+    return grid
+
+
 @app.get("/api/grid/{book}/{page}")
 def api_grid(book: str, page: int, instrument: str = "", title: str = ""):
     """The bar grid for one scanned page, computed on demand and cached.
@@ -1882,31 +1943,10 @@ def api_grid(book: str, page: int, instrument: str = "", title: str = ""):
     same `_eb_page_for` the chord route uses, so the grid and the chords always
     come from one page rather than two).
     """
-    if book not in BOOK_META:
-        raise HTTPException(404, "unknown book")
-    inst = instrument or "Eb"
-    if inst not in _INSTRUMENT_INTERVAL:
-        raise HTTPException(400, f"unknown instrument {instrument!r}")
-    resolved = page
-    if inst != "Eb" and title:
-        ebp = _eb_page_for(book, title)
-        if ebp is None:
-            raise HTTPException(
-                404,
-                f"the grid read is the E flat edition and {title!r} was not "
-                f"matched in it - open the tune in E flat to grid it",
-            )
-        resolved = ebp
-    rec = (_harmony_book(book) or {}).get(str(resolved))
-    if rec is None or not (rec.get("chords") or []):
-        raise HTTPException(404, "no changes were read for that page")
-    pdf = _book_pdf("Eb", book)
     try:
-        grid = songbook_grid.build_grid(book, resolved, pdf, rec, GRID_AI)
-    except songbook_grid.NoGrid as e:
-        raise HTTPException(422, f"no grid for this page: {e}")
-    grid["page_read"] = resolved
-    return grid
+        return _grid_read(book, page, instrument, title)
+    except _GridRefused as e:
+        raise HTTPException(e.status, e.message)
 
 
 # -------------------------------------------------------------------- audio
@@ -2024,6 +2064,12 @@ try:
     import transcribe as solo_transcribe    # Basic Pitch, ONNX + numpy (Apache-2.0)
 except Exception:
     solo_transcribe = None
+
+# The tune's chords above the stave are drawn by the SAME harmony writer the
+# chart exporter uses (chartexport/musicxml.py) - this app writes a chord symbol
+# in exactly one place - so a second one is never written here.
+from chartexport import musicxml as _chart_musicxml      # noqa: E402
+from chartexport import theory as _chart_theory          # noqa: E402
 
 import threading
 import uuid
@@ -2180,11 +2226,31 @@ def _note_xml(midi, ticks, kind, dots, tie_stop=False, tie_start=False, rest=Fal
     return "<note>%s</note>" % "".join(parts)
 
 
-def _musicxml(title, notes, beats, fifths, clef, tempo, free=False):
+def _harmony_xml(chord):
+    """A `<harmony>` for one chord symbol above the stave, or `""`.
+
+    The symbol is drawn by the chart exporter's one harmony writer. A cell whose
+    root cannot be read as a note name - an empty cell, a whole-bar token, a
+    mis-read scribble - prints NOTHING rather than an invented chord: a wrong
+    chord above the player's line is worse than no chord.
+    """
+    root = _chart_musicxml._root_of(chord or "")
+    if not root or _chart_theory.pitch_class(root) is None:
+        return ""
+    return _chart_musicxml._harmony(chord)
+
+
+def _musicxml(title, notes, beats, fifths, clef, tempo, free=False, chords=None,
+              measures=None):
     """A monophonic MusicXML 3.1 partwise score from quantised notes.
 
     Each note is a dict {start, ticks, midi}. A note longer than what is left in
     a measure is split and tied across the barline rather than silently cut.
+
+    `chords`, when given, is {measure index (0-based): [(offset ticks, symbol)]}
+    - the tune's own changes, printed above each measure. `measures`, when given,
+    fixes the measure count (the grid's bar count); otherwise it is the last
+    measure the notes reach.
     """
     measure_ticks = max(1, int(round(beats * _SOLO_DIV)))
     pieces = []                                # (measure, offset, ticks, kind, dots, midi, p, total)
@@ -2207,10 +2273,11 @@ def _musicxml(title, notes, beats, fifths, clef, tempo, free=False):
                 at += v
                 p += 1
 
-    n_measures = max(1, max((p[0] for p in pieces), default=0) + 1)
+    n_measures = measures if measures else max(1, max((p[0] for p in pieces), default=0) + 1)
     by_measure = {m: [] for m in range(n_measures)}
     for m, at, v, kind, dots, midi, p, total in pieces:
-        by_measure[m].append((at, v, kind, dots, midi, p, total))
+        by_measure.setdefault(m, []).append((at, v, kind, dots, midi, p, total))
+    chords = chords or {}
 
     clef_xml = ("<clef><sign>F</sign><line>4</line></clef>" if clef == "bass"
                 else "<clef><sign>G</sign><line>2</line></clef>")
@@ -2235,15 +2302,26 @@ def _musicxml(title, notes, beats, fifths, clef, tempo, free=False):
             if free:
                 out.append('<direction placement="above"><direction-type><words>Free time</words>'
                            "</direction-type></direction>")
-        items = sorted(by_measure[m], key=lambda z: z[0])
+        items = sorted(by_measure.get(m, []), key=lambda z: z[0])
+        pending = sorted(chords.get(m, []))          # the tune's changes, by offset
         pos = 0
         for at, v, kind, dots, midi, p, total in items:
             if at > pos:
                 for gv, gk, gd in _decompose(at - pos):
                     out.append(_note_xml(0, gv, gk, gd, rest=True))
+            # A chord sounds from its own beat: print it above the first note
+            # that lands at or after it.
+            while pending and pending[0][0] <= at:
+                h = _harmony_xml(pending.pop(0)[1])
+                if h:
+                    out.append(h)
             out.append(_note_xml(midi, v, kind, dots,
                                  tie_stop=(p > 0), tie_start=(p < total - 1), fifths=fifths))
             pos = at + v
+        for _off, ch in pending:                    # any left after the last onset
+            h = _harmony_xml(ch)
+            if h:
+                out.append(h)
         if pos < measure_ticks:
             for gv, gk, gd in _decompose(measure_ticks - pos):
                 out.append(_note_xml(0, gv, gk, gd, rest=True))
@@ -2299,7 +2377,15 @@ def _solo_quantise(events, tempo, beats, mode, bars):
                     break
             local = t - bar_starts[i]
             start = int(round(bar_starts[i] + round(local / step) * step))
-            tune_bar = i + 1
+            # The bar a note belongs to is the bar its SNAPPED onset lands in: a
+            # raw onset a hair before a barline snaps ONTO the barline, and the
+            # note is then notated in the next bar, so that is the bar to name.
+            j = len(bar_starts) - 1
+            for k in range(len(bar_starts) - 1):
+                if bar_starts[k] <= start < bar_starts[k + 1]:
+                    j = k
+                    break
+            tune_bar = j + 1
         else:
             start = int(round(t / step) * step)
         dur = max(step, int(round(d / step) * step))
@@ -2312,6 +2398,128 @@ def _solo_quantise(events, tempo, beats, mode, bars):
                     "measure": start // measure + 1,
                     "beat": round((start % measure) / div + 1, 2)})
     return out
+
+
+def _take_measures(events, tempo, beats):
+    """How many bars the take reads on its own, from the events it holds.
+
+    A bar is `beats` beats at the take's tempo. The bar of the take is the bar
+    its LAST note ends in, so a final held note counts in full; a take with no
+    notes reads as one bar. This is the take's own reading, taken from the notes
+    the model heard and WITHOUT the chart, so it can be compared with the
+    chart's bar count instead of being fitted to it.
+    """
+    if not events:
+        return 1
+    bar_s = max(0.05, beats * 60.0 / max(1.0, float(tempo)))
+    last = max(float(e["end"]) for e in events)
+    return max(1, int(-(-last // bar_s)))          # ceil, without importing math
+
+
+def _grid_chord_cells(grid, instrument):
+    """The grid's chords in the player's written pitch, one list per bar.
+
+    The move is the changes path's own: the key is detected from the page's own
+    chords (`_detect_key`), measured once (`_changes_move`), and each symbol is
+    shifted by `_shift_symbol` - the same three functions `/api/changes` moves the
+    printed changes with - so the chords above the stave are the chords the app
+    already shows for that page. Returns {bar number (1-based): [(offset, symbol)]}.
+    """
+    flat = list(grid.get("chords") or [])
+    det_root, det_minor = _detect_key(flat)
+    src = _canonical_key(det_root, det_minor)
+    if src:
+        steps, semis, _kto, _wk = _changes_move(src, "", det_minor, instrument or "Eb")
+    else:
+        steps = semis = 0
+    by_bar = {}
+    for cell in sorted(grid.get("cells") or [],
+                       key=lambda c: (int(c.get("bar") or 0), int(c.get("beat") or 0))):
+        bar = int(cell.get("bar") or 1)
+        beat = int(cell.get("beat") or 0)
+        chord = _shift_symbol(str(cell.get("chord") or ""), steps, semis)
+        by_bar.setdefault(bar, []).append((beat * _SOLO_DIV, chord))
+    return by_bar
+
+
+def _solo_align(events, fallback, rec, grid, grid_reason=None):
+    """Lay the take out on the tune's own bars, or say why it cannot be.
+
+    Returns (quant, align, chords, measures, note, grid_info, timing, take_bars):
+
+    `align` is which bar grid was used - "grid" (the chart's own bars), "bars"
+    (the take's supplied bar map), "tempo" (a uniform grid from the tempo) or
+    "free" (the played rhythm, no bars). `chords` is {measure index: [(offset,
+    symbol)]} for the writer, or None. `measures` fixes the writer's measure
+    count, or None. `note` is one plain sentence for the player, or None.
+    `grid_info` describes the grid that was read, or None. `timing` names which
+    times the notes were snapped to, or None. `take_bars` is the number of bars
+    the take reads (only meaningful against a chart), or None.
+    """
+    mode = rec.get("mode") or "time"
+    beats = rec.get("beats") or 4
+    tempo = rec.get("tempo") or 120
+    bars = rec.get("bars")
+    if mode == "free":
+        note = ("Free time: the take keeps its played rhythm, so aligning it to "
+                "the chart's bars is approximate.")
+        return fallback, "free", None, None, note, None, None, None
+
+    if grid is None:
+        which = "bars" if bars else "tempo"
+        note = None
+        book, page = rec.get("book"), rec.get("page")
+        if book and page is not None:
+            used = ("the take's own bar map" if bars
+                    else "a uniform grid from its tempo")
+            if grid_reason:
+                note = ("No bar grid could be read for %s page %s (%s), so the "
+                        "solo was laid out on %s." % (book, page, grid_reason, used))
+            else:
+                note = ("No bar grid is stored for %s page %s, so the solo was laid "
+                        "out on %s." % (book, page, used))
+        return fallback, which, None, None, note, None, None, None
+
+    n_bars = len(grid.get("bars") or [])
+    page_read = grid.get("page_read")
+    title = grid.get("title") or "this tune"
+    grid_info = {"book": grid.get("book"), "page": grid.get("page"),
+                 "page_read": page_read, "title": grid.get("title"),
+                 "bars": n_bars, "key": grid.get("key"), "time": grid.get("time"),
+                 "source": grid.get("source")}
+
+    # The take's own read, made without the chart, so it can disagree with it.
+    take_bars = len(bars) if bars else _take_measures(events, tempo, beats)
+    if take_bars != n_bars:
+        which = "bars" if bars else "tempo"
+        note = ("The chart for %s (%s page %s) has %d bars but the take reads %d, "
+                "so the tune's chords were not printed and the take was not "
+                "squashed into the chart." % (title, grid.get("book"), page_read,
+                                              n_bars, take_bars))
+        return fallback, which, None, None, note, grid_info, None, take_bars
+
+    if bars and len(bars) == n_bars:
+        times = [float(b) for b in bars]
+        timing = "the tune's bar map"
+    else:
+        bar_s = beats * 60.0 / max(1.0, float(tempo))
+        times = [k * bar_s for k in range(n_bars)]
+        timing = "uniform bars from the take's tempo"
+    quant = _solo_quantise(events, tempo, beats, "time", times)
+    # A take that still runs past the chart's last bar once it is snapped (the
+    # model can report notes that touch, which the quantiser separates) is not
+    # squashed into it either - say so, and drop nothing silently.
+    if quant and max(n["measure"] for n in quant) > n_bars:
+        note = ("The chart for %s (%s page %s) has %d bars but the take runs past "
+                "its last bar once it is snapped to the chart, so the tune's "
+                "chords were not printed." % (title, grid.get("book"), page_read, n_bars))
+        return (fallback, "bars" if bars else "tempo", None, None, note,
+                grid_info, None, take_bars)
+    by_bar = _grid_chord_cells(grid, rec.get("instrument") or "C")
+    chords = {b - 1: cells for b, cells in by_bar.items() if 1 <= b <= n_bars}
+    note = ("Aligned to %s (%s page %s): %d bars, snapped to %s."
+            % (title, grid.get("book"), page_read, n_bars, timing))
+    return quant, "grid", chords, n_bars, note, grid_info, timing, take_bars
 
 
 def _solo_run(job_id):
@@ -2342,8 +2550,24 @@ def _solo_run(job_id):
 
         events = solo_transcribe.transcribe(x, sr)
         events = _solo_mono(events)
-        quant = _solo_quantise(events, rec.get("tempo") or 120, rec.get("beats") or 4,
-                               rec.get("mode") or "time", rec.get("bars") or None)
+        fallback = _solo_quantise(events, rec.get("tempo") or 120, rec.get("beats") or 4,
+                                  rec.get("mode") or "time", rec.get("bars") or None)
+
+        # Align to the tune's OWN bar grid when it has one. The grid is read here
+        # (through the same helper /api/grid serves), so the bars the take is laid
+        # out on and the bars the grid route hands back are one reading. A grid
+        # that does not fit the take is refused in a sentence, not squashed.
+        grid = grid_note = None
+        book, page = rec.get("book"), rec.get("page")
+        if rec.get("mode") != "free" and book and page is not None:
+            try:
+                grid = _grid_read(book, page, rec.get("instrument") or "",
+                                  rec.get("tune") or "")
+            except _GridRefused as e:
+                grid = None
+                grid_note = str(e.message)
+        quant, align, chords, measures, note, grid_info, timing, take_bars = _solo_align(
+            events, fallback, rec, grid, grid_reason=grid_note)
 
         inst = rec.get("instrument") or "C"
         steps, semis = _INSTRUMENT_INTERVAL.get(inst, (0, 0))
@@ -2358,7 +2582,8 @@ def _solo_run(job_id):
 
         xml = _musicxml("Your solo \u2014 " + (rec.get("tune") or "untitled"),
                         quant, rec.get("beats") or 4, fifths, clef,
-                        rec.get("tempo") or 120, free=(rec.get("mode") == "free"))
+                        rec.get("tempo") or 120, free=(rec.get("mode") == "free"),
+                        chords=chords, measures=measures)
 
         rec.update({
             "state": "done", "count": len(quant), "notes": quant,
@@ -2366,6 +2591,12 @@ def _solo_run(job_id):
             "written_key": (written_root + (" minor" if rec.get("minor") else " major")) if written_root else None,
             "instrument_interval": {"steps": steps, "semitones": semis},
             "model": _SOLO_MODEL,
+            "align": align, "align_note": note, "align_timing": timing,
+            "grid": grid_info, "grid_bars": (grid_info or {}).get("bars"),
+            "take_bars": take_bars,
+            "measures": xml.count("<measure "),
+            "harmonies": xml.count("<harmony>"),
+            "chords": ([c for m in sorted(chords) for _o, c in chords[m]] if chords else []),
             "finished": int(time.time()),
         })
     except Exception as exc:                    # a real answer, never a traceback
@@ -2463,6 +2694,11 @@ def api_solo_result(job_id: str):
         "written_key": rec.get("written_key"), "fifths": rec.get("fifths"),
         "clef": rec.get("clef"), "count": rec.get("count"),
         "notes": rec.get("notes") or [],
+        "align": rec.get("align"), "align_note": rec.get("align_note"),
+        "align_timing": rec.get("align_timing"), "grid": rec.get("grid"),
+        "grid_bars": rec.get("grid_bars"), "take_bars": rec.get("take_bars"),
+        "measures": rec.get("measures"), "harmonies": rec.get("harmonies"),
+        "chords": rec.get("chords") or [],
         "model": rec.get("model"),
         "chart_url": "/api/solo/chart/" + rec["id"],
         "audio_url": "/api/solo/audio/" + rec["id"],

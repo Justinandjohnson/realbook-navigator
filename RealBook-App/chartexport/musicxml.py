@@ -25,6 +25,38 @@ _KIND = (
     ("13", "dominant-13th"), ("11", "dominant-11th"), ("9", "dominant-ninth"),
     ("7", "dominant"), ("69", "major-sixth"), ("6", "major-sixth"),
     ("sus", "suspended-fourth"),
+    # The machine read (`Library/harmony_ai/*.json`) spells the seventh
+    # qualities its own way - "MA7", "maj7", "m7", "min7", "ø" for the
+    # half-diminished - and the grid's chord cells carry those spellings
+    # straight onto the stave. Without these the writer would print a PLAIN
+    # TRIAD above a seventh chord, which is a wrong chord, not a short one.
+    # Longest prefix first; none of these shadows a spelling above it (no
+    # spelling above begins with m, M or d, and the symbols stand alone).
+    ("m7b5", "half-diminished"), ("mi7b5", "half-diminished"),
+    ("min7b5", "half-diminished"), ("ø7", "half-diminished"),
+    ("ø", "half-diminished"),
+    ("dim7", "diminished-seventh"), ("dim", "diminished"),
+    ("°7", "diminished-seventh"), ("°", "diminished"),
+    ("MAJ13", "major-thirteenth"), ("MAJ11", "major-11th"),
+    ("MAJ9", "major-ninth"), ("MAJ7", "major-seventh"),
+    ("maj13", "major-thirteenth"), ("maj11", "major-11th"),
+    ("maj9", "major-ninth"), ("maj7", "major-seventh"),
+    ("Maj7", "major-seventh"),
+    ("MA13", "major-thirteenth"), ("MA11", "major-11th"), ("MA9", "major-ninth"),
+    ("MA7", "major-seventh"), ("ma13", "major-thirteenth"), ("ma11", "major-11th"),
+    ("ma9", "major-ninth"), ("ma7", "major-seventh"),
+    ("M13", "major-thirteenth"), ("M11", "major-11th"), ("M9", "major-ninth"),
+    ("M7", "major-seventh"),
+    ("\u03947", "major-seventh"), ("\u22067", "major-seventh"),
+    ("\u0394", "major-seventh"), ("\u2206", "major-seventh"),
+    ("min13", "minor-thirteenth"), ("min11", "minor-eleventh"),
+    ("min9", "minor-ninth"), ("min7", "minor-seventh"), ("min6", "minor-sixth"),
+    ("min", "minor"),
+    ("mi13", "minor-thirteenth"), ("mi11", "minor-eleventh"),
+    ("mi9", "minor-ninth"), ("mi7", "minor-seventh"), ("mi6", "minor-sixth"),
+    ("mi", "minor"),
+    ("m13", "minor-thirteenth"), ("m11", "minor-eleventh"), ("m9", "minor-ninth"),
+    ("m7", "minor-seventh"), ("m6", "minor-sixth"), ("m", "minor"),
 )
 
 _TYPE_BY_QUARTERS = ((4, "whole"), (3, "half"), (2, "half"), (1.5, "quarter"),
