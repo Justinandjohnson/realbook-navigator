@@ -705,6 +705,13 @@ input[type=search]::placeholder{color:var(--dim)}
 .vtalk:active{transform:scale(.965)}
 .vtalk.on{background:linear-gradient(180deg,var(--amber),var(--amber-deep)); color:#2a1c05; border-color:transparent}
 .vtalk:disabled{opacity:.45; cursor:default}
+.vbrief{pointer-events:auto; display:flex; align-items:center; padding:8px 16px;
+  border-radius:999px; border:1px solid var(--glass-line); background:var(--glass-bg-strong);
+  -webkit-backdrop-filter:blur(28px) saturate(180%); backdrop-filter:blur(28px) saturate(180%);
+  color:var(--tx); font:600 12.5px var(--font-round); cursor:pointer; user-select:none;
+  -webkit-user-select:none; transition:transform .12s cubic-bezier(.22,1,.36,1), background .2s, color .2s}
+.vbrief:active{transform:scale(.96)}
+.vbrief:disabled{opacity:.45; cursor:default}
 .vdot{width:9px; height:9px; border-radius:50%; background:var(--dim); flex:none; transition:background .2s}
 .vtalk.on .vdot{background:#7a2b12; animation:vpulse 1s ease-in-out infinite}
 .vtalk.live .vdot{background:#2f8f4a}
@@ -1866,6 +1873,129 @@ window.Coach = {
         case 'read_screen':
           return { ok: true, screen: coachState() };
 
+        case 'brief_page': {
+          // A short, spoken orientation to whatever is open — the tune, its key
+          // and form, what the chart shows and where the player is in their
+          // practice. It reuses the same state read_screen reports, so the coach
+          // is never told a page it cannot see. Facts are only added when the
+          // app really holds them; nothing is guessed.
+          const s = coachState();
+          const isChart = !!(cur && cur.book && !cur.ex);
+          const isPage = !!(cur && cur.ex);
+
+          if (!isChart && !isPage && s.view !== 'scales') {
+            return {
+              ok: false,
+              open_tab: s.tab,
+              brief: 'There is nothing open to read yet — open a tune and I will give you the lay of the land.',
+              note: 'No chart or practice page is on screen.',
+            };
+          }
+
+          const out = {
+            ok: true,
+            instrument: s.instrument_label,
+            tune: s.song || (isPage ? cur.title : null),
+            book: s.book, page: s.page,
+          };
+
+          if (isPage) {
+            out.page_kind = 'practice book page';
+            out.page = `${cur.title}${cur.page ? ', page ' + cur.page + ' of ' + cur.pages : ''}`;
+            out.brief = `You're on ${cur.title}` +
+              (cur.page ? `, page ${cur.page} of ${cur.pages}` : '') +
+              ' in the practice book. Say the word and I will pick one thing out of it to work on.';
+            return out;
+          }
+
+          if (s.view === 'scales' && !isChart) {
+            try { await coachLoad(); } catch (e) {}
+            const sc = (coachScales() || []).find(x => x.id === s.scale_id) || {};
+            const fams = (typeof coachFamilies === 'function' ? (coachFamilies() || []) : []);
+            const famName = (fams.find(f => f.key === sc.family) || {}).name || sc.family;
+            out.page_kind = 'scale';
+            out.scale = `${s.scale_root || ''} ${sc.name || ''}`.trim();
+            out.brief = `You're looking at the ${out.scale || 'scale'}` +
+              (famName ? ` — ${famName}` : '') +
+              '. Play it up and down once, then we can find it in a tune.';
+            return out;
+          }
+
+          // A chart page. The key and the changes come from the machine read of
+          // the real chart; the form comes from the coach's written tune notes,
+          // when they exist. Either may be missing, and when it is we leave it out.
+          let key = null, coach_key = null, form = null,
+              nch = 0, unclear = 0, handwritten = false;
+          try {
+            const h = await api(`/api/harmony/${cur.book}/${cur.pdf_page}`);
+            if (h && !h.detail) {
+              key = h.key || null;
+              handwritten = !!h.handwritten;
+              nch = (h.chords || []).length;
+              unclear = h.unclear || 0;
+            }
+          } catch (e) {}
+          try {
+            await coachLoad();
+            const t = String(cur.title || '').toLowerCase().trim();
+            coachLevels().forEach(L => (L.songs || []).forEach(x => {
+              if (coach_key == null && String(x.title || '').toLowerCase().trim() === t) {
+                form = x.form || null;
+                coach_key = x.key || null;
+              }
+            }));
+          } catch (e) {}
+
+          out.key = key || coach_key || null;
+          out.key_source = key ? 'read off the chart' : (coach_key ? 'coach notes' : null);
+          out.form = form || null;
+          out.chart = {
+            book: cur.book_label || cur.book,
+            printed_page: cur.printed_page || null,
+            pdf_page: cur.pdf_page,
+            handwritten: handwritten,
+            changes_read: nch,
+            unclear: unclear,
+            showing: txKey ? 'moved to ' + txKey : 'as printed',
+          };
+
+          const ann = (window.Anno ? Anno.list() : null);
+          out.practice = {
+            streak: s.practice ? s.practice.streak : null,
+            logged_today: s.practice ? s.practice.today : null,
+            notes_on_page: ann ? ann.notes.length : 0,
+            highlights_on_page: ann ? ann.highlights.length : 0,
+            recording: s.playback ? !!s.playback.recording : false,
+            bars_mapped: s.playback ? s.playback.bars_mapped : null,
+          };
+
+          // The one line to say. Two short sentences at most: where they are,
+          // then one thing that matters about the page or the practice.
+          const where = `${cur.book_label || cur.book}, page ${cur.printed_page || cur.pdf_page}`;
+          let line = `You're on ${cur.title}` +
+            (out.key ? `, in ${out.key}` : '') + (form ? `, ${form}` : '') + ` — ${where}.`;
+          const side = [];
+          if (nch) side.push(`the changes are read off the page` +
+            (unclear ? ` (${unclear} were unclear)` : ''));
+          if (out.practice.notes_on_page || out.practice.highlights_on_page) {
+            const bits = [];
+            if (out.practice.notes_on_page) bits.push(out.practice.notes_on_page + ' note' + (out.practice.notes_on_page > 1 ? 's' : ''));
+            if (out.practice.highlights_on_page) bits.push(out.practice.highlights_on_page + ' highlight' + (out.practice.highlights_on_page > 1 ? 's' : ''));
+            side.push(`you have ${bits.join(' and ')} on it`);
+          } else if (out.practice.recording) {
+            side.push('there is a recording attached');
+          } else if (out.practice.streak) {
+            side.push(`you're on a ${out.practice.streak}-day streak`);
+          }
+          if (side.length) {
+            const tail = side.join(', and ');
+            line += ' ' + tail.charAt(0).toUpperCase() + tail.slice(1) + '.';
+          }
+          out.brief = line;
+          out.rule = 'Say this out loud in one to three sentences; never read the fields or the changes back word for word.';
+          return out;
+        }
+
         case 'find_tune':
           return { ok: true, results: (await coachSearch(args.q)).map(r => ({
             title: r.title, composer: r.composer, book: r.book_short,
@@ -2437,10 +2567,12 @@ window.Coach = {
     '<button class="vtalk" id="vtalk" aria-label="Hold to talk">' +
       '<span class="vdot"></span><span class="vlabel">Hold to talk</span>' +
     '</button>' +
+    '<button class="vbrief" id="vbrief" aria-label="Read me this page">Read me this page</button>' +
     '<div class="vnote" id="vnote"></div>';
   document.body.appendChild(dock);
 
   const talk = dock.querySelector('#vtalk');
+  const brief = dock.querySelector('#vbrief');
   const label = dock.querySelector('.vlabel');
   const note = dock.querySelector('#vnote');
 
@@ -2462,11 +2594,13 @@ window.Coach = {
       } else {
         dock.classList.remove('gone');
         talk.disabled = true;
+        brief.disabled = true;
         say('Voice needs an <b>OpenAI key</b> on the server. Everything below still works by tapping.');
       }
     } catch (e) {
       dock.classList.remove('gone');
       talk.disabled = true;
+      brief.disabled = true;
       say('Voice is unavailable right now.');
     }
     if (ready && !wired) { wired = true; bind(); }
@@ -2494,6 +2628,10 @@ window.Coach = {
     talk.addEventListener('pointerleave', () => { if (!locked && listening) release(); });
     talk.addEventListener('keydown', (ev) => { if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); press(); } });
     talk.addEventListener('keyup', (ev) => { if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); release(); } });
+    // "Read me this page" — one tap, spoken. It goes through the SAME realtime
+    // session push-to-talk uses; no new transport, and the mic gate is left
+    // exactly as it is (this never opens the microphone).
+    brief.addEventListener('click', (ev) => { ev.preventDefault(); requestBrief(); });
     // tap-to-toggle fallback for anyone who cannot hold
     window.addEventListener('keydown', (ev) => {
       if (ev.code === 'Space' && ev.target === document.body) { ev.preventDefault(); listening ? release() : press(); }
@@ -2690,6 +2828,50 @@ window.Coach = {
     }, 9000);
     setTimeout(() => { if (!listening) setLabel('Hold to talk'); }, 1400);
   }
+
+  // Wait for the realtime data channel to actually open. connect() resolves as
+  // soon as the SDP answer is set, but the channel opens a moment later, and a
+  // send before that throws.
+  function waitChannel(){
+    return new Promise((resolve, reject) => {
+      if (dc && dc.readyState === 'open') return resolve();
+      const t0 = Date.now();
+      const iv = setInterval(() => {
+        if (dc && dc.readyState === 'open') { clearInterval(iv); resolve(); }
+        else if (Date.now() - t0 > 8000) { clearInterval(iv); reject(new Error('the voice session did not open')); }
+      }, 100);
+    });
+  }
+
+  // "Read me this page": ask the coach, through the open realtime session, to
+  // brief the page it can already see. It is a text turn, so the microphone is
+  // never opened — the gate stays closed exactly as in push-to-talk.
+  async function requestBrief(){
+    if (!ready) { say('Voice needs an <b>OpenAI key</b> on the server before I can read the page out loud.'); return; }
+    talk.classList.remove('on');
+    setLabel('Reading the page…');
+    try {
+      if (!pc) {
+        if (!connecting) connecting = connect().finally(() => { connecting = null; });
+        await connecting;
+      }
+      await waitChannel();
+      dc.send(JSON.stringify({
+        type: 'conversation.item.create',
+        item: { type: 'message', role: 'user',
+                content: [{ type: 'input_text', text: 'Read me this page.' }] },
+      }));
+      dc.send(JSON.stringify({ type: 'response.create' }));
+      say('');
+    } catch (e) {
+      setLabel('Hold to talk');
+      say('Could not read the page out loud (' + String((e && e.message) || e) + ') — the voice session did not start.');
+    } finally {
+      setTimeout(() => { if (!listening) setLabel('Hold to talk'); }, 1400);
+    }
+  }
+
+  window.CoachVoice = { requestBrief: requestBrief };
 
   probe();
 })();
