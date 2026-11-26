@@ -90,6 +90,9 @@ cd "$APP"
   --hidden-import fingering \
   --hidden-import transcribe \
   --hidden-import onnxruntime \
+  --hidden-import band \
+  --hidden-import songbook \
+  --hidden-import chartexport \
   --collect-binaries pymupdf \
   --collect-data pymupdf \
   --exclude-module torch \
