@@ -3305,8 +3305,10 @@ window.Coach = {
       sayAccum = '';
     }
     if (type === 'input_audio_buffer.committed' && pending) pending.itemId = message.item_id;
-    if (type === 'conversation.item.input_audio_transcription.completed' && pending?.itemId === message.item_id)
-      await decideTurn(active, pending, message.transcript);
+    if (type === 'conversation.item.input_audio_transcription.completed'){
+      if (pending && pending.itemId === message.item_id) await decideTurn(active, pending, message.transcript);
+      else await decideSpoken(active, message.transcript);
+    }
     if (type === 'conversation.item.input_audio_transcription.failed' && pending?.itemId === message.item_id)
       finishInput(active, pending, 'I didn’t catch that - tap to listen again.');
     if (type === 'error'){
@@ -3346,6 +3348,31 @@ window.Coach = {
     } else {
       createResponse(active);
       label.textContent = 'Coach is replying…';
+    }
+  }
+
+  // A hands-free turn: server VAD ended it when the player stopped speaking, so
+  // there is no held button to release. The transcript still goes through the
+  // turn gate, and only an addressed remark earns a spoken answer.
+  async function decideSpoken(active, transcript){
+    if (active !== session) return;
+    if (!transcript || !transcript.trim()) return;
+    if (speaking) return;                       // do not answer over ourselves
+    try {
+      const response = await fetch('/api/coach/turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transcript: transcript, state: Coach.state() }),
+      });
+      const decision = await response.json();
+      if (!response.ok) throw new Error(decision.detail || 'The turn detector is unavailable.');
+      if (decision.addressed_to_agent === true){
+        createResponse(active);
+        label.textContent = 'Coach is replying…';
+      }
+    } catch (error) {
+      say(error.message || 'The turn detector is unavailable.');
+      resetLabel();
     }
   }
 
@@ -3407,23 +3434,10 @@ window.Coach = {
     hold = null;
     stopCapture(activeHold);
     talk.classList.remove('on');
-    if (!activeHold.capturing || activeHold.active !== session){
-      resetLabel();
-      return;
-    }
-    const input = {};
-    pending = input;
-    label.textContent = 'Thinking…';
-    try {
-      send(activeHold.active, { type: 'input_audio_buffer.commit' });
-      input.timer = setTimeout(() => {
-        finishInput(activeHold.active, input, 'I didn’t catch that - tap to listen again.');
-      }, 9000);
-    } catch (error) {
-      clearPending();
-      say(error.message);
-      resetLabel();
-    }
+    // Server VAD already ended the turn when the player stopped speaking, so
+    // switching the microphone off only closes the stream - it does not commit.
+    if (activeHold.capturing && pending) label.textContent = 'Coach is replying…';
+    else resetLabel();
   }
 
   async function requestText(text, isLesson){
