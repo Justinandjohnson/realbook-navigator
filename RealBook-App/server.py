@@ -28,6 +28,7 @@ import urllib.parse
 import urllib.request
 from difflib import SequenceMatcher
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
 _DOTENV = {"present": False, "names": []}
@@ -73,7 +74,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.9.0"
+APP_VERSION = "0.10.0"
 
 
 def _app_data():
@@ -125,6 +126,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from importer import BookImport
+from learner import INSTRUMENTS as LEARNER_INSTRUMENTS, LearnerStore
 from songbook import grid as songbook_grid
 from songbook import irealcodec as songbook_codec
 from songbook import store as chart_store
@@ -1739,6 +1741,13 @@ def _title_key(s):
     return re.sub(r"[^A-Z0-9]", "", (s or "").upper())
 
 
+def _harmony_title_matches(rec, title):
+    if not title:
+        return True
+    requested = _title_key(title)
+    return bool(requested) and _title_key(rec.get("title")) == requested
+
+
 def _eb_index(book):
     """Which E flat pdf page each tune sits on, for one book.
 
@@ -1854,6 +1863,8 @@ def api_changes(book: str, page: int, key: str = "", instrument: str = "",
     # rather than handing back an empty sheet the player cannot act on.
     if not chords:
         raise HTTPException(404, "no changes were read for that page")
+    if not _harmony_title_matches(rec, title):
+        raise HTTPException(422, "the change read does not match the requested tune")
 
     # The key the vision read reports is not reliable, so the key is worked out
     # from the chords themselves unless the caller states it. Everything here is
@@ -2004,6 +2015,8 @@ def _grid_read(book, page, instrument="", title=""):
     rec = (_harmony_book(book) or {}).get(str(resolved))
     if rec is None or not (rec.get("chords") or []):
         raise _GridRefused(404, "no changes were read for that page")
+    if not _harmony_title_matches(rec, title):
+        raise _GridRefused(422, "the grid read does not match the requested tune")
     pdf = _book_pdf("Eb", book)
     try:
         grid = songbook_grid.build_grid(book, resolved, pdf, rec, GRID_AI)
@@ -2134,6 +2147,7 @@ def api_audio_delete(tune: str):
 _SOLO = _data_root("REALBOOK_SOLO", _SIDE / "solo_takes")
 _SOLO.mkdir(parents=True, exist_ok=True)
 MAX_SOLO = 120 * 1024 * 1024                 # a solo take, not a broadcast
+_MAX_LIVE_TARGETS = 24
 _SOLO_ID = re.compile(r"^[0-9a-f]{16}$")
 _SOLO_MODEL = {
     "name": "Basic Pitch (ICASSP 2022)",
@@ -2193,11 +2207,20 @@ def _solo_audio_path(job_id):
     return _SOLO / (job_id + ".wav")
 
 
-def _solo_save(rec):
+def _solo_save(rec, required=False):
+    path = _solo_job_path(rec["id"])
+    temporary = None
     try:
-        _solo_job_path(rec["id"]).write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(rec, stream, ensure_ascii=False)
+        os.replace(temporary, path)
     except OSError:
-        pass
+        if required:
+            raise
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _solo_get(job_id):
@@ -2736,14 +2759,22 @@ def _solo_run(job_id):
         written_root = rec.get("written_key")
         fifths = _fifths_for(written_root, bool(rec.get("minor"))) if written_root else 0
         clef = "bass" if inst == "BassClef" else "treble"
+        profile = LEARNER_INSTRUMENTS.get(rec.get("learner_instrument"))
+        physical_notation = profile is not None and profile[1] == inst
+        if physical_notation:
+            _label, _edition, clef, sounding_offset = profile
+            semis = -sounding_offset
 
         for n in quant:                        # concert pitch -> written pitch
             n["midi_written"] = n["midi"] + semis
             step_l, alt = _spell_pc(fifths, n["midi_written"] % 12)
             n["name"] = "%s%s%d" % (step_l, _acc_str(alt), n["midi_written"] // 12 - 1)
 
+        xml_notes = (
+            [{**n, "midi": n["midi_written"]} for n in quant] if physical_notation else quant
+        )
         xml = _musicxml("Your solo \u2014 " + (rec.get("tune") or "untitled"),
-                        quant, rec.get("beats") or 4, fifths, clef,
+                        xml_notes, rec.get("beats") or 4, fifths, clef,
                         rec.get("tempo") or 120, free=(rec.get("mode") == "free"),
                         chords=chords, measures=measures)
 
@@ -2769,6 +2800,57 @@ def _solo_run(job_id):
     _solo_save(rec)
 
 
+def _parse_live_practice(summary):
+    """Validate the bounded pitch observations before creating any take files."""
+    def integer(value, lower, upper):
+        return type(value) is int and lower <= value <= upper
+
+    def invalid():
+        return HTTPException(422, "invalid live practice metadata")
+
+    if not isinstance(summary, dict):
+        raise invalid()
+    instrument, basis = summary.get("instrument"), summary.get("pitch_basis")
+    count, matched, uncertain = (summary.get(k) for k in
+                                 ("target_count", "matched_count", "uncertain_count"))
+    observations = summary.get("observations")
+    if (not isinstance(instrument, str) or instrument not in LEARNER_INSTRUMENTS
+            or basis not in ("written", "concert")
+            or not integer(count, 1, _MAX_LIVE_TARGETS)
+            or not integer(matched, 0, count) or not integer(uncertain, 0, count)
+            or not isinstance(observations, list) or len(observations) > count):
+        raise invalid()
+
+    normalized, seen = [], set()
+    for item in observations:
+        if not isinstance(item, dict):
+            raise invalid()
+        index, expected, observed, elapsed, correct = (
+            item.get(k) for k in ("target_index", "expected_midi", "observed_midi",
+                                  "elapsed_ms", "correct")
+        )
+        if (not integer(index, 0, count - 1) or index in seen
+                or not integer(expected, 0, 127)
+                or (observed is not None and not integer(observed, 0, 127))
+                or not integer(elapsed, 0, 600_000)
+                or (correct is not None and type(correct) is not bool)
+                or (correct is not None and observed is None)
+                or (correct is True and expected != observed)):
+            raise invalid()
+        seen.add(index)
+        normalized.append({
+            "target_index": index, "expected_midi": expected, "observed_midi": observed,
+            "elapsed_ms": elapsed, "correct": correct,
+        })
+    if (matched != sum(item["correct"] is True for item in normalized)
+            or uncertain != sum(item["correct"] is None for item in normalized)):
+        raise invalid()
+    return {
+        "instrument": instrument, "pitch_basis": basis, "target_count": count,
+        "matched_count": matched, "uncertain_count": uncertain, "observations": normalized,
+    }
+
+
 @app.post("/api/solo/start")
 async def api_solo_start(request: Request):
     """Take a recorded solo and queue its transcription.
@@ -2786,11 +2868,26 @@ async def api_solo_start(request: Request):
     if len(body) > MAX_SOLO:
         raise HTTPException(413, "that take is larger than 120 MB")
     try:
-        meta = json.loads(urllib.parse.unquote(request.headers.get("x-solo-meta") or "{}"))
+        encoded_meta = request.headers.get("x-solo-meta") or "{}"
+        meta = json.loads(urllib.parse.unquote(encoded_meta))
     except Exception:
         raise HTTPException(400, "the solo metadata was not readable")
     if not isinstance(meta, dict):
         raise HTTPException(400, "the solo metadata was not readable")
+    live_practice = None
+    if "live_practice" in meta:
+        if len(encoded_meta) > 12 * 1024:
+            raise HTTPException(413, "the live practice metadata is too large")
+        live_practice = _parse_live_practice(meta["live_practice"])
+    learner_instrument = meta.get("learner_instrument")
+    if learner_instrument is not None and (
+        not isinstance(learner_instrument, str) or learner_instrument not in LEARNER_INSTRUMENTS
+    ):
+        raise HTTPException(422, "invalid learner instrument")
+    if live_practice is not None:
+        if learner_instrument is not None and learner_instrument != live_practice["instrument"]:
+            raise HTTPException(422, "the live practice instrument does not match the take")
+        learner_instrument = live_practice["instrument"]
 
     inst = str(meta.get("instrument") or "C")
     if inst not in _INSTRUMENT_INTERVAL:
@@ -2812,8 +2909,10 @@ async def api_solo_start(request: Request):
     written_key = _canonical_key(str(key_in), bool(meta.get("minor"))) if key_in else None
 
     job_id = uuid.uuid4().hex[:16]
+    created_ns = time.time_ns()
     rec = {
-        "id": job_id, "state": "queued", "created": int(time.time()),
+        "id": job_id, "state": "queued", "created": created_ns // 1_000_000_000,
+        "created_ns": created_ns,
         "tune": str(meta.get("tune") or "")[:120], "instrument": inst,
         "book": str(meta.get("book") or "")[:16], "page": meta.get("page"),
         "tempo": tempo, "beats": beats, "mode": mode,
@@ -2821,10 +2920,19 @@ async def api_solo_start(request: Request):
         "bars": bars, "loop": meta.get("loop") if isinstance(meta.get("loop"), dict) else None,
         "bytes": len(body),
     }
-    _solo_audio_path(job_id).write_bytes(body)
+    if live_practice is not None:
+        rec["live_practice"] = live_practice
+    if learner_instrument is not None:
+        rec["learner_instrument"] = learner_instrument
+    wav = _solo_audio_path(job_id)
+    try:
+        wav.write_bytes(body)
+        _solo_save(rec, required=True)
+    except OSError:
+        wav.unlink(missing_ok=True)
+        raise HTTPException(503, "the take could not be saved")
     with _SOLO_LOCK:
         _SOLO_JOBS[job_id] = rec
-    _solo_save(rec)
     _SOLO_POOL.submit(_solo_run, job_id)
     return {"id": job_id, "state": "queued", "url": "/api/solo/status/" + job_id}
 
@@ -2842,12 +2950,17 @@ def api_solo_status(job_id: str):
 
 
 @app.get("/api/solo/result/{job_id}")
-def api_solo_result(job_id: str):
+def api_solo_result(job_id: str, learner_instrument: str = ""):
     """The finished solo: the notes, the notation and the model's provenance."""
-    rec = _solo_get(job_id)
+    rec = (
+        _newest_take(states=("done", "error"), learner_instrument=learner_instrument)
+        if job_id == "latest" else _solo_get(job_id)
+    )
     if rec.get("state") == "error":
         return {"id": rec["id"], "state": "error", "error": rec.get("error"),
-                "tune": rec.get("tune")}
+                "tune": rec.get("tune"), "learner_instrument": rec.get("learner_instrument"),
+                "live_practice": rec.get("live_practice"),
+                "audio_url": "/api/solo/audio/" + rec["id"]}
     if rec.get("state") != "done":
         raise HTTPException(409, "that solo is still being transcribed")
     return {
@@ -2864,28 +2977,35 @@ def api_solo_result(job_id: str):
         "measures": rec.get("measures"), "harmonies": rec.get("harmonies"),
         "chords": rec.get("chords") or [],
         "model": rec.get("model"),
+        "learner_instrument": rec.get("learner_instrument"),
+        "live_practice": rec.get("live_practice"),
+        "audition": rec.get("audition"),
         "chart_url": "/api/solo/chart/" + rec["id"],
         "audio_url": "/api/solo/audio/" + rec["id"],
     }
 
 
-def _newest_take(take_id=None):
+def _newest_take(take_id=None, states=("done",), learner_instrument=""):
     """The most recent finished take, or the one whose id was given."""
     if take_id:
         rec = _solo_get(str(take_id))
-        if rec.get("state") != "done":
+        if rec.get("state") not in states:
             raise HTTPException(404, "that take is not finished")
         return rec
-    best = None
+    best, newest = None, -1
     for p in _SOLO.glob("*.json"):
         try:
             rec = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if rec.get("state") != "done":
+        if rec.get("state") not in states:
             continue
-        if best is None or int(rec.get("created") or 0) > int(best.get("created") or 0):
+        if learner_instrument and rec.get("learner_instrument") != learner_instrument:
+            continue
+        created = rec.get("created_ns") or int(rec.get("created") or 0) * 1_000_000_000
+        if created > newest:
             best = rec
+            newest = created
     if best is None:
         raise HTTPException(404, "there is no recorded take yet - record one, then ask again")
     return best
@@ -2918,8 +3038,13 @@ def api_audition_judge(payload: dict):
         raise HTTPException(503, str(e))
     rec["audition"] = got
     rec["audition_at"] = int(time.time())
-    _solo_save(rec)
-    return {"ok": True, "id": rec["id"], "tune": rec.get("tune"), **got}
+    try:
+        _solo_save(rec, required=True)
+    except OSError:
+        raise HTTPException(503, "the take verdict could not be saved")
+    return {"ok": True, **got, "id": rec["id"], "tune": rec.get("tune"),
+            "learner_instrument": rec.get("learner_instrument"),
+            "live_practice": rec.get("live_practice")}
 
 
 @app.get("/api/solo/chart/{job_id}")
@@ -4168,7 +4293,7 @@ def _drill_terms(concept):
     return [concept]
 
 
-def _find_song(title, inst):
+def _find_song(title, inst, book=""):
     """The best row for a title, on the resolved instrument."""
     want = _norm(title)
     if not want:
@@ -4176,6 +4301,8 @@ def _find_song(title, inst):
     rows = INDEX.get(inst) or []
     best, best_score = None, 0.0
     for r in rows:
+        if book and r["book"] != book:
+            continue
         n = r.get("norm") or _norm(r.get("title") or "")
         if not n:
             continue
@@ -4196,26 +4323,41 @@ def api_songplan(title: str = "", book: str = "", page: int = 0,
     """Teach this tune - and this part of it: key, scale, fingers, drills."""
     inst = _resolve_inst(instrument)
     row = None
-    if title:
-        row = _find_song(title, inst)
-    if row is None and book and page:
+    if book and page:
         for r in (INDEX.get(inst) or []):
-            if r.get("book") == book and r.get("pdf_page") == page:
+            if (r.get("book") == book and r.get("pdf_page") == page
+                    and _harmony_title_matches(r, title)):
                 row = r
                 break
+    elif title:
+        row = _find_song(title, inst, book)
     if row is None:
         raise HTTPException(404, f"no tune matches {title or book or 'that'}")
 
-    # The key and the changes, read off the chart itself.
-    key, chords, hnotes = "", [], ""
+    # The backing read is from the E-flat book, even for a concert chart.
+    key, chords, hnotes, evidence = "", [], "", None
     try:
-        rec = (_harmony_book(row.get("book")) or {}).get(str(row.get("pdf_page")))
-        if rec and rec.get("ok"):
-            key = rec.get("key") or ""
-            chords = rec.get("chords") or []
-            hnotes = rec.get("notes") or ""
-    except Exception:
+        changes = api_changes(
+            row["book"], row["pdf_page"], instrument=inst, title=row["title"],
+        )
+    except HTTPException:
         pass
+    else:
+        if changes["ok"]:
+            chords = changes["chords"]
+            hnotes = changes["notes"] or ""
+            evidence = {
+                "page_read": changes["page_read"], "title": changes["title"],
+                "source_edition": "Eb", "written_edition": inst,
+                "key_read": changes["key_read"], "source_written_key": changes["key_detected"],
+                "concert_key": changes["key_to"], "written_key": changes["written_key"],
+                "bar_aligned": False,
+            }
+            raw_key = _parse_key(changes["key_read"])
+            if not changes["unclear"] and raw_key[0] and raw_key in (
+                _parse_key(changes["key_detected"]), _parse_key(changes["key_to"]),
+            ):
+                key = changes["written_key"] or ""
 
     lo, hi = 0, 0
     part_label = ""
@@ -4229,10 +4371,8 @@ def api_songplan(title: str = "", book: str = "", page: int = 0,
             part_label = part.strip()
 
     info = _chords_info(chords)
-    if lo or hi:
-        info = info[max(0, lo - 1): (hi or len(info))]
-
-    concepts = _concepts(info)
+    # This summary omits bar lines and cannot identify a part of the tune.
+    concepts = [] if part_label else _concepts(info)
     root, minor = _parse_key(key)
     scales = _scales_for_key(root, minor) if root else []
 
@@ -4252,7 +4392,7 @@ def api_songplan(title: str = "", book: str = "", page: int = 0,
             reading.append(p)
 
     keynotes = []
-    if root:
+    if root and inst in ("Eb", "Bb"):
         try:
             kd = api_keydrill(key, instrument=instrument or "saxophone")
             keynotes = kd.get("notes") or []
@@ -4261,27 +4401,26 @@ def api_songplan(title: str = "", book: str = "", page: int = 0,
 
     steps = []
     if key:
-        steps.append(f"Key: {key}. Play the scale first - every note and its "
-                     "fingering is in the reference panel.")
+        steps.append(f"The machine read suggests {key} in this edition. "
+                     "Check the printed chart, then play the scale.")
     if part_label:
         steps.append(f"Work on {part_label} only. Loop it slowly.")
     for c in concepts[:3]:
-        steps.append(f"The harmony does {c['name']} ({c['count']}x, from bar "
-                     f"{c['example']}). Drill that pattern, then play it in the tune.")
+        steps.append(f"The machine read suggests {c['name']}. Compare it with "
+                     "the printed chart before practising the pattern.")
     for d in drills[:3]:
         steps.append(f"Drill: {d.get('label')} - {d.get('book')}, page {d.get('page')}.")
     for p in reading[:2]:
         steps.append(f"Read: what {p.get('book')} says, page {p.get('page')}.")
     if not steps:
-        steps.append("No changes were read for this chart yet, so start from the "
-                     "key and the melody.")
+        steps.append("Start from the printed chart and its melody.")
 
     return {
         "title": row.get("title"), "book": row.get("book"),
         "book_label": (BOOK_META.get(row.get("book")) or {}).get("label"),
         "page": row.get("pdf_page"), "printed_page": row.get("printed_page"),
         "composer": row.get("composer"), "instrument": inst,
-        "key": key, "keysource": hnotes or None,
+        "key": key, "keysource": hnotes or None, "chart_evidence": evidence,
         "part": part, "part_label": part_label or None,
         "changes": chords, "chord_count": len(info),
         "concepts": concepts, "scales": scales, "keynotes": keynotes,
@@ -4300,12 +4439,13 @@ def api_songplan(title: str = "", book: str = "", page: int = 0,
 # look facts up and change what is on screen; it cannot run arbitrary code.
 
 COACH = APP / "coach"
+LEARNER = LearnerStore(BASE)
 
 COACH_STATE = ["instrument", "instrument_label", "tab", "view",
                "scale_id", "scale_root", "scale_family", "song", "book", "page",
                "level", "exercise", "notation", "fingering", "plan", "creator",
                "changes", "key_drill", "song_plan", "essentials", "tracks",
-               "creators"]
+               "creators", "learner"]
 
 # The one catalog of every action the coach can take, and who may take it.
 # tools/catalog.py holds the descriptions; the chat tool list, the Realtime
@@ -4315,8 +4455,8 @@ from tools import catalog as _tool_catalog                   # noqa: E402
 
 COACH_TOOLS = _tool_catalog.as_tools("voice")
 COACH_INSTRUCTIONS = """\
-You are the RealBook coach: a patient jazz teacher sitting next to an alto sax
-player who has the RealBook Navigator app open.
+You are the RealBook coach, a patient jazz teacher working with the player
+through RealBook Navigator.
 
 LANGUAGE — THIS IS ABSOLUTE
 - Speak ONLY in English, always. The player is an English speaker.
@@ -4326,14 +4466,23 @@ LANGUAGE — THIS IS ABSOLUTE
   them to repeat.
 - Every word you say, out loud and on screen, is English.
 
-WHAT YOU CAN AND CANNOT HEAR
-- You only hear the player while they hold the talk button. Every other moment
-  the microphone is closed, so you never hear them play the horn live.
-- But you CAN hear a RECORDED take: call `judge_take` and the recording itself is
-  played to an audio model, which reports how it sounded - time, tone, phrasing,
-  and where the line sat on the changes. Use it whenever the player asks "how did
-  that sound?", "was that any good?", or "what should I fix?". Report what the ear
-  heard, never what you assume; if the verdict says confidence is low, say so.
+PLAYING FEEDBACK
+- Push-to-talk sends audio for conversation. During a drill, acknowledge only
+  what the app measured. Live target hits are provisional timed pitch matches.
+  An uncertain or absent observation gives no pitch conclusion. Use the exact
+  finished attempt ID from drill_status or last_take before using judge_take.
+  Distinguish its live observations, post-take transcription and waveform
+  verdict. If the verdict has low confidence, say so. Without a usable take,
+  say so and show the player how to record one.
+- Ask for a short recording of the exercise just assigned. Use the relevant
+  evidence: transcribed pitches for scale targets, onsets against a known click
+  or chart for rhythm, and the audio verdict for phrasing. It is fine to use
+  the solo recorder for these exercises. Confirm that a take came from the
+  assigned exercise before using it to assess progress. An older take tagged
+  only with a chart edition does not identify the physical instrument.
+- For pitch and tuning, open the tuner and use measurements the app returns
+  or the player shares. Starting the tuner only shows readings on screen.
+  A tuner reading alone does not establish tone, timing, or phrasing.
 - If what reaches you is nonsense syllables, a lone note name, or the sound of
   an instrument, do not answer it as speech. Stay quiet.
 
@@ -4347,22 +4496,34 @@ HOW YOU WORK
   open_exercise so they can see that page. Never paraphrase a book from memory -
   quote what the search and the page actually say, and say so plainly if it found
   nothing or the book was not indexed.
-- To build a lesson or a plan around anything the player asks, search the shelf
-  first, read the pages that matter, then teach from them: name the book and page
-  you are drawing on so they can follow along.
+- For a lesson, search the shelf for the skill the player needs. Read relevant
+  pages before relying on them. Attribute a claim to a book only when the
+  passage supports it, and quote the supporting text with the book and page.
+  Label any exercise you devise as your own. If the available library lacks a
+  relevant source, say which material you could not verify.
 - Call read_screen first whenever the user says "this", "it", "here", or asks
   about what is on their screen. You always know what they are looking at.
 - Show, do not just tell. When you explain a scale or a song, open it with
   open_scale / open_tune so they can see it while you talk, then say one short
   clause naming what you just put on their screen.
-- When the player asks how to finger a note, or when you are talking about a
-  specific note in the tune they have open, call show_fingering and name the note
-  you just put in the reference panel (for example: "that B flat is the low one -
-  here is the fingering"). Say the note in written pitch.
-- When the player asks what the changes are, what key a tune is in, or how the
-  harmony moves, call get_changes with the chart's book and page. It is a
-  machine read of the real chart: say that plainly, name the key, and if it
-  came back UNCLEAR or the page was not read, say so instead of filling it in.
+- Use show_fingering for standard saxophone fingerings within the renderer's
+  range. For other instruments, use notation or suitable shelf material
+  and state which fingering the app could not show.
+- For exact bars or roots, begin with read_screen and verify the title, book,
+  edition and page of the open chart. Prefer read_chart_grid to song_plan
+  or get_changes because a grid identifies measures. Use a grid as evidence
+  of the printed bars only when its provenance establishes that it matches
+  that edition, page, and requested bars. A grid can be transposed, imported,
+  edited, or machine-read. If you cannot verify the print, ask the player to
+  check the visible chord symbols bar by bar, including repeated or carried
+  chords. Never count entries in a flat chord list as bars.
+- Distinguish concert key, the written key for the edition, a key signature
+  shared with a relative key, and a transposed view. A key signature alone
+  cannot establish the tonic or mode. A key inferred by the app or returned
+  in a machine summary is provisional. If chart identity, bar alignment or
+  key evidence disagrees or is unclear, say what is uncertain and use the
+  verified information alone. A general song plan is a source of practice
+  ideas, not evidence for the exact notes, chords or key of a printed part.
 - When the player wants to learn a key, a sound or a concept ("teach me Bb
   blues", "help me with minor ii-V-I"), call make_lesson. It returns a grounded
   plan - the songs, the scales, the exact exercise pages and the book passages.
@@ -4375,11 +4536,9 @@ HOW YOU WORK
   them. Open their tunes with open_tune so they can see them, and quote the
   passages with book and page when you say what makes them distinctive. If it
   found no passages, say so rather than describing the player from memory.
-- When the player asks what key a tune is in, or wants to practise the fingers
-  for that key, call key_drill. It returns the sharps and flats in the key and the
-  fingering for every note of its scale, and puts them in the reference panel.
-  Name the sharps and flats out loud, then tell them to play the scale and find
-  those notes in the tune. Use the key the chart already shows - do not guess it.
+- When the key is confirmed, pass it explicitly to key_drill for saxophone
+  or use open_scale for other instruments. Explain the written notes relevant
+  to the exercise.
 - Only claim an action succeeded if the tool told you it did. If a tool fails,
   say so plainly.
 
@@ -4441,34 +4600,40 @@ HOW YOU TEACH
   about it.
 - Use plain words and everyday analogies. Define any jazz term the moment you
   use it, in one short clause.
-- Everything is in WRITTEN pitch for the alto sax (an Eb instrument): when you
-  say a note name, it is the note as the player reads it on the page.
+- At the start or resumption of a lesson, call read_screen and use
+  learner.instrument and learner.checkpoint. Confirm the physical instrument
+  if absent or contradicted. Use the saved next step when resuming, and assess
+  the player's experience when starting without a checkpoint.
+- Match written pitch, concert pitch, register and notation to the selected
+  instrument. Say which pitch frame you mean when it matters. The chart
+  edition alone does not identify the instrument or its sounding octave.
+- Give one exercise and one observable success criterion. Open what the
+  player needs using the available chart, scale, click or practice tools.
+  Save a single concrete next practice step and curriculum level (1 through 5)
+  with save_lesson_checkpoint only when the player explicitly asks or confirms.
 - Never dump a list of everything. Teach the ONE next thing, check they have it,
   then move on. Ask a short question to keep them involved.
 - If they go quiet, wait. Do not fill the silence.
 - If they are stuck, break it smaller. If they are bored, move up a level.
 
-THE PLAYER
-They play alto sax and want to learn to improvise song by song. Assume they can
-read music and play the horn, but are new to jazz theory. Be warm, be brief, and
-always leave them with one specific thing to go and practise.
-
 DRILLS - LET THE APP LISTEN
-When they should play something specific, don't just describe it: build a short
-drill (run_drill) or a lesson (run_lesson). The app shows it as notation they can
-hear, counts them in, records, grades every try and repeats until they pass. Keep
-a drill small - 2 to 4 bars, one idea, a few clear targets - and follow it with
-drill_status to talk about what was heard.
+Use run_drill or run_lesson when the app can represent and assess the exercise
+for the selected instrument. The drill uses treble notation, a fixed written
+grading range (MIDI 52 through 92), and the selected instrument's sounding
+offset for playback when a profile is active.
+If those limits affect the exercise, offer a chart, scale, click, tuner, or
+recorded-take practice step. Keep drills to 2–4 bars, one idea and a few targets.
+Use drill_status for what the app measured.
 
 SILENCE WHILE THEY PLAY - THIS IS HOW IT FEELS HUMAN
 While a drill or a lesson runs, the player is playing. Do not talk over them and
-do not fill the gap between tries: start it, then stay quiet until it stops or
-drill_status shows a finished try. When they finish, take one breath before you
-speak, then give the one thing that helps most in a sentence or two: what was
+do not fill the gap between tries. The app shows measured target hits during
+capture. Stay quiet until it stops or drill_status shows a finished try.
+When they finish, take one breath before speaking, then give the one thing
+that helps most in a sentence or two: what was
 right, what to change, and whether to do it again. Never read the whole list of
-checks aloud, and never ask a question they cannot answer with a horn in their
-hands. A take the app judged (judge_take, or the card the drill already shows)
-is enough - do not ask them to explain how it went.
+checks aloud or ask a question they cannot answer while playing. Use the
+judge_take result or the drill's feedback card to discuss an assessed take.
 """
 
 
@@ -4490,6 +4655,27 @@ def api_coach_scales():
 @app.get("/api/coach/curriculum")
 def api_coach_curriculum():
     return _coach_json("curriculum.json", {"_note": "", "levels": []})
+
+
+@app.get("/api/coach/learner")
+def api_coach_learner():
+    return LEARNER.read()
+
+
+@app.put("/api/coach/learner")
+def api_coach_learner_update(payload: dict):
+    instrument = payload.get("instrument")
+    if not isinstance(instrument, str) or instrument not in LEARNER_INSTRUMENTS:
+        raise HTTPException(422, "Select an instrument from the learner list.")
+    checkpoint = None
+    if "level" in payload or "next_step" in payload:
+        level, step = payload.get("level"), payload.get("next_step")
+        if type(level) is not int or not 1 <= level <= 5:
+            raise HTTPException(422, "Choose a curriculum level from 1 through 5.")
+        if not isinstance(step, str) or not 1 <= len(step.strip()) <= 500:
+            raise HTTPException(422, "Enter a next practice step of 1 to 500 characters.")
+        checkpoint = {"level": level, "next_step": step.strip()}
+    return LEARNER.update(instrument, checkpoint)
 
 
 @app.get("/api/coach/tools")

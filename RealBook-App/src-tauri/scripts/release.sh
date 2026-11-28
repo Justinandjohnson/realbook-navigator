@@ -81,6 +81,7 @@ SIDECAR_INPUTS=()
 for p in "$APP/server.py" "$APP/static" "$APP/coach" "$APP/drills" "$APP/solo" "$APP/band" \
          "$APP/songbook" "$APP/chartexport" "$APP/isolate" "$APP/listen" \
          "$APP/drills.py" "$APP/remote.py" "$APP/importer.py" \
+         "$APP/learner.py" "$APP/tools" \
          "$LIB/fingerings" \
          "$APP/requirements.txt" "$APP/src-tauri/scripts/build-sidecar.sh" \
          "$APP/src-tauri/scripts/fetch-models.sh"; do

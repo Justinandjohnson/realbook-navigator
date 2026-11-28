@@ -668,6 +668,13 @@ input[type=search]::placeholder{color:var(--dim)}
 .coachhead h2{margin:0 0 5px; font-family:var(--font-round); font-size:20px; font-weight:740; letter-spacing:-.01em}
 .coachhead p{margin:0 0 16px; color:var(--dim); font-size:13.5px; line-height:1.5}
 .hubgrid{display:grid; gap:12px}
+.learner{display:grid; gap:12px; margin-bottom:16px; padding:16px; border:1px solid var(--glass-line); border-radius:var(--r-sm); background:var(--glass-bg)}
+.learner h3,.learner p{margin:0}
+.learner label{display:grid; gap:5px; font-size:13px}
+.learner select,.learner input{width:100%; box-sizing:border-box; padding:8px; border:1px solid var(--glass-line); border-radius:8px; background:var(--glass-bg-strong); color:inherit; font:inherit}
+.learner form{display:grid; gap:10px}
+.learner .ctas{margin-top:0}
+.learner [role="status"]{font-size:13px; color:var(--dim); min-height:1.25em}
 .hubcard{
   display:grid; grid-template-columns:40px 1fr; grid-template-rows:auto auto; column-gap:13px;
   text-align:left; padding:16px 17px; border-radius:var(--r-lg); color:var(--tx);
@@ -1108,7 +1115,7 @@ async function boot(){
   const avail = INSTRUMENTS.filter(i => i.available).map(i => i.key);
   const wanted = new URLSearchParams(location.search).get('inst')
               || localStorage.getItem('rb.instrument') || idx.instrument || 'Eb';
-  await selectInst(avail.includes(wanted) ? wanted : (idx.instrument || 'Eb'));
+  await Promise.all([selectInst(avail.includes(wanted) ? wanted : (idx.instrument || 'Eb')), loadLearner().catch(() => {})]);
   loadJam();
 }
 
@@ -1231,6 +1238,11 @@ async function openSheet(r){
   txKey = '';
   txSrc = '';
   closeOtherPanes('');
+  const reference = $('#sh-side');
+  if (reference) {
+    reference.innerHTML = '';
+    reference.dataset.note = '';
+  }
   if (window.Grid) window.Grid.reset();
   $('#sheet').classList.add('open');
   document.body.style.overflow = 'hidden';
@@ -1283,16 +1295,26 @@ async function showPage(){
   if (window.Editor) Editor.tuneChanged();
 }
 
-// The key and its fingers should be there without being asked for: read the key
-// the chart shows, then put the scale and every fingering in the reference panel.
+// Offer a practice scale from the edition-aware chord read when available.
+async function readChartChanges(book, page, title){
+  const edition = activeInst;
+  if (edition !== 'Eb' && !title) return null;
+  const query = new URLSearchParams({ instrument: edition });
+  if (title) query.set('title', title);
+  const result = await api(`/api/changes/${encodeURIComponent(book)}/${page}?${query}`);
+  return result?.chords?.length ? result : null;
+}
+
 async function autoKeyDrill(r){
   if (!r || !r.book) return;
+  const page = r.pdf_page;
   try {
-    const h = await api(`/api/harmony/${r.book}/${r.pdf_page}`);
-    if (!h || !h.key) return;
-    const d = await api(`/api/keydrill?key=${encodeURIComponent(h.key)}`);
-    if (d && d.notes && window.CoachSide && CoachSide.showKeyDrill) CoachSide.showKeyDrill(d);
-  } catch (e) {}
+    const changes = await readChartChanges(r.book, page, r.title);
+    if (!changes?.written_key || cur !== r || cur.pdf_page !== page) return;
+    const drill = await api('/api/keydrill?key=' + encodeURIComponent(changes.written_key));
+    if (cur === r && cur.pdf_page === page && drill?.notes && !$('#side-songplan'))
+      CoachSide.showKeyDrill(drill, 'Detected from machine-read changes');
+  } catch (error) {}
 }
 
 // The changes and the practice links belong in the reference panel, not in a
@@ -1548,7 +1570,7 @@ document.querySelectorAll('.tab').forEach(t =>
 // Everything the coach panel shows is drawn from the real data files, so the
 // agent can never invent a wrong note. It only says WHAT to show.
 
-const COACH = { scales: null, curriculum: null, view: 'hub', id: 'ionian', root: 'C', family: 'major', level: null, ex: null, exCat: '', who: null, whoQ: '', whoData: null };
+const COACH = { scales: null, curriculum: null, view: 'hub', id: 'ionian', root: 'C', family: 'major', level: null, ex: null, exCat: '', who: null, whoQ: '', whoData: null, learner: null };
 
 const ROOTS = ['C','C#','Db','D','D#','Eb','E','F','F#','Gb','G','G#','Ab','A','A#','Bb','B'];
 const LETTERS = ['C','D','E','F','G','A','B'];
@@ -1630,7 +1652,142 @@ async function coachLoad(){
     try { COACH.curriculum = await api('/api/coach/curriculum'); }
     catch(e){ COACH.curriculum = { levels: [] }; }
   }
+  await loadLearner().catch(() => {});
   renderCoach();
+}
+
+let learnerRequest = null;
+let learnerStatus = '';
+let learnerBusy = false;
+
+async function requestLearner(options){
+  const response = await fetch('/api/coach/learner', options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Learner progress is unavailable.');
+  COACH.learner = data;
+  return data;
+}
+
+function loadLearner(){
+  if (!learnerRequest){
+    learnerRequest = requestLearner().finally(() => { learnerRequest = null; });
+  }
+  return learnerRequest;
+}
+
+function currentLearner(){
+  const data = COACH.learner;
+  return {
+    instrument: data ? data.instruments.find(item => item.id === data.active_instrument) || null : null,
+    checkpoint: data ? data.checkpoint : null,
+  };
+}
+
+function saxFingeringAvailable(){
+  const instrument = currentLearner().instrument;
+  return !instrument || instrument.id.endsWith('_sax');
+}
+
+async function saveLearner(fields){
+  return requestLearner({
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(fields),
+  });
+}
+
+function showLearnerStatus(message){
+  learnerStatus = message;
+  const status = $('#learner-status');
+  if (status) status.textContent = message;
+}
+
+function learnerHubView(){
+  const data = COACH.learner;
+  if (!data){
+    return `<section class="learner"><h3>Your lessons</h3>
+      <p role="status" id="learner-status">Learner progress could not be loaded.</p>
+      <div class="ctas"><button class="cta" id="learner-retry">Retry</button></div></section>`;
+  }
+  const { instrument, checkpoint } = currentLearner();
+  const options = data.instruments.map(item =>
+    `<option value="${esc(item.id)}"${item.id === data.active_instrument ? ' selected' : ''}>${esc(item.label)}</option>`).join('');
+  const levels = coachLevels().map(level =>
+    `<option value="${level.n}"${checkpoint && level.n === checkpoint.level ? ' selected' : ''}>${level.n} · ${esc(level.name)}</option>`).join('');
+  const edition = instrument && INSTRUMENTS.find(item => item.key === instrument.edition);
+  return `<section class="learner">
+    <h3>Your lessons</h3>
+    <label>Instrument
+      <select id="learner-instrument" ${learnerBusy ? 'disabled' : ''}>
+        <option value="" disabled ${instrument ? '' : 'selected'}>Choose an instrument</option>${options}
+      </select>
+    </label>
+    ${instrument ? `
+      <form id="learner-checkpoint">
+        <label>${checkpoint ? 'Level' : 'Starting level (optional)'}<select name="level" required><option value="" ${checkpoint ? '' : 'selected'}>Choose a level</option>${levels}</select></label>
+        <label>Next practice step<input name="next_step" required maxlength="500" value="${esc(checkpoint && checkpoint.next_step)}"></label>
+        <div class="ctas">
+          <button class="cta amber" type="button" id="learner-lesson" ${learnerBusy ? 'disabled' : ''}>${checkpoint ? 'Resume lesson' : 'Start lesson'}</button>
+          <button class="cta" type="submit" ${learnerBusy ? 'disabled' : ''}>Save checkpoint</button>
+        </div>
+        ${edition && !edition.available ? `<p>${esc(edition.label)} charts are unavailable in your library.</p>` : ''}
+      </form>` : ''}
+    <p role="status" id="learner-status">${esc(learnerStatus)}</p>
+  </section>`;
+}
+
+async function useLearnerEdition(instrument){
+  const edition = instrument && INSTRUMENTS.find(item => item.key === instrument.edition);
+  if (edition?.available && edition.key !== activeInst) await selectInst(edition.key);
+}
+
+function wireLearnerHub(el){
+  el.querySelector('#learner-retry')?.addEventListener('click', () => coachLoad());
+  const update = async (fields, message, changeEdition = false) => {
+    if (learnerBusy) return;
+    learnerBusy = true;
+    const controls = el.querySelectorAll('.learner button, .learner select, .learner input');
+    controls.forEach(control => { control.disabled = true; });
+    try {
+      await saveLearner(fields);
+      if (changeEdition) await useLearnerEdition(currentLearner().instrument);
+      showLearnerStatus(message);
+      learnerBusy = false;
+      if (COACH.view === 'hub') renderCoach();
+    } catch (error) {
+      learnerBusy = false;
+      controls.forEach(control => { control.disabled = false; });
+      const instrumentField = el.querySelector('#learner-instrument');
+      if (instrumentField) instrumentField.value = COACH.learner.active_instrument || '';
+      showLearnerStatus(error.message || 'Could not save learner progress.');
+    }
+  };
+  const picker = el.querySelector('#learner-instrument');
+  picker?.addEventListener('change', () => update({ instrument: picker.value }, '', true));
+  const form = el.querySelector('#learner-checkpoint');
+  form?.addEventListener('submit', event => {
+    event.preventDefault();
+    const nextStep = form.elements.next_step.value.trim();
+    if (!nextStep) {
+      showLearnerStatus('Enter the next practice step.');
+      return;
+    }
+    update({ instrument: picker.value, level: Number(form.elements.level.value), next_step: nextStep }, 'Checkpoint saved.');
+  });
+  el.querySelector('#learner-lesson')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    showLearnerStatus('Opening the coach…');
+    try {
+      const learner = currentLearner();
+      await useLearnerEdition(learner.instrument);
+      await window.CoachVoice.requestLesson(learner, Number(form.elements.level.value) || null);
+    } catch (error) {
+      showLearnerStatus((error.message || 'The coach is unavailable.') + ' Your learning path and practice shelf are available below.');
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 
 function renderCoach(){
@@ -1641,6 +1798,7 @@ function renderCoach(){
   if (COACH.view === 'ex'){ coachExLoad().then(() => { el.innerHTML = coachExView(); wireCoachEx(); }); return; }
   if (COACH.view === 'who'){ coachWhoLoad().then(() => { el.innerHTML = coachWhoView(); wireCoachWho(); }); return; }
   el.innerHTML = coachHubView();
+  wireLearnerHub(el);
   el.querySelectorAll('.hubcard').forEach(b => b.addEventListener('click', () => {
     const g = b.dataset.go;
     if (g === 'search'){ switchTab('search'); $('#q').focus(); return; }
@@ -1655,6 +1813,7 @@ function coachHubView(){
     <h2>Learn &amp; practise</h2>
     <p>Pick one thing below &mdash; or just talk to the coach, and it will open any of this for you.</p>
   </div>
+  ${learnerHubView()}
   <div class="hubgrid">
     <button class="hubcard" data-go="scales" style="--i:0">
       <span class="ico">🎼</span><b>Scales &amp; modes</b>
@@ -1723,12 +1882,14 @@ function coachScalesView(){
 function scaleCard(s, root){
   const notes = spellScale(root, s.steps);
   const degs = Array.isArray(s.degrees) ? s.degrees : [];
-  const fam = (COACH.scales.families || {})[s.family];
+  const fam = (COACH.scales?.families || {})[s.family];
   const famName = (fam && (fam.name || fam.label || fam.title)) || s.family;
   const pills = notes.map((n, i) =>
     `<span class="note"><b>${esc(n.name)}</b><i>${esc(degs.length ? (degs[i % degs.length] || '') : '')}</i></span>`).join('');
   const chords = Array.isArray(s.chords) ? s.chords.slice(0, 6).join(' · ') : (s.chords || '');
-  const yt = s.yt ? `https://www.youtube.com/results?search_query=${encodeURIComponent(s.yt)}` : '';
+  const instrument = currentLearner().instrument;
+  const query = [root, shortName(s), 'scale', instrument?.label].filter(Boolean).join(' ');
+  const youtube = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(query);
   return `
   <div class="scalecard">
     <div class="scalehead"><b>${esc(root)} ${esc(s.name)}</b>
@@ -1740,8 +1901,8 @@ function scaleCard(s, root){
     ${s.use ? `<p class="factrow"><em>Where you use it:</em> ${esc(s.use)}</p>` : ''}
     ${s.tip ? `<p class="factrow"><em>Practise this:</em> ${esc(s.tip)}</p>` : ''}
     <div class="ctas">
-      ${yt ? `<a class="cta amber" href="${yt}" target="_blank" rel="noopener">▶ Hear it</a>` : ''}
-      <a class="cta" href="https://commons.wikimedia.org/wiki/File:SaxophonefingeringchartHorizontal.png" target="_blank" rel="noopener">☝ Fingering chart</a>
+      <a class="cta amber" href="${youtube}" target="_blank" rel="noopener">Search YouTube</a>
+      ${saxFingeringAvailable() ? '<a class="cta" href="https://commons.wikimedia.org/wiki/File:SaxophonefingeringchartHorizontal.png" target="_blank" rel="noopener">Saxophone fingering chart</a>' : ''}
     </div>
   </div>`;
 }
@@ -1993,6 +2154,7 @@ function coachState(){
   return {
     instrument: activeInst,
     instrument_label: meta.label || activeInst,
+    learner: currentLearner(),
     fingering: (function(){ const s = document.querySelector('#sh-side'); return (s && s.dataset && s.dataset.note) ? s.dataset.note : null; })(),
     tab: on ? on.dataset.tab : 'search',
     view: COACH.view,
@@ -2100,7 +2262,25 @@ window.Coach = {
     try {
       switch (name) {
         case 'read_screen':
+          await loadLearner().catch(() => {});
           return { ok: true, screen: coachState() };
+
+        case 'save_lesson_checkpoint': {
+          await loadLearner();
+          const learner = currentLearner();
+          if (!learner.instrument) return { ok: false, error: 'Choose your instrument in the Coach tab first.' };
+          if (learnerBusy) return { ok: false, error: 'Wait for the current learner update to finish.' };
+          if (!Number.isInteger(args.level) || typeof args.next_step !== 'string')
+            return { ok: false, error: 'A curriculum level and next practice step are required.' };
+          const result = await saveLearner({
+            instrument: learner.instrument.id,
+            level: args.level,
+            next_step: args.next_step,
+          });
+          showLearnerStatus('Checkpoint saved.');
+          if (COACH.view === 'hub' && !learnerBusy) renderCoach();
+          return { ok: true, checkpoint: result.checkpoint };
+        }
 
         case 'brief_page': {
           // A short, spoken orientation to whatever is open — the tune, its key
@@ -2156,9 +2336,9 @@ window.Coach = {
           let key = null, coach_key = null, form = null,
               nch = 0, unclear = 0, handwritten = false;
           try {
-            const h = await api(`/api/harmony/${cur.book}/${cur.pdf_page}`);
-            if (h && !h.detail) {
-              key = h.key || null;
+            const h = await readChartChanges(cur.book, cur.pdf_page, cur.title);
+            if (h) {
+              key = h.written_key || null;
               handwritten = !!h.handwritten;
               nch = (h.chords || []).length;
               unclear = h.unclear || 0;
@@ -2176,7 +2356,7 @@ window.Coach = {
           } catch (e) {}
 
           out.key = key || coach_key || null;
-          out.key_source = key ? 'read off the chart' : (coach_key ? 'coach notes' : null);
+          out.key_source = key ? 'estimated written key from machine-read E-flat changes' : (coach_key ? 'coach notes' : null);
           out.form = form || null;
           out.chart = {
             book: cur.book_label || cur.book,
@@ -2202,9 +2382,9 @@ window.Coach = {
           // then one thing that matters about the page or the practice.
           const where = `${cur.book_label || cur.book}, page ${cur.printed_page || cur.pdf_page}`;
           let line = `You're on ${cur.title}` +
-            (out.key ? `, in ${out.key}` : '') + (form ? `, ${form}` : '') + ` — ${where}.`;
+            (key ? `, with an estimated written key of ${key}` : '') + (form ? `, ${form}` : '') + ` — ${where}.`;
           const side = [];
-          if (nch) side.push(`the changes are read off the page` +
+          if (nch) side.push(`the changes come from a machine read of the E-flat edition` +
             (unclear ? ` (${unclear} were unclear)` : ''));
           if (out.practice.notes_on_page || out.practice.highlights_on_page) {
             const bits = [];
@@ -2430,6 +2610,9 @@ window.Coach = {
         }
 
         case 'show_fingering': {
+          await loadLearner().catch(() => {});
+          if (!saxFingeringAvailable())
+            return { ok: false, error: 'This library has saxophone fingerings only.' };
           const note = String((args && args.note) || '').trim();
           if (!note) return { ok: false, error: 'no note given' };
           const hint = await fingeringHint(note);
@@ -2472,29 +2655,35 @@ window.Coach = {
                              p.book + ' page ' + p.page + ': ' + p.quote) };
         }
         case 'get_changes': {
-          const bk = String((args && args.book) || (cur && cur.book) || '').trim();
-          const pg = parseInt((args && args.page) || (cur && cur.pdf_page) || 0, 10);
-          if (!bk || !pg) return { ok: false, error: 'no chart is open' };
-          const d = await api(`/api/harmony/${bk}/${pg}`);
-          if (!d || d.detail || !d.chords || !d.chords.length){
-            return { ok: false, error: 'no changes were read for ' + bk + ' page ' + pg };
-          }
-          return { ok: true, book: bk, page: pg, title: d.title, key: d.key,
+          const bk = String(args.book || cur?.book || '').trim();
+          const pg = Number(args.page || cur?.pdf_page || 0);
+          if (!bk || !pg) return { ok: false, error: 'Open a chart to read its changes.' };
+          const title = cur?.book === bk && cur?.pdf_page === pg ? cur.title : '';
+          if (activeInst !== 'Eb' && !title)
+            return { ok: false, error: 'Open the requested chart to match exact title and chart edition.' };
+          const d = await readChartChanges(bk, pg, title);
+          if (!d) return { ok: false, error: 'No matching machine-read changes for this chart.' };
+          return { ok: true, book: bk, page: pg, title: d.title, key: d.written_key,
+                   edition: d.instrument, pitch: 'written', estimated_key: d.detected,
+                   source_edition: 'Eb', source_page: d.page_read, source: d.source,
                    handwritten: !!d.handwritten, unclear: d.unclear || 0,
                    chords: d.chords, chord_line: d.chord_line,
-                   note: 'machine read off the chart, not the authority' };
+                   note: 'Machine-read changes from the E-flat edition. Chord positions are not verified measure numbers.' };
         }
         case 'key_drill': {
           let k = String((args && args.key) || '').trim();
           const bk = String((args && args.book) || (cur && cur.book) || '').trim();
           const pg = parseInt((args && args.page) || (cur && cur.pdf_page) || 0, 10);
+          let keySource = 'Requested practice key';
           if (!k && bk && pg){
-            try {
-              const hr = await fetch('/api/harmony/' + bk + '/' + pg);
-              if (hr.ok){ const h = await hr.json(); if (h && h.key) k = h.key; }
-            } catch (e) {}
+            const title = cur?.book === bk && cur?.pdf_page === pg ? cur.title : '';
+            const changes = await readChartChanges(bk, pg, title);
+            if (changes?.written_key) {
+              k = changes.written_key;
+              keySource = 'Detected from machine-read changes';
+            }
           }
-          if (!k) return { ok: false, error: 'no key given, and none could be read off the chart' };
+          if (!k) return { ok: false, error: 'Choose a practice key, or open a chart with matching machine-read changes.' };
           let d;
           try {
             const r2 = await fetch('/api/keydrill?key=' + encodeURIComponent(k));
@@ -2502,13 +2691,15 @@ window.Coach = {
             d = await r2.json();
           } catch (e) { return { ok: false, error: 'could not work out the key ' + k }; }
           if (!d || !d.notes) return { ok: false, error: 'could not work out the key ' + k };
-          if (window.CoachSide && CoachSide.showKeyDrill) { CoachSide.showKeyDrill(d); if (CoachSide.toggle) CoachSide.toggle(true); }
-          return { ok: true, key: d.root + (d.minor ? ' minor' : ' major'),
-                   accidentals: d.accidentals, notes: d.notes, explain: d.explain,
-                   shown: 'the reference panel, under the fingering chart' };
+          if (window.CoachSide && CoachSide.showKeyDrill) { CoachSide.showKeyDrill(d, keySource); if (CoachSide.toggle) CoachSide.toggle(true); }
+          return { ok: true, key: d.root + (d.minor ? ' minor' : ' major'), key_source: keySource,
+                   accidentals: d.accidentals, notes: d.notes.map(note => ({
+                     ...note, has_fingering: saxFingeringAvailable() && note.has_fingering
+                   })), explain: d.explain,
+                   shown: 'the reference panel' };
         }
         case 'song_plan': {
-          const q = new URLSearchParams();
+          const q = new URLSearchParams({ instrument: activeInst });
           if (args && args.title) q.set('title', String(args.title));
           if (args && args.book) q.set('book', String(args.book));
           if (args && args.page) q.set('page', String(args.page));
@@ -2526,7 +2717,8 @@ window.Coach = {
             d = await r.json();
           } catch (e) { return { ok: false, error: 'could not build a plan' }; }
           if (window.CoachSide && CoachSide.showSongPlan) { CoachSide.showSongPlan(d); if (CoachSide.toggle) CoachSide.toggle(true); }
-          return { ok: true, title: d.title, key: d.key, part_label: d.part_label,
+          return { ok: true, title: d.title, key: d.key, key_source: d.keysource,
+                   edition: d.instrument, chart_evidence: d.chart_evidence, part_label: d.part_label,
                    concepts: d.concepts, scales: d.scales, drills: d.drills,
                    reading: d.reading, steps: d.steps,
                    shown: 'the reference panel — name the book and page of each drill' };
@@ -2806,7 +2998,8 @@ window.Coach = {
           await Editor.ensure();
           const g = Editor.summary();
           if (!g) return { ok: false, error: 'There is no chart open in the editor yet.' };
-          return { ok: true, chart: g };
+          return { ok: true, chart: g, source: 'Editable chart grid',
+                   note: 'The grid can contain machine-read changes, imported chords or user edits. Verify exact printed measures against the displayed score.' };
         }
 
         case 'edit_chord': {
@@ -2898,14 +3091,16 @@ window.Coach = {
           return { ok: true, stopped: true };
 
         case 'last_take': {
-          const t = window.Drill ? Drill.lastTake() : null;
+          const t = window.Drill ? await Drill.lastTake() : null;
           return t ? Object.assign({ ok: true }, t) : { ok: false, error: 'No take has been recorded yet.' };
         }
 
         case 'judge_take': {
+          const takeId = args.id || (window.Drill && (await Drill.lastTake())?.id);
+          if (!takeId) return { ok: false, error: 'There is no finished take for the current learner.' };
           const jr = await fetch('/api/audition/judge', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: args.id || '' }),
+            body: JSON.stringify({ id: takeId }),
           });
           const jd = await jr.json().catch(() => ({}));
           if (!jr.ok) return { ok: false, error: (jd && jd.detail) || ('HTTP ' + jr.status) };
@@ -2922,26 +3117,17 @@ window.Coach = {
   },
 };
 
-/* ==========================================================================
-   VOICE — push-to-talk, layer 1.
-   The mic is muted unless the button is held, so practising on the horn is
-   completely silent to the agent. Layer 2 (Jev semantic turn detection, over
-   OpenRouter and hard-pinned to DeepSeek) then runs behind that same gate: it
-   decides whether an utterance inside a listening window was speech aimed at
-   the agent or the horn. No fallbacks — if the gate cannot answer, the dock
-   says so and the turn is dropped rather than guessed at.
-   The long-lived API key stays on the server; the browser only ever gets a
-   short-lived ephemeral credential from POST /api/realtime/session.
-   ========================================================================== */
+/* Voice uses one Realtime session. Audio capture is attached only while the
+   player has switched the microphone on with the talk button. */
 (() => {
   const dock = document.createElement('div');
   dock.className = 'vdock gone';
   dock.innerHTML =
-    '<button class="vtalk" id="vtalk" aria-label="Hold to talk">' +
-      '<span class="vdot"></span><span class="vlabel">Hold to talk</span>' +
+    '<button class="vtalk" id="vtalk" aria-label="Start listening">' +
+      '<span class="vdot"></span><span class="vlabel">Start listening</span>' +
     '</button>' +
     '<button class="vbrief" id="vbrief" aria-label="Read me this page">Read me this page</button>' +
-    '<div class="vnote" id="vnote"></div>';
+    '<div class="vnote" id="vnote" role="status"></div>';
   document.body.appendChild(dock);
 
   const talk = dock.querySelector('#vtalk');
@@ -2949,303 +3135,382 @@ window.Coach = {
   const label = dock.querySelector('.vlabel');
   const note = dock.querySelector('#vnote');
 
-  let ready = false, wired = false, connecting = null;
-  let pc = null, dc = null, micStream = null, micTrack = null, listening = false;
+  let ready = false, session = null, connecting = null;
+  let hold = null, locked = false, pending = null, speaking = false, lesson = false;
+  let sayAccum = '', openingText = false;
 
-  const say = (html) => { note.innerHTML = html || ''; };
+  function say(message){
+    note.textContent = message;
+    if (lesson) showLearnerStatus(message);
+  }
 
-  function setLabel(txt){ label.textContent = txt; }
+  function resetLabel(){
+    if (hold || pending || speaking) return;
+    talk.classList.remove('on', 'live');
+    label.textContent = 'Start listening';
+  }
 
-  /* --- idleness: nothing (no tab, no dock) until we know voice is possible --- */
   async function probe(){
     try {
-      const st = await api('/api/coach/status');
-      ready = !!(st && st.voice_ready);
-      if (ready) {
-        dock.classList.remove('gone');
-        say('Hold to talk — or double-click for hands-free. Nothing is listened to while you are not talking to it.');
-      } else {
-        dock.classList.remove('gone');
-        talk.disabled = true;
-        brief.disabled = true;
-        say('Voice needs an <b>OpenAI key</b> on the server. Everything below still works by tapping.');
-      }
-    } catch (e) {
-      dock.classList.remove('gone');
-      talk.disabled = true;
-      brief.disabled = true;
+      const status = await api('/api/coach/status');
+      ready = !!status.voice_ready;
+      say(ready ? 'Tap to start listening - it stays on until you tap again.' : 'Voice needs an OpenAI key on the server.');
+    } catch (error) {
       say('Voice is unavailable right now.');
     }
-    if (ready && !wired) { wired = true; bind(); }
+    talk.disabled = !ready;
+    brief.disabled = !ready;
+    dock.classList.remove('gone');
   }
 
-  function bind(){
-    // Press-and-hold = momentary push-to-talk. Double-click = hands-free
-    // toggle, so you can talk without holding anything (the layer-2 turn gate
-    // still keeps the horn from being mistaken for speech).
-    let locked = false;
-    talk.addEventListener('pointerdown', async (ev) => {
-      ev.preventDefault();
-      if (locked) return;                       // hands-free mode owns the mic
-      talk.setPointerCapture && talk.setPointerCapture(ev.pointerId);
-      await press();
-    });
-    talk.addEventListener('dblclick', async (ev) => {
-      ev.preventDefault();
-      locked = !locked;
-      if (locked) { await press(); } else { await release(); }
-    });
-    const up = async () => { if (!locked) await release(); };
-    talk.addEventListener('pointerup', up);
-    talk.addEventListener('pointercancel', up);
-    talk.addEventListener('pointerleave', () => { if (!locked && listening) release(); });
-    talk.addEventListener('keydown', (ev) => { if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); press(); } });
-    talk.addEventListener('keyup', (ev) => { if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); release(); } });
-    // "Read me this page" — one tap, spoken. It goes through the SAME realtime
-    // session push-to-talk uses; no new transport, and the mic gate is left
-    // exactly as it is (this never opens the microphone).
-    brief.addEventListener('click', (ev) => { ev.preventDefault(); requestBrief(); });
-    // tap-to-toggle fallback for anyone who cannot hold
-    window.addEventListener('keydown', (ev) => {
-      if (ev.code === 'Space' && ev.target === document.body) { ev.preventDefault(); listening ? release() : press(); }
-    });
+  function send(active, message){
+    if (active !== session || active.channel.readyState !== 'open')
+      throw new Error('The voice session disconnected.');
+    active.channel.send(JSON.stringify(message));
   }
 
-  // The page and the API are served by the SAME single process, so a restart
-  // briefly takes both down. Retry the mint so a momentary relaunch does not
-  // surface as "Failed to fetch" in the middle of a practice session.
-  async function fetchRetry(input, opts, tries){
-    tries = tries || 5;
-    let last;
-    for (let i = 0; i < tries; i++){
-      try { return await fetch(input, opts); }
-      catch (e) { last = e; await new Promise(r => setTimeout(r, 500 + i * 500)); }
-    }
-    throw last;
+  function stopCapture(activeHold){
+    if (!activeHold) return;
+    if (activeHold.track) activeHold.track.stop();
+    activeHold.active?.sender.replaceTrack(null).catch(() => {});
+  }
+
+  function clearPending(){
+    if (pending) clearTimeout(pending.timer);
+    pending = null;
+  }
+
+  function closeSession(active){
+    if (active !== session) return;
+    const interrupted = hold || pending || speaking;
+    session = null;
+    stopCapture(hold);
+    hold = null;
+    locked = false;
+    clearPending();
+    speaking = false;
+    active.audio.srcObject = null;
+    active.peer.close();
+    resetLabel();
+    if (interrupted) say('The voice session disconnected. Try again.');
+    lesson = false;
   }
 
   async function connect(){
-    if (pc) return;
-    const res = await fetchRetry('/api/realtime/session', { method: 'POST' });
-    if (!res.ok) throw new Error('session ' + res.status);
-    const sess = await res.json();
-    const secret = (sess.client_secret || '').toString();
-    const model = sess.model || 'gpt-realtime';
-
-    pc = new RTCPeerConnection();
-
-    // playback of the coach's voice
+    const response = await fetch('/api/realtime/session', { method: 'POST' });
+    if (!response.ok) throw new Error('Could not start the voice session (HTTP ' + response.status + ').');
+    const credentials = await response.json();
+    const peer = new RTCPeerConnection();
     const audio = new Audio();
     audio.autoplay = true;
-    pc.ontrack = (ev) => { audio.srcObject = ev.streams[0]; };
-
-    dc = pc.createDataChannel('oai-events');
-    dc.onmessage = (ev) => { let d = null; try { d = JSON.parse(ev.data); } catch (e) {} if (d) onEvent(d); };
-
-    micStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-    });
-    micTrack = micStream.getAudioTracks()[0];
-    micTrack.enabled = false;                 // <-- the gate: silent until held
-    pc.addTrack(micTrack, micStream);
-
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    // GA endpoint: the model is bound to the ephemeral token already, so it is
-    // no longer passed in the query string.
-    const answer = await fetch('https://api.openai.com/v1/realtime/calls', {
-      method: 'POST',
-      body: offer.sdp,
-      headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/sdp' },
-    });
-    if (!answer.ok) throw new Error('webrtc ' + answer.status);
-    await pc.setRemoteDescription({ type: 'answer', sdp: await answer.text() });
-
-    pc.onconnectionstatechange = () => {
-      if (pc && (pc.connectionState === 'failed' || pc.connectionState === 'closed')) {
-        try { pc.close(); } catch (e) {}
-        pc = null; dc = null;
-      }
+    audio.muted = !!window.Drill?.isCapturing();
+    peer.ontrack = event => { audio.srcObject = event.streams[0] || new MediaStream([event.track]); };
+    const sender = peer.addTransceiver('audio', { direction: 'sendrecv' }).sender;
+    const channel = peer.createDataChannel('oai-events');
+    const active = { peer, audio, sender, channel, calls: new Set(), outputs: [] };
+    session = active;
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState === 'failed' || peer.connectionState === 'closed') closeSession(active);
     };
-  }
-
-  async function onEvent(ev){
-    const t = ev.type;
-    if (t === 'response.function_call_arguments.done' || t === 'response.output_item.done') {
-      const item = ev.item || ev;
-      const name = item.name || ev.name;
-      if (!name) return;
-      let args = {};
-      try { args = JSON.parse(ev.arguments || item.arguments || '{}'); } catch (e) {}
-      const out = await Coach.act(name, args);
-      dc.send(JSON.stringify({
-        type: 'conversation.item.create',
-        item: { type: 'function_call_output', call_id: ev.call_id || item.call_id, output: JSON.stringify(out) },
-      }));
-      dc.send(JSON.stringify({ type: 'response.create' }));
-      return;
-    }
-    // GA renamed the assistant-transcript events (response.audio_transcript →
-    // response.output_audio_transcript). Accept both spellings, and stream the
-    // delta into the caption so the words appear as they are spoken.
-    if (t === 'response.output_audio_transcript.delta' || t === 'response.audio_transcript.delta'
-        || t === 'response.output_text.delta' || t === 'response.text.delta') {
-      const d = ev.delta || '';
-      if (d) { sayAccum += d; say(sayAccum); }
-      return;
-    }
-    if (t === 'response.output_audio_transcript.done' || t === 'response.audio_transcript.done'
-        || t === 'response.output_text.done' || t === 'response.text.done') {
-      const words = ev.transcript || ev.text || '';
-      say(words || sayAccum);
-      sayAccum = '';
-      return;
-    }
-    if (t === 'conversation.item.input_audio_transcription.completed') {
-      const words = ev.transcript || '';
-      gateOpen(words).then(d => {
-        if (d && d.addressed_to_agent === false) {
-          pendingTurn = false;
-          if (stuckTimer) { clearTimeout(stuckTimer); stuckTimer = null; }
-          talk.classList.remove('live');
-          say('That sounded like the horn — I only listen while you hold the button.');
-          setLabel('Hold to talk');
-          return;
-        }
-        fireTurn();
-      }).catch(err => {
-        // Hard fail: the gate could not answer, so we do not answer either.
-        pendingTurn = false;
-        if (stuckTimer) { clearTimeout(stuckTimer); stuckTimer = null; }
-        talk.classList.remove('live');
-        say('Coach unreachable — ' + String((err && err.message) || err));
-        setLabel('Hold to talk');
+    channel.onclose = () => closeSession(active);
+    channel.onmessage = event => {
+      onEvent(active, event).catch(error => {
+        if (active !== session) return;
+        say(error.message || 'The coach could not finish the turn.');
+        lesson = false;
+        speaking = false;
+        clearPending();
+        resetLabel();
       });
-      return;
+    };
+    try {
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      const answer = await fetch('https://api.openai.com/v1/realtime/calls', {
+        method: 'POST',
+        body: offer.sdp,
+        headers: { Authorization: 'Bearer ' + credentials.client_secret, 'Content-Type': 'application/sdp' },
+      });
+      if (!answer.ok) throw new Error('Could not connect to the voice service (HTTP ' + answer.status + ').');
+      await peer.setRemoteDescription({ type: 'answer', sdp: await answer.text() });
+      if (channel.readyState !== 'open'){
+        await new Promise((resolve, reject) => {
+          const controller = new AbortController();
+          function settle(error){
+            clearTimeout(timer);
+            controller.abort();
+            if (error) reject(error); else resolve();
+          }
+          const timer = setTimeout(() => settle(new Error('The voice session did not open.')), 8000);
+          const opts = { signal: controller.signal };
+          channel.addEventListener('open', () => settle(), opts);
+          channel.addEventListener('close', () => settle(new Error('The voice session disconnected.')), opts);
+        });
+      }
+      return active;
+    } catch (error) {
+      closeSession(active);
+      throw error;
     }
-    if (t === 'input_audio_buffer.speech_started') { talk.classList.add('live'); return; }
-    if (t === 'response.done') { talk.classList.remove('live'); }
   }
 
-  let pendingTurn = false, stuckTimer = null, sayAccum = '';
-
-  // ---- Layer 2: semantic turn gate -------------------------------------
-  // Asks the server one typed question about the player's words: was that
-  // speech addressed to the coach, or was it the horn / room noise? The server
-  // answers with Jev over OpenRouter, hard-pinned to DeepSeek. No fallbacks: if
-  // the gate cannot answer, this throws and the turn is dropped with an explicit
-  // message, rather than being guessed at or sent anyway.
-  async function gateOpen(transcript){
-    const r = await fetch('/api/coach/turn', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        transcript: transcript || '',
-        state: (window.Coach && typeof Coach.state === 'function') ? Coach.state() : {},
-      }),
-    });
-    if (!r.ok) {
-      let d = {};
-      try { d = await r.json(); } catch (e) {}
-      throw new Error(d.detail || ('turn gate ' + r.status));
+  function openSession(){
+    if (!connecting){
+      if (session?.channel.readyState === 'open') return Promise.resolve(session);
+      connecting = connect().finally(() => { connecting = null; });
     }
-    return r.json();
+    return connecting;
   }
 
-  function fireTurn(){
-    if (!pendingTurn) return;
-    pendingTurn = false;
-    if (stuckTimer) { clearTimeout(stuckTimer); stuckTimer = null; }
+  function createResponse(active){
     sayAccum = '';
-    try { dc && dc.send(JSON.stringify({ type: 'response.create' })); } catch (e) {}
+    send(active, { type: 'response.create' });
+    speaking = true;
+  }
+
+  function runTool(active, item){
+    if (!item.call_id || !item.name || active.calls.has(item.call_id)) return;
+    active.calls.add(item.call_id);
+    active.outputs.push((async () => {
+      let result;
+      try {
+        const args = JSON.parse(item.arguments || '{}');
+        result = await Coach.act(item.name, args);
+      } catch (error) {
+        result = { ok: false, error: error.message };
+      }
+      return {
+        type: 'function_call_output',
+        call_id: item.call_id,
+        output: JSON.stringify(result),
+      };
+    })());
+  }
+
+  async function onEvent(active, event){
+    if (active !== session) return;
+    const message = JSON.parse(event.data);
+    const type = message.type;
+    if (type === 'response.function_call_arguments.done') runTool(active, message);
+    if (type === 'response.output_item.done' && message.item?.type === 'function_call')
+      runTool(active, message.item);
+    if (type === 'response.output_audio_transcript.delta' || type === 'response.audio_transcript.delta'
+        || type === 'response.output_text.delta' || type === 'response.text.delta'){
+      sayAccum += message.delta || '';
+      say(sayAccum);
+    }
+    if (type === 'response.output_audio_transcript.done' || type === 'response.audio_transcript.done'
+        || type === 'response.output_text.done' || type === 'response.text.done'){
+      say(message.transcript || message.text || sayAccum);
+      sayAccum = '';
+    }
+    if (type === 'input_audio_buffer.committed' && pending) pending.itemId = message.item_id;
+    if (type === 'conversation.item.input_audio_transcription.completed' && pending?.itemId === message.item_id)
+      await decideTurn(active, pending, message.transcript);
+    if (type === 'conversation.item.input_audio_transcription.failed' && pending?.itemId === message.item_id)
+      finishInput(active, pending, 'I didn’t catch that - tap to listen again.');
+    if (type === 'error'){
+      const error = message.error?.message || 'The voice service could not finish the turn.';
+      if (pending) finishInput(active, pending, error);
+      else if (speaking) {
+        say(error);
+        lesson = false;
+        speaking = false;
+        resetLabel();
+      }
+    }
+    if (type === 'response.done'){
+      if (message.response?.status !== 'completed'){
+        active.outputs = [];
+        say(message.response?.status_details?.error?.message || 'The coach could not finish the turn.');
+      } else if (active.outputs.length) {
+        const outputs = await Promise.all(active.outputs.splice(0));
+        if (active !== session) return;
+        outputs.forEach(item => send(active, { type: 'conversation.item.create', item }));
+        createResponse(active);
+        return;
+      }
+      lesson = false;
+      speaking = false;
+      resetLabel();
+    }
+  }
+
+  function finishInput(active, input, refusal){
+    if (pending !== input || active !== session) return;
+    clearPending();
+    if (refusal){
+      if (input.itemId) send(active, { type: 'conversation.item.delete', item_id: input.itemId });
+      say(refusal);
+      resetLabel();
+    } else {
+      createResponse(active);
+      label.textContent = 'Coach is replying…';
+    }
+  }
+
+  async function decideTurn(active, input, transcript){
+    try {
+      const response = await fetch('/api/coach/turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transcript: transcript || '', state: Coach.state() }),
+      });
+      const decision = await response.json();
+      if (!response.ok) throw new Error(decision.detail || 'The turn detector is unavailable.');
+      const refusal = decision.addressed_to_agent === true ? '' : 'I didn’t catch a question for the coach - tap to listen again.';
+      finishInput(active, input, refusal);
+    } catch (error) {
+      finishInput(active, input, error.message || 'The turn detector is unavailable.');
+    }
   }
 
   async function press(){
-    if (!ready) return;
+    if (!ready || hold || pending || speaking || openingText) return;
+    if (window.Drill?.isCapturing()){
+      say('The drill is recording. Talk to the coach during a break.');
+      return;
+    }
+    const activeHold = {};
+    hold = activeHold;
     talk.classList.add('on');
-    setLabel('Listening…');
+    label.textContent = 'Opening microphone…';
     try {
-      if (!pc) {
-        if (!connecting) connecting = connect().finally(() => { connecting = null; });
-        await connecting;
+      const active = await openSession();
+      if (hold !== activeHold) return;
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access is unavailable in this window.');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      });
+      if (hold !== activeHold || session !== active){
+        stream.getTracks().forEach(track => track.stop());
+        return;
       }
-      if (micTrack) micTrack.enabled = true;      // gate open
-      listening = true;
+      activeHold.track = stream.getAudioTracks()[0];
+      activeHold.active = active;
+      await active.sender.replaceTrack(activeHold.track);
+      if (hold !== activeHold) return;
+      activeHold.capturing = true;
+      label.textContent = locked ? 'Listening - tap to stop' : 'Listening…';
       say('');
-    } catch (e) {
-      talk.classList.remove('on');
-      setLabel('Hold to talk');
-      say('Could not start listening (' + String((e && e.message) || e) + ') — the app may have just restarted; hold the button again.');
-      ready = false;
-      if (pc) { try { pc.close(); } catch (er) {} pc = null; dc = null; }
+    } catch (error) {
+      if (hold !== activeHold) return;
+      locked = false;
+      release();
+      say(error.message || 'Could not start listening.');
     }
   }
 
-  async function release(){
-    if (!listening) { talk.classList.remove('on'); return; }
-    listening = false;
+  function release(){
+    if (!hold) return;
+    const activeHold = hold;
+    hold = null;
+    stopCapture(activeHold);
     talk.classList.remove('on');
-    if (micTrack) micTrack.enabled = false;       // gate closed — mic is silent again
-    setLabel('Thinking…');
+    if (!activeHold.capturing || activeHold.active !== session){
+      resetLabel();
+      return;
+    }
+    const input = {};
+    pending = input;
+    label.textContent = 'Thinking…';
     try {
-      dc && dc.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
-    } catch (e) {}
-    pendingTurn = true;
-    // The turn is fired only by an explicit decision from the gate. This timer
-    // never fires it — if no transcription ever arrives it just puts the dock
-    // back so the player is not left sitting on "Thinking…".
-    if (stuckTimer) clearTimeout(stuckTimer);
-    stuckTimer = setTimeout(() => {
-      pendingTurn = false;
-      if (!listening) { setLabel('Hold to talk'); say('I didn’t catch that — hold and try again.'); }
-    }, 9000);
-    setTimeout(() => { if (!listening) setLabel('Hold to talk'); }, 1400);
+      send(activeHold.active, { type: 'input_audio_buffer.commit' });
+      input.timer = setTimeout(() => {
+        finishInput(activeHold.active, input, 'I didn’t catch that - tap to listen again.');
+      }, 9000);
+    } catch (error) {
+      clearPending();
+      say(error.message);
+      resetLabel();
+    }
   }
 
-  // Wait for the realtime data channel to actually open. connect() resolves as
-  // soon as the SDP answer is set, but the channel opens a moment later, and a
-  // send before that throws.
-  function waitChannel(){
-    return new Promise((resolve, reject) => {
-      if (dc && dc.readyState === 'open') return resolve();
-      const t0 = Date.now();
-      const iv = setInterval(() => {
-        if (dc && dc.readyState === 'open') { clearInterval(iv); resolve(); }
-        else if (Date.now() - t0 > 8000) { clearInterval(iv); reject(new Error('the voice session did not open')); }
-      }, 100);
-    });
-  }
-
-  // "Read me this page": ask the coach, through the open realtime session, to
-  // brief the page it can already see. It is a text turn, so the microphone is
-  // never opened — the gate stays closed exactly as in push-to-talk.
-  async function requestBrief(){
-    if (!ready) { say('Voice needs an <b>OpenAI key</b> on the server before I can read the page out loud.'); return; }
-    talk.classList.remove('on');
-    setLabel('Reading the page…');
+  async function requestText(text, isLesson){
+    if (!ready) throw new Error('The voice coach is unavailable.');
+    if (window.Drill?.isCapturing()) throw new Error('The drill is recording. Talk to the coach during a break.');
+    if (hold || pending || speaking || openingText) throw new Error('Wait for the current turn to finish.');
+    openingText = true;
     try {
-      if (!pc) {
-        if (!connecting) connecting = connect().finally(() => { connecting = null; });
-        await connecting;
-      }
-      await waitChannel();
-      dc.send(JSON.stringify({
+      const active = await openSession();
+      if (window.Drill?.isCapturing()) throw new Error('The drill is recording. Talk to the coach during a break.');
+      if (hold || pending || speaking) throw new Error('Wait for the current turn to finish.');
+      send(active, {
         type: 'conversation.item.create',
-        item: { type: 'message', role: 'user',
-                content: [{ type: 'input_text', text: 'Read me this page.' }] },
-      }));
-      dc.send(JSON.stringify({ type: 'response.create' }));
-      say('');
-    } catch (e) {
-      setLabel('Hold to talk');
-      say('Could not read the page out loud (' + String((e && e.message) || e) + ') — the voice session did not start.');
+        item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
+      });
+      createResponse(active);
+      lesson = isLesson;
+      label.textContent = 'Coach is replying…';
+      say(isLesson ? 'Waiting for the coach…' : '');
     } finally {
-      setTimeout(() => { if (!listening) setLabel('Hold to talk'); }, 1400);
+      openingText = false;
     }
   }
 
-  window.CoachVoice = { requestBrief: requestBrief };
+  async function requestBrief(){
+    try {
+      await requestText('Read me this page.', false);
+    } catch (error) {
+      say(error.message);
+    }
+  }
 
+  function requestLesson(learner, startingLevel){
+    const request = learner.checkpoint
+      ? 'Resume my lesson from the saved checkpoint.'
+      : startingLevel
+        ? 'Start a lesson for my selected instrument at curriculum level ' + startingLevel + '.'
+        : 'Start a lesson for my selected instrument.';
+    return requestText(request + ' Read the screen for my instrument and progress.', true);
+  }
+
+  // Listening is a switch, not a hold: one tap opens the microphone and it stays
+  // open - while you think, breathe, play a phrase - until you tap again, and then
+  // the coach answers. Making the player hold a button meant playing with one hand
+  // and watching a label instead of the music, which is not how a lesson feels.
+  function toggleListening(){
+    if (locked || hold){
+      locked = false;
+      release();
+      return;
+    }
+    if (!ready || pending || speaking || openingText) return;
+    locked = true;
+    press();
+  }
+  talk.addEventListener('click', event => {
+    event.preventDefault();
+    toggleListening();
+  });
+  talk.addEventListener('keydown', event => {
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    if (!event.repeat) toggleListening();
+  });
+  window.addEventListener('keydown', event => {
+    if (event.code !== 'Space' || event.target !== document.body) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    toggleListening();
+  });
+  // Leaving the window no longer closes the microphone: listening is the player's
+  // switch, so glancing at another app or a chart mid-phrase must not cut them off.
+  brief.addEventListener('click', requestBrief);
+
+  function setPracticeCapture(capturing){
+    if (session) session.audio.muted = capturing;
+    if (!capturing || !hold) return;
+    locked = false;
+    stopCapture(hold);
+    if (hold.active === session) {
+      try { send(session, { type: 'input_audio_buffer.clear' }); } catch (error) {}
+    }
+    hold = null;
+    resetLabel();
+  }
+
+  window.CoachVoice = { requestBrief, requestLesson, setPracticeCapture };
   probe();
 })();
 
@@ -3259,10 +3524,15 @@ window.Coach = {
   if (!sheetEl || !side) return;
   const FINGER_IMG = '/static/fingering/sax_chart_3x.png';
   function renderSide(note){
+    side.dataset.note = '';
+    if (!saxFingeringAvailable()){
+      side.innerHTML = '<h3>Reference</h3><p class="cap">The library has saxophone fingerings. Open a lesson or key drill to see other references here.</p>';
+      return;
+    }
     side.dataset.note = note || '';
     if (note){
       side.innerHTML =
-        '<h3>Fingering · ' + note + '</h3>' +
+        '<h3>Saxophone fingering · ' + esc(note) + '</h3>' +
         '<img src="/api/fingering/' + encodeURIComponent(note) + '" alt="Fingering for ' + note + '">' +
         '<button class="pick" id="side-whole">Show the whole chart</button>';
     } else {
@@ -3299,23 +3569,27 @@ window.Coach = {
     toggleSide(true);
   }
   // The key, its sharps and flats, and the fingers for every note of it.
-  function showKeyDrill(d){
+  function showKeyDrill(d, keySource){
     if (!d || !d.notes || !d.notes.length) return;
     const old = side.querySelector('#side-keydrill');
     if (old) old.remove();
     const wrap = document.createElement('div');
     wrap.id = 'side-keydrill';
+    const showFingering = saxFingeringAvailable();
     const acc = (d.accidentals && d.accidentals.length)
       ? d.accidentals.join(', ') : 'no sharps or flats';
     wrap.innerHTML =
       '<h3>Practice this key \u00b7 ' + esc(d.root + (d.minor ? ' minor' : ' major')) + '</h3>' +
-      '<p class="cap">' + esc(acc) + '</p>' +
+      '<p class="cap">' + esc(keySource) + ' · ' + esc(acc) + '</p>' +
+      (showFingering ? '<p class="cap">Saxophone fingerings</p>' : '') +
       '<div class="keynotes">' + d.notes.map(function(n){
         const shown = n.name.replace(/[0-9]+$/, '');
         return '<figure class="keynote">' +
-          (n.has_fingering
-            ? '<img src="/api/fingering/' + encodeURIComponent(n.name) + '" alt="' + esc(n.name) + ' fingering">'
-            : '<div class="keynone">not on the chart</div>') +
+          (showFingering
+            ? n.has_fingering
+              ? '<img src="/api/fingering/' + encodeURIComponent(n.name) + '" alt="' + esc(n.name) + ' saxophone fingering">'
+              : '<div class="keynone">not on the chart</div>'
+            : '') +
           '<figcaption>' + esc(shown) + '<i>' + n.degree + '</i></figcaption>' +
         '</figure>';
       }).join('') + '</div>' +
@@ -3328,6 +3602,7 @@ window.Coach = {
   // A teaching plan for one tune - and for one part of it.
   function showSongPlan(d){
     if (!d || !d.title) return;
+    side.querySelector('#side-keydrill')?.remove();
     const old = side.querySelector('#side-songplan');
     if (old) old.remove();
     const wrap = document.createElement('div');
@@ -3349,7 +3624,7 @@ window.Coach = {
       d.reading.forEach(function(x){ lines.push('<p class="cap">' + esc((x.book || '') + ' p' + x.page) + '</p>'); });
     }
     wrap.innerHTML = '<h3>' + esc('Teach this tune \u00b7 ' + d.title +
-      (d.part_label ? ' \u00b7 ' + d.part_label : '') + (d.key ? ' \u00b7 ' + d.key : '')) + '</h3>' +
+      (d.part_label ? ' \u00b7 ' + d.part_label : '') + (d.key ? ' \u00b7 estimated ' + d.key : '')) + '</h3>' +
       (lines.length ? lines.join('') : '<p class="cap">Nothing read off that page yet.</p>');
     side.appendChild(wrap);
     side.scrollTop = 0;
@@ -6967,7 +7242,8 @@ const FirstRun = (() => {
   }
 
   // ---- notation: a few written notes -> MusicXML -> OpenSheetMusicDisplay
-  function xmlFor(ex, beats){
+  function xmlFor(ex, beats, clef){
+    const staffClef = clef === 'bass' ? '<sign>F</sign><line>4</line>' : '<sign>G</sign><line>2</line>';
     const per = beats * 2;
     let measures = [], cur = [], used = 0;
     for (const e of ex){
@@ -6990,7 +7266,7 @@ const FirstRun = (() => {
     }).join('');
     const body = measures.map((m, i) => '<measure number="' + (i + 1) + '">' + (i === 0 ?
       '<attributes><divisions>2</divisions><key><fifths>0</fifths></key><time><beats>' + beats +
-      '</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>' : '') +
+      '</beats><beat-type>4</beat-type></time><clef>' + staffClef + '</clef></attributes>' : '') +
       notes(m) + '</measure>').join('');
     return '<?xml version="1.0" encoding="UTF-8"?><score-partwise version="3.1"><part-list><score-part id="P1">' +
       '<part-name></part-name></score-part></part-list><part id="P1">' + body + '</part></score-partwise>';
@@ -7027,7 +7303,7 @@ const FirstRun = (() => {
   function hear(ex, tempo){
     try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch (e){ return; }
     if (actx.state === 'suspended') actx.resume();
-    const shift = SOUNDS[(typeof activeInst !== 'undefined' && activeInst) || 'Eb'] || 0;
+    const shift = currentLearner().instrument?.sounding_offset ?? SOUNDS[activeInst] ?? 0;
     const q = 60 / (tempo || 80) / 2;
     let t = actx.currentTime + 0.08;
     for (const e of ex){
@@ -7045,9 +7321,13 @@ const FirstRun = (() => {
   }
 
   // ---- grading: the take's written notes against the drill's checks
-  function grade(d, take){
+  function grade(d, take, instrument){
     const beats = d.beats;
-    const notes = (take.notes || []).filter(n => n.midi_written >= 52 && n.midi_written <= 92);  // drop clicks and rumble
+    const offset = instrument?.sounding_offset;
+    const notes = (take.notes || []).map(note => Number.isInteger(offset) && Number.isFinite(note.midi)
+      ? { ...note, midi_written: note.midi - offset, name: null } : note).filter(note =>
+        Number.isInteger(offset) ? note.midi_written >= 0 && note.midi_written <= 127
+          : note.midi_written >= 52 && note.midi_written <= 92);
     const pos = n => (Number(n.measure) - 1) * beats + (Number(n.beat) - 1);
     const name = n => n.name || (NAMES[n.midi_written % 12] + (Math.floor(n.midi_written / 12) - 1));
     const checks = [];
@@ -7086,73 +7366,190 @@ const FirstRun = (() => {
     return { passed: checks.every(c => c.ok), checks, count: notes.length };
   }
 
-  // ---- capture: exactly N bars, mic opened before the count so nothing is lost
-  async function capture(d){
-    // The tuner listens ALONGSIDE the recorder, so the player can SEE the pitch
-    // of every note while playing - not only afterwards, from the transcription.
-    const live = ensurePanel().querySelector('#dr-live');
-    let tunerOn = false;
-    if (window.Tuner && !window.Tuner.running){
-      tunerOn = await window.Tuner.start({
-        a4: 440,
-        spelling: 'flat',
-        onPitch: p => {
-          if (!live) return;
-          if (!p){ live.textContent = 'Listening for a note…'; return; }
-          live.textContent = p.name + ' · ' + p.hz.toFixed(1) + ' Hz · ' +
-            (Math.abs(p.cents) <= 5 ? 'in tune'
-              : (p.cents > 0 ? 'sharp ' : 'flat ') + Math.abs(p.cents) + '¢');
-        },
-        onState: s => { if (live) live.textContent = s; },
+  // Live credit is a provisional pitch-and-timing observation for an explicit,
+  // octave-specific target. A held note cannot earn credit for two entrances.
+  function livePractice(d, instrument, startedAt, pitchLine, creditLine){
+    const offset = Number.isInteger(instrument?.sounding_offset) ? instrument.sounding_offset : null;
+    const beatMs = 60000 / d.tempo;
+    const duration = d.bars * d.beats * beatMs;
+    const targets = [];
+    if (offset !== null){
+      d.targets.some(target => {
+        const note = parseNote(target?.note);
+        if (!note) return false;
+        const bar = Number(target.bar);
+        const beat = Number(target.beat);
+        const time = ((bar - 1) * d.beats + beat - 1) * beatMs;
+        if (note?.midi != null && note.midi >= 0 && note.midi <= 127 && Number.isInteger(bar) &&
+            beat >= 1 && beat <= d.beats && time >= 0 && time < duration){
+          const tol = Number(target.tol ?? 0.75);
+          const tolerance = Number.isFinite(tol) && tol >= 0 ? Math.min(tol, 0.75) * beatMs : 0.75 * beatMs;
+          targets.push({ index: targets.length, note, label: target.note, bar, beat, time, tolerance, observation: null });
+        }
+        return targets.length === 24;
       });
     }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: {
-      echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    const mime = (window.MediaRecorder && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) ? 'audio/webm;codecs=opus' : '';
-    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-    const chunks = [];
-    rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-    const stopped = new Promise(r => { rec.onstop = r; });
-    const beat = 60 / d.tempo;
-    const useClick = (d.click || d.count_in > 0) && window.Metro;
-    try {
-      if (useClick){ Metro.setBpm(d.tempo); Metro.setBeats(d.beats); Metro.setOn(true); }
-      for (let b = d.count_in * d.beats; b > 0; b--){
-        show({ status: 'Count in: ' + (d.count_in * d.beats - b + 1) });
-        await sleep(beat * 1000);
+    let sample = null, activeMidi = null, lastClearAt = -Infinity;
+    const snapshot = () => {
+      if (!targets.length) return null;
+      const observations = targets.map(target => target.observation || {
+        target_index: target.index, expected_midi: target.note.midi, observed_midi: null,
+        elapsed_ms: Math.round(target.time), correct: null,
+      });
+      return {
+        instrument: instrument.id,
+        pitch_basis: 'written',
+        target_count: observations.length,
+        matched_count: observations.filter(observation => observation.correct === true).length,
+        uncertain_count: observations.filter(observation => observation.correct === null).length,
+        observations,
+      };
+    };
+
+    function detect(detection, now){
+      const elapsed = now - startedAt;
+      if (!detection){
+        if (now - lastClearAt > 110){
+          sample = null;
+          activeMidi = null;
+          pitchLine.textContent = 'Listening for a clear note…';
+        }
+        return;
       }
-      if (useClick && !d.click) Metro.setOn(false);
-      rec.start();
-      const total = d.bars * d.beats;
-      for (let b = 0; b < total; b++){
-        if (b % d.beats === 0) show({ status: 'Recording - bar ' + (b / d.beats + 1) + ' of ' + d.bars });
-        if (S.stop) break;
-        await sleep(beat * 1000);
-      }
-      await sleep(250);
-    } finally {
-      if (rec.state !== 'inactive') rec.stop();
-      if (useClick) Metro.setOn(false);
-      await stopped;
-      stream.getTracks().forEach(t => t.stop());
-      if (tunerOn && window.Tuner && window.Tuner.running) window.Tuner.stop();
-      if (live) live.textContent = '';
+      lastClearAt = now;
+      const midi = detection.midi - (offset ?? 0);
+      const name = NAMES[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
+      const cents = detection.cents;
+      pitchLine.textContent = name + (offset === null ? ' concert' : ' written') + ' · ' +
+        (Math.abs(cents) <= 5 ? 'in tune' : (cents > 0 ? 'sharp ' : 'flat ') + Math.abs(cents) + '¢');
+      if (!targets.length || elapsed < 0 || elapsed >= duration || midi < 0 || midi > 127 || Math.abs(cents) > 35) return;
+      if (!sample || sample.midi !== midi) sample = { midi, started: elapsed, frames: 0 };
+      sample.frames++;
+      if (activeMidi === midi || sample.frames < 3 || elapsed - sample.started < 45) return;
+      activeMidi = midi;
+      const matching = targets
+        .filter(target => !target.observation && target.note.midi === midi &&
+          Math.abs(target.time - sample.started) <= target.tolerance)
+        .sort((a, b) => Math.abs(a.time - sample.started) - Math.abs(b.time - sample.started))[0];
+      if (!matching) return;
+      matching.observation = {
+        target_index: matching.index, expected_midi: matching.note.midi, observed_midi: midi,
+        elapsed_ms: Math.round(sample.started), correct: true,
+      };
+      S.livePractice = snapshot();
+      creditLine.textContent = 'Matched ' + matching.label + ' at bar ' + matching.bar + ', beat ' + matching.beat +
+        ' · ' + S.livePractice.matched_count + ' of ' + S.livePractice.target_count + ' provisional pitch matches';
     }
-    return new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+    return { detect, snapshot };
   }
 
-  async function transcribe(d, blob){
-    const wav = await window.Solo._takeAsWav(blob, null);
-    const meta = { tune: d.tune || (typeof cur !== 'undefined' && cur && cur.title) || d.title, instrument: (typeof activeInst !== 'undefined' && activeInst) || 'Eb',
+  async function capture(d, instrument){
+    const live = ensurePanel().querySelector('#dr-live');
+    const credit = panel.querySelector('#dr-affirm');
+    const controller = new AbortController();
+    S.capture = controller;
+    S.capturePhase = 'opening_microphone';
+    window.CoachVoice?.setPracticeCapture(true);
+    const signal = controller.signal;
+    let stream = null, monitor = null, rec = null, started = false, stopped = null, feedback = null;
+    let recordingError = null;
+    const chunks = [];
+    const beatMs = 60000 / d.tempo;
+    const useClick = (d.click || d.count_in > 0) && window.Metro;
+    const wait = ms => new Promise(resolve => {
+      if (signal.aborted) { resolve(); return; }
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, Math.max(0, ms));
+      signal.addEventListener('abort', done, { once: true });
+    });
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: {
+        echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      if (signal.aborted) return null;
+      signal.addEventListener('abort', () => stream.getTracks().forEach(track => track.stop()), { once: true });
+      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
+      rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      rec.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
+      stopped = new Promise(resolve => { rec.onstop = resolve; });
+      rec.onerror = event => { recordingError = event.error || new Error('Recording failed.'); controller.abort(); };
+      if (window.Tuner){
+        try {
+          monitor = await Tuner.monitor(stream, {
+            a4: 440,
+            onDetection: (detection, now) => feedback?.detect(detection, now),
+          });
+        } catch (error) {
+          live.textContent = 'Live pitch feedback is unavailable. Audio capture is ready.';
+        }
+      }
+      if (signal.aborted) return null;
+      if (useClick){ Metro.setBpm(d.tempo); Metro.setBeats(d.beats); Metro.setOn(true); }
+      const count = d.count_in * d.beats;
+      if (count) S.capturePhase = 'count_in';
+      const countStart = performance.now();
+      for (let b = 0; b < count && !signal.aborted; b++){
+        show({ status: 'Count in: ' + (b + 1) });
+        await wait(countStart + (b + 1) * beatMs - performance.now());
+      }
+      if (signal.aborted) return null;
+      if (useClick && !d.click) Metro.setOn(false);
+      rec.start();
+      started = true;
+      S.capturePhase = 'recording';
+      const startedAt = performance.now();
+      if (monitor){
+        feedback = livePractice(d, instrument, startedAt, live, credit);
+        S.livePractice = feedback.snapshot();
+        live.textContent = 'Listening for a clear note…';
+      }
+      const total = d.bars * d.beats;
+      for (let b = 0; b < total && !signal.aborted; b++){
+        if (b % d.beats === 0) show({ status: 'Recording · bar ' + (b / d.beats + 1) + ' of ' + d.bars });
+        await wait(startedAt + (b + 1) * beatMs - performance.now());
+      }
+    } finally {
+      if (rec && rec.state !== 'inactive') rec.stop();
+      monitor?.stop();
+      stream?.getTracks().forEach(track => track.stop());
+      if (useClick) Metro.setOn(false);
+      live.textContent = '';
+      if (S.capture === controller) {
+        S.capture = null;
+        S.capturePhase = null;
+        window.CoachVoice?.setPracticeCapture(false);
+      }
+      if (started) await stopped;
+    }
+    if (recordingError) throw recordingError;
+    if (signal.aborted) { S.livePractice = null; credit.textContent = ''; return null; }
+    const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+    return blob.size ? { blob, livePractice: feedback?.snapshot() || null } : null;
+  }
+
+  async function transcribe(d, take, instrument){
+    const wav = await window.Solo._takeAsWav(take.blob, null);
+    const meta = { tune: d.tune || (typeof cur !== 'undefined' && cur && cur.title) || d.title, instrument: instrument?.edition || activeInst || 'Eb',
       book: null, page: null, tempo: d.tempo, beats: d.beats, mode: 'time', key: null, minor: false, bars: null, loop: null };
+    if (instrument) meta.learner_instrument = instrument.id;
+    if (take.livePractice) meta.live_practice = take.livePractice;
     const res = await fetch('/api/solo/start', { method: 'POST', body: wav,
       headers: { 'X-Solo-Meta': encodeURIComponent(JSON.stringify(meta)) } });
     if (!res.ok) throw new Error('the take was refused (HTTP ' + res.status + ')');
     const job = await res.json();
+    S.takeId = job.id;
+    show({ status: 'Take saved. Preparing the transcription…' });
     for (let i = 0; i < 600; i++){
-      const s = await (await fetch('/api/solo/status/' + job.id)).json();
-      if (s.state === 'error') throw new Error(s.error || 'the transcriber failed');
-      if (s.state === 'done') return await (await fetch('/api/solo/result/' + job.id)).json();
+      const status = await (await fetch('/api/solo/status/' + job.id)).json();
+      if (status.state === 'done' || status.state === 'error'){
+        const result = await fetch('/api/solo/result/' + job.id);
+        if (!result.ok) throw new Error(status.error || 'The saved take could not be retrieved.');
+        return result.json();
+      }
       await sleep(400);
     }
     throw new Error('the transcription took too long');
@@ -7160,7 +7557,7 @@ const FirstRun = (() => {
 
   // ---- the panel
   const S = { running: false, stop: false, lesson: null, steps: [], i: -1, attempt: 0, streak: 0,
-              last: null, results: [], status: '', take: null, waiting: null };
+              last: null, results: [], status: '', take: null, takeId: null, livePractice: null, capture: null, capturePhase: null, waiting: null };
   let panel = null;
   function ensurePanel(){
     if (panel) return panel;
@@ -7188,13 +7585,17 @@ const FirstRun = (() => {
     panel.innerHTML = '<p class="cap" id="dr-where"></p><h3 id="dr-title"></h3><p id="dr-explain"></p>' +
       '<div class="ex" id="dr-ex"></div><div class="row"><button id="dr-hear">▶ Hear it</button>' +
       '<button class="go" id="dr-go">Start</button><button id="dr-skip">Skip</button><button id="dr-stop">Stop</button></div>' +
-      '<div class="st" id="dr-st"></div><p class="cap" id="dr-live"></p>' +
+      '<div class="st" id="dr-st"></div><p class="cap" id="dr-live"></p><p class="cap" id="dr-affirm" role="status"></p>' +
       '<ul id="dr-checks"></ul><div id="dr-ear"></div>' +
-      '<div class="tk" id="dr-take" style="display:none"></div>';
+      '<div id="dr-recording"></div><div class="tk" id="dr-take" style="display:none"></div>';
     document.body.appendChild(panel);
     panel.querySelector('#dr-hear').onclick = () => { const d = S.steps[S.i]; if (d) hear(d.example, d.tempo); };
     panel.querySelector('#dr-go').onclick = () => { if (S.waiting) { const w = S.waiting; S.waiting = null; w(); } };
-    panel.querySelector('#dr-skip').onclick = () => { S.skip = true; if (S.waiting) { const w = S.waiting; S.waiting = null; w(); } };
+    panel.querySelector('#dr-skip').onclick = () => {
+      S.skip = true;
+      S.capture?.abort();
+      if (S.waiting) { const w = S.waiting; S.waiting = null; w(); }
+    };
     panel.querySelector('#dr-stop').onclick = () => stop();
     return panel;
   }
@@ -7256,11 +7657,13 @@ const FirstRun = (() => {
     panel.querySelector('#dr-explain').textContent = d.explain || d.text || '';
     panel.querySelector('#dr-checks').innerHTML = '';
     panel.querySelector('#dr-ear').innerHTML = '';
+    panel.querySelector('#dr-recording').replaceChildren();
+    panel.querySelector('#dr-affirm').textContent = '';
     const tk = panel.querySelector('#dr-take'); tk.style.display = 'none'; tk.innerHTML = '';
     const ex = panel.querySelector('#dr-ex');
     ex.style.display = d.example.length ? '' : 'none';
     panel.querySelector('#dr-hear').style.display = d.example.length ? '' : 'none';
-    if (d.example.length) await drawXml(ex, xmlFor(d.example, d.beats));
+    if (d.example.length) await drawXml(ex, xmlFor(d.example, d.beats, currentLearner().instrument?.clef));
     if (d.type === 'explain'){
       show({ status: 'Read it, hear it, then press Next.' });
       if (d.example.length && d.autoplay !== false) hear(d.example, d.tempo);
@@ -7271,14 +7674,37 @@ const FirstRun = (() => {
     await waitClick('Start');
     while (!S.stop && !S.skip && S.attempt < d.max_tries && S.streak < d.pass_streak){
       S.attempt++;
+      S.take = null;
+      S.takeId = null;
+      S.livePractice = null;
+      panel.querySelector('#dr-recording').replaceChildren();
+      panel.querySelector('#dr-affirm').textContent = '';
       let g, ear = null, earErr = '';
       try {
-        const blob = await capture(d);
-        if (S.stop) break;
-        show({ status: 'Listening to try ' + S.attempt + '…' });
-        const take = await transcribe(d, blob);
+        const instrument = currentLearner().instrument;
+        const recording = await capture(d, instrument);
+        if (!recording) {
+          if (S.stop || S.skip) break;
+          throw new Error('the microphone returned no audio');
+        }
+        show({ status: 'Saving try ' + S.attempt + '…' });
+        const take = await transcribe(d, recording, instrument);
         S.take = take;
-        g = grade(d, take);
+        if (take.audio_url){
+          const box = panel.querySelector('#dr-recording');
+          const label = document.createElement('p');
+          label.className = 'cap';
+          label.textContent = 'Saved take ' + (take.id || S.takeId);
+          const audio = document.createElement('audio');
+          audio.controls = true;
+          audio.preload = 'none';
+          audio.src = take.audio_url;
+          audio.setAttribute('aria-label', 'Play saved take');
+          box.replaceChildren(label, audio);
+        }
+        if (S.stop || S.skip) break;
+        if (take.state === 'error') throw new Error(take.error || 'The audio was saved, but transcription failed.');
+        g = grade(d, take, instrument);
         tk.style.display = '';
         drawXml(tk, await (await fetch(take.chart_url)).text());
         // The ear hears the take itself, on every try, so one attempt ends with
@@ -7311,7 +7737,7 @@ const FirstRun = (() => {
       if (g){
         S.streak = g.passed ? S.streak + 1 : 0;
         S.last = { attempt: S.attempt, passed: g.passed, checks: g.checks,
-                   notes: g.count, ear: ear };
+                   notes: g.count, ear: ear, take_id: S.takeId, live_practice: S.take?.live_practice || null };
         show({ checks: g.checks, status: (g.passed ? 'Yes! ' : 'Not yet. ') + S.streak + ' of ' + d.pass_streak + ' in a row' +
           (S.streak >= d.pass_streak ? ' - passed.' : S.attempt < d.max_tries ? ' - again in ' + d.rest + ' s.' : '.') });
         showEarCard(panel.querySelector('#dr-ear'), g, ear, d, S.streak, earErr);
@@ -7327,6 +7753,7 @@ const FirstRun = (() => {
     if (S.running) throw new Error('a lesson is already running - stop it first');
     if (!window.Solo || !window.Solo._takeAsWav) throw new Error('the solo recorder is not available');
     S.running = true; S.stop = false; S.lesson = title || ''; S.steps = steps.map(norm); S.results = [];
+    await loadLearner().catch(() => {});
     try {
       for (S.i = 0; S.i < S.steps.length && !S.stop; S.i++){
         const r = await runStep(S.steps[S.i]);
@@ -7344,6 +7771,7 @@ const FirstRun = (() => {
   }
   function stop(){
     S.stop = true;
+    S.capture?.abort();
     if (S.waiting){ const w = S.waiting; S.waiting = null; w(); }
     if (!S.running && panel){ panel.remove(); panel = null; }
   }
@@ -7352,15 +7780,31 @@ const FirstRun = (() => {
     return { running: S.running, lesson: S.lesson, step: S.i + 1, steps: S.steps.length,
       current: d ? { title: d.title, type: d.type, attempt: S.attempt, streak: S.streak, needed: d.pass_streak,
                      waiting_for_player: !!S.waiting, status: S.status } : null,
+      capturing: S.capturePhase === 'recording', capture_phase: S.capturePhase, take_id: S.takeId, live_practice: S.livePractice,
       last_try: S.last, results: S.results };
   }
-  function lastTake(){
-    const t = S.take || (window.Solo && window.Solo.result);
-    if (!t) return null;
-    return { tune: t.tune, tempo: t.tempo, beats: t.beats, count: t.count, written_key: t.written_key,
-      notes: (t.notes || []).map(n => ({ bar: n.measure, beat: n.beat, note: n.name, written: n.midi_written })) };
+  async function lastTake(){
+    await loadLearner().catch(() => {});
+    const instrument = currentLearner().instrument;
+    let take = S.take && (!instrument || S.take.learner_instrument === instrument.id) ? S.take : null;
+    if (!take && S.running && (S.capture || S.takeId || S.attempt > 0)) return null;
+    if (take?.id){
+      const response = await fetch('/api/solo/result/' + encodeURIComponent(take.id)).catch(() => null);
+      if (response?.ok) take = await response.json();
+    } else if (!take){
+      const query = instrument ? '?learner_instrument=' + encodeURIComponent(instrument.id) : '';
+      const response = await fetch('/api/solo/result/latest' + query);
+      if (response.ok) take = await response.json();
+      else if (!instrument && window.Solo) take = window.Solo.result;
+    }
+    if (!take) return null;
+    return { id: take.id, state: take.state, error: take.error, audition: take.audition || null,
+      tune: take.tune, tempo: take.tempo, beats: take.beats, count: take.count,
+      learner_instrument: take.learner_instrument, written_key: take.written_key,
+      audio_url: take.audio_url, live_practice: take.live_practice || null,
+      notes: (take.notes || []).map(n => ({ bar: n.measure, beat: n.beat, note: n.name, written: n.midi_written })) };
   }
-  window.Drill = { run, stop, status, lastTake, grade, xmlFor, _norm: norm };
+  window.Drill = { run, stop, status, lastTake, grade, xmlFor, _norm: norm, isCapturing: () => !!S.capture };
 })();
 
 // ---------- remote control
@@ -7417,85 +7861,118 @@ const NAMES_FLAT  = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
 const CLARITY = 0.9;      // below this the detector is guessing, so nothing is shown
 const HOLD_MS = 450;      // keep the last sure reading this long, to stop flicker
 
-let ctx = null, stream = null, analyser = null, buf = null, det = null, raf = 0;
+let monitor = null, standaloneStream = null, tunerGeneration = 0;
 let a4 = 440, onPitch = null, onState = null, held = null, heldAt = 0;
-// Flat by default: this is a jazz app, and a horn player reads Bb, Eb and Ab.
 let spelling = 'flat';
 
-function noteOf(hz){
-  const midi = 69 + 12 * Math.log2(hz / a4);
-  const m = Math.round(midi);
+function noteOf(hz, reference = a4){
+  const midi = 69 + 12 * Math.log2(hz / reference);
+  const rounded = Math.round(midi);
   const names = spelling === 'sharp' ? NAMES_SHARP : NAMES_FLAT;
   return {
-    name: names[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1),
-    cents: Math.max(-50, Math.min(50, Math.round((midi - m) * 100))),
+    name: names[((rounded % 12) + 12) % 12] + (Math.floor(rounded / 12) - 1),
+    cents: Math.max(-50, Math.min(50, Math.round((midi - rounded) * 100))),
+    midi: rounded,
     hz,
   };
 }
 
-function frame(){
-  analyser.getFloatTimeDomainData(buf);
-  const [hz, clarity] = det.findPitch(buf, ctx.sampleRate);
-  const now = performance.now();
-  if (hz > 0 && clarity > CLARITY){
-    held = noteOf(hz); heldAt = now;
-    if (onPitch) onPitch(held);
-  } else if (held && now - heldAt < HOLD_MS){
-    if (onPitch) onPitch(held);
-  } else {
-    held = null;
-    if (onPitch) onPitch(null);
+// Analysis and capture can share a stream. The caller owns its source tracks.
+// Every callback gets a fresh detector reading, even during display hold.
+async function monitorPitch(input, options){
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  let raf = 0;
+  try {
+    if (ctx.state === 'suspended') await ctx.resume();
+    const source = ctx.createMediaStreamSource(input);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    const detector = PitchDetector.forFloat32Array(analyser.fftSize);
+    const buffer = new Float32Array(analyser.fftSize);
+    source.connect(analyser);
+    function frame(){
+      raf = requestAnimationFrame(frame);
+      analyser.getFloatTimeDomainData(buffer);
+      const [hz, clarity] = detector.findPitch(buffer, ctx.sampleRate);
+      const now = performance.now();
+      const reading = hz > 0 && clarity > CLARITY ? noteOf(hz, options.a4) : null;
+      options.onDetection(reading, now);
+    }
+    raf = requestAnimationFrame(frame);
+    return { stop(){
+      cancelAnimationFrame(raf);
+      source.disconnect();
+      ctx.close().catch(() => {});
+    } };
+  } catch (error) {
+    ctx.close().catch(() => {});
+    throw error;
   }
-  raf = requestAnimationFrame(frame);
 }
 
 window.Tuner = {
-  get running(){ return !!raf; },
+  get running(){ return !!monitor; },
+  monitor: monitorPitch,
 
   async start(opts){
     opts = opts || {};
+    if (monitor) this.stop();
+    const generation = ++tunerGeneration;
     a4 = opts.a4 || 440;
     onPitch = opts.onPitch || null;
     onState = opts.onState || null;
     if (opts.spelling) spelling = opts.spelling === 'sharp' ? 'sharp' : 'flat';
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    if (!navigator.mediaDevices?.getUserMedia){
       if (onState) onState('This browser will not open the microphone.');
       return false;
     }
+    let input;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      input = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
-    } catch (e) {
-      if (onState) onState('The microphone was refused. Allow it for this site, then try again.');
+      if (generation !== tunerGeneration) {
+        input.getTracks().forEach(track => track.stop());
+        return false;
+      }
+      standaloneStream = input;
+      const analysis = await monitorPitch(input, {
+        onDetection(reading, now){
+          if (reading) { held = reading; heldAt = now; }
+          else if (now - heldAt >= HOLD_MS) held = null;
+          if (onPitch) onPitch(held);
+        },
+      });
+      if (generation !== tunerGeneration) {
+        analysis.stop();
+        return false;
+      }
+      monitor = analysis;
+      if (onState) onState('Listening — play a long note.');
+      return true;
+    } catch (error) {
+      input?.getTracks().forEach(track => track.stop());
+      if (generation === tunerGeneration) {
+        standaloneStream = null;
+        if (onState) onState('The microphone was refused. Allow it for this site, then try again.');
+      }
       return false;
     }
-    ctx = new (window.AudioContext || window.webkitAudioContext)();
-    if (ctx.state === 'suspended') await ctx.resume();
-    const src = ctx.createMediaStreamSource(stream);
-    analyser = ctx.createAnalyser();
-    analyser.fftSize = 2048;
-    det = PitchDetector.forFloat32Array(analyser.fftSize);
-    buf = new Float32Array(analyser.fftSize);
-    src.connect(analyser);                 // analysis only; nothing is played back
-    if (onState) onState('Listening — play a long note.');
-    if (raf) cancelAnimationFrame(raf);
-    raf = requestAnimationFrame(frame);
-    return true;
   },
 
   stop(){
-    if (raf){ cancelAnimationFrame(raf); raf = 0; }
-    if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
-    if (ctx){ try { ctx.close(); } catch (e) {} ctx = null; }
-    analyser = null; det = null; buf = null; held = null;
+    tunerGeneration++;
+    monitor?.stop();
+    monitor = null;
+    standaloneStream?.getTracks().forEach(track => track.stop());
+    standaloneStream = null;
+    held = null;
     if (onPitch) onPitch(null);
     if (onState) onState('The microphone is off.');
   },
 
   setA4(v){ a4 = v || 440; },
 
-  // A horn player reads flats; a piano player may prefer sharps.
   setSpelling(s){
     spelling = s === 'sharp' ? 'sharp' : 'flat';
     if (held) held = noteOf(held.hz);

@@ -41,10 +41,8 @@ _REQUIRES = {
     "last_take": "recording",    # there is no take until one is recorded
 }
 
-# Actions a surface cannot drive because the page has no handler for them. The
-# page drives every action that reads screen state; the bridge is for asking,
-# so a spoken-only nicety may live here later. Empty today: one set, three doors.
-_NOT_DRIVEN = {}
+# Learner progress is saved only through the in-app coach.
+_NOT_DRIVEN = {"save_lesson_checkpoint": {"claude", "codex"}}
 
 
 def catalog():
@@ -254,6 +252,17 @@ TOOLS = [
          'required': ['topic'],
          'type': 'object'}}},
     {"type": "function", "function": {
+        "name": "save_lesson_checkpoint",
+        "description": "Save the selected instrument's next practice step and curriculum level. Call only after the player asks to save progress or confirms the exact checkpoint.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "level": {"type": "integer", "minimum": 1, "maximum": 5},
+                "next_step": {"type": "string", "minLength": 1, "maxLength": 500},
+            },
+            "required": ["level", "next_step"],
+        }}},
+    {"type": "function", "function": {
         "name": 'find_by_creator',
         "description": "Everything we hold by one composer, artist or author - the tunes they wrote or are famous for playing, and any practice books they wrote. Use it when the player asks about a creator ('show me everything by Wayne Shorter', 'what did Miles Davis write', 'teach me through Horace Silver'). It also returns real passages from the practice books that mention them, each stamped with book and page. Put the works on their screen with open_tune and teach through the tunes - never describe a composer from memory without a passage to back it. Only the New Real Book volumes carry a composer credit, so this is thin for the classic Real Books and empty for bass clef.",
         "parameters": {'properties': {'instrument': {'description': 'optional transposition; defaults to the one the '
@@ -266,7 +275,7 @@ TOOLS = [
          'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'get_changes',
-        "description": 'The chord changes read off one page of a Real Book chart, with the key. Use it when the player asks what the changes are, what key a tune is in, or how the harmony moves. It is a MACHINE READ of the printed page - say so, and say plainly if a chord came back UNCLEAR or the page was not read. Never present it as the authoritative chart.',
+        "description": 'A machine summary of chord symbols and a provisional key. Check returned tune and edition before using it. Symbols are a flat sequence without measure boundaries. For exact measures use a verified chart grid or ask the player to check the printed symbols.',
         "parameters": {'properties': {'book': {'description': 'book id: rb1, rb2, nrb1, nrb2, nrb3',
                                  'type': 'string'},
                         'page': {'description': 'the PDF page number of the chart on screen',
@@ -275,7 +284,7 @@ TOOLS = [
          'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'key_drill',
-        "description": "The key, the sharps and flats in it, and the fingering for every note of its scale. Use it when the player asks what key a tune is in, or wants to practise the fingers for that key before playing the song. Give a key on its own ('D', 'E flat', 'C minor'), or give book and page to read the key off the chart they have open. It puts the notes and their fingerings in the reference panel. Say the sharps and flats out loud in written pitch.",
+        "description": "Show the scale and saxophone fingerings for a written key. Pass an independently confirmed key explicitly for a tune. The book and page fallback is a machine read and cannot verify the tune's key.",
         "parameters": {'properties': {'book': {'description': 'book key (rb1, rb2, nrb1, nrb2, nrb3) to read the key '
                                                 'from',
                                  'type': 'string'},
@@ -287,7 +296,7 @@ TOOLS = [
          'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'song_plan',
-        "description": "A teaching plan for one tune - and for one part of it. Give the song title (or the book and page of the chart), and optionally the part you are working on: a bar range like '9-16', or a section like 'the bridge'. It reads the key and the changes off the chart, works out what the harmony is doing (ii-V-I, minor ii-V, a run of dominants, a modal stretch), then finds the drills and the book pages on the shelf that address it, and puts the plan in the reference panel. Always name the book and page of each drill so they can open it. Use this whenever someone wants to learn a tune or a part of it.",
+        "description": "Find practice ideas and shelf material for a tune. Give the title or chart book and PDF page, and optionally the part to practise. Any harmony is an inferred summary without bar alignment. For exact printed bars or roots, read the matching verified chart instead. Name the book and page of any drill you cite.",
         "parameters": {'properties': {'book': {'description': 'book key (rb1, rb2, nrb1, nrb2, nrb3) if opening by '
                                                 'page',
                                  'type': 'string'},
@@ -463,7 +472,7 @@ TOOLS = [
         "parameters": {'properties': {}, 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'read_chart_grid',
-        "description": 'Read the editable chord grid the player has open in the chart editor: the tune, key, tempo, style, time signature, its sections and, for every bar, the chord in each cell and any repeat or ending. Call this before editing so you are editing the chart the player can see, never one you remember.',
+        "description": 'Read the current editable, measure-aligned chord grid: tune, key, and each numbered bar with its cells and repeats. Use this before editing or to read exact grid measures. Before treating it as the printed chart, confirm that its provenance matches the tune, edition, page and requested bars. A derived or edited grid may differ from the print.',
         "parameters": {'properties': {}, 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'edit_chord',
@@ -679,7 +688,7 @@ TOOLS = [
          'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'drill_status',
-        "description": "Where the running lesson or drill is: step, try, streak, the last try's checks (each with what was heard) and the results so far.",
+        "description": "Read the running drill's step, try, streak and completed checks. Use its saved attempt ID when reviewing that attempt. Live pitch matches are provisional.",
         "parameters": {'properties': {}, 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'stop_drill',
@@ -687,11 +696,11 @@ TOOLS = [
         "parameters": {'properties': {}, 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'last_take',
-        "description": "The notes of the most recent recorded take (a drill try or 'Your solo'): bar, beat and written note name for each.",
+        "description": "Read the latest available recorded take, its ID, transcribed notes and any saved live pitch observations. Confirm the take matches the exercise before assessing it.",
         "parameters": {'properties': {}, 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'judge_take',
-        "description": 'LISTEN to the most recent recorded take and judge it: time, tone, phrasing, and how the line sits on the changes. Use this whenever the player asks how a take sounded, whether it was good, or what to fix. It hears the recording itself, not just the notes.',
+        "description": "Assess time, tone, phrasing and harmony from a finished take's waveform. Use the exact attempt ID from drill_status or last_take when discussing a specific exercise. Separate the waveform assessment from the saved live pitch observations and the transcription.",
         "parameters": {'properties': {'id': {'description': 'A take id to judge instead of the most recent one. '
                                               'Leave empty for the last take.',
                                'type': 'string'}},
