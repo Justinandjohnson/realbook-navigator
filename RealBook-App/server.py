@@ -70,6 +70,11 @@ _load_dotenv(Path(__file__).resolve().parent / ".env")
 # the code is a temporary directory that is thrown away when the app exits.
 FROZEN = bool(getattr(sys, "frozen", False))
 
+# The one place the app states its own version. The map screen reports it, and a
+# test holds it equal to src-tauri/tauri.conf.json so the installer and the app
+# can never disagree about which version is running.
+APP_VERSION = "0.9.0"
+
 
 def _app_data():
     """The per-user application data directory for this app."""
@@ -506,7 +511,7 @@ def api_map():
     read the same answer. `where` names the control a person presses; `route`
     names the endpoint behind it when there is one.
     """
-    return {"app": "RealBook Navigator", "version": "0.8.0", "sections": [
+    return {"app": "RealBook Navigator", "version": APP_VERSION, "sections": [
         {"name": "Find a tune", "items": [
             {"name": "Search the books", "where": "the search box at the top of the page (#q), or press /",
              "route": "/api/search"},
