@@ -2125,10 +2125,10 @@ _surf = {s: [t["function"]["name"] for t in _catalog.as_tools(s)]
          for s in _catalog.SURFACES}
 _voice_tools = set(_surf["voice"])
 _remote_tools = _voice_tools - {"save_lesson_checkpoint"}
-check("only the voice surface can request a learner checkpoint save",
+check("every surface can record where the player got to",
       "save_lesson_checkpoint" in _voice_tools
       and len(_voice_tools) == len(_catalog.TOOLS)
-      and all(len(_surf[s]) == len(_remote_tools) and set(_surf[s]) == _remote_tools
+      and all(len(_surf[s]) == len(_catalog.TOOLS) and set(_surf[s]) == _voice_tools
               for s in ("claude", "codex")),
       ", ".join(f"{s} {len(v)}" for s, v in _surf.items()))
 
@@ -2164,7 +2164,8 @@ check("remote: a command without the header is refused", _r.status_code == 403)
 _r = c.post("/api/remote/command", json={"tool": "rm_rf"}, headers=_H)
 check("remote: a tool the coach doesn't have is refused", _r.status_code == 400)
 _r = c.post("/api/remote/command", json={"tool": "save_lesson_checkpoint"}, headers=_H)
-check("remote: the learner checkpoint tool is refused", _r.status_code == 400)
+check("remote: an outside agent may record a learner checkpoint",
+      _r.status_code != 400 or "unknown tool" not in _r.text, _r.text[:80])
 _r = c.post("/api/remote/command", json={"tool": "read_screen", "args": [1]}, headers=_H)
 check("remote: args must be an object", _r.status_code == 400)
 if c.get("/api/remote/status").json()["pages_open"] == 0:

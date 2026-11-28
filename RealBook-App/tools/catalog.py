@@ -42,7 +42,10 @@ _REQUIRES = {
 }
 
 # Learner progress is saved only through the in-app coach.
-_NOT_DRIVEN = {"save_lesson_checkpoint": {"claude", "codex"}}
+# Actions deliberately left off a surface. Nothing is excluded today: an external
+# agent that plans a lesson needs to record where the player got to, or the app
+# forgets them between sessions - so save_lesson_checkpoint is open on every door.
+_NOT_DRIVEN = {}
 
 
 def catalog():
