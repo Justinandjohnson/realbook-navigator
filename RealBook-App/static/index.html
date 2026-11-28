@@ -1207,10 +1207,29 @@ function notice(msg){
 }
 
 // ---------- sheet viewer
+const _SHEET_PANES = ['split', 'grid', 'gridmiss', 'solo', 'band', 'isolate', 'listen', 'editing'];
+function closeOtherPanes(keep){
+  const s = $('#sheet');
+  if (!s) return;
+  _SHEET_PANES.forEach(cls => {
+    if (cls === keep || (keep === 'grid' && cls === 'gridmiss') || (keep === 'gridmiss' && cls === 'grid')) return;
+    s.classList.remove(cls);
+  });
+  if (keep !== 'grid' && keep !== 'gridmiss'){
+    const vb = $('#sh-view');
+    if (vb){ vb.classList.remove('on'); vb.setAttribute('aria-pressed', 'false'); vb.title = 'chord grid'; }
+  }
+  if (keep !== 'editing'){
+    const eb = $('#sh-edit-btn');
+    if (eb) eb.classList.remove('accent');
+  }
+}
+
 async function openSheet(r){
   cur = { ...r };
   txKey = '';
   txSrc = '';
+  closeOtherPanes('');
   if (window.Grid) window.Grid.reset();
   $('#sheet').classList.add('open');
   document.body.style.overflow = 'hidden';
@@ -1462,6 +1481,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight') goPage(pageNo() + 1);
 });
 function close(){
+  closeOtherPanes('');
+  if (window.Grid) window.Grid.reset();
   $('#sheet').classList.remove('open');
   $('#sheet').classList.remove('can-play');
   if (window.Player) Player.stop();
@@ -1528,7 +1549,7 @@ document.querySelectorAll('.tab').forEach(t =>
 
 const COACH = { scales: null, curriculum: null, view: 'hub', id: 'ionian', root: 'C', family: 'major', level: null, ex: null, exCat: '', who: null, whoQ: '', whoData: null };
 
-const ROOTS = ['C','Db','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
+const ROOTS = ['C','C#','Db','D','D#','Eb','E','F','F#','Gb','G','G#','Ab','A','A#','Bb','B'];
 const LETTERS = ['C','D','E','F','G','A','B'];
 const NAT_PC = { C:0, D:2, E:4, F:5, G:7, A:9, B:11 };
 
@@ -2446,7 +2467,7 @@ window.Coach = {
             d = await r2.json();
           } catch (e) { return { ok: false, error: 'could not work out the key ' + k }; }
           if (!d || !d.notes) return { ok: false, error: 'could not work out the key ' + k };
-          if (window.CoachSide && CoachSide.showKeyDrill) CoachSide.showKeyDrill(d);
+          if (window.CoachSide && CoachSide.showKeyDrill) { CoachSide.showKeyDrill(d); if (CoachSide.toggle) CoachSide.toggle(true); }
           return { ok: true, key: d.root + (d.minor ? ' minor' : ' major'),
                    accidentals: d.accidentals, notes: d.notes, explain: d.explain,
                    shown: 'the reference panel, under the fingering chart' };
@@ -2469,7 +2490,7 @@ window.Coach = {
             if (!r.ok) return { ok: false, error: 'no plan for ' + ((args && args.title) || 'that tune') };
             d = await r.json();
           } catch (e) { return { ok: false, error: 'could not build a plan' }; }
-          if (window.CoachSide && CoachSide.showSongPlan) CoachSide.showSongPlan(d);
+          if (window.CoachSide && CoachSide.showSongPlan) { CoachSide.showSongPlan(d); if (CoachSide.toggle) CoachSide.toggle(true); }
           return { ok: true, title: d.title, key: d.key, part_label: d.part_label,
                    concepts: d.concepts, scales: d.scales, drills: d.drills,
                    reading: d.reading, steps: d.steps,
@@ -2817,9 +2838,9 @@ window.Coach = {
           if (fmt !== 'audio' && !['irealb', 'midi', 'musicxml', 'setlist'].includes(fmt))
             return { ok: false, error: fmt + ' is not an export this app offers (irealb, midi, musicxml, audio, setlist).' };
           await Editor.ensure();
-          const r = await Editor.exportAs(fmt);
+          const r = await Editor.exportAs(fmt, args.part || '', args.instrument || '');
           if (!r || !r.ok) return { ok: false, error: (r && r.error) || 'the export failed' };
-          return { ok: true, format: r.format, wrote: r.name || r.url || 'the band track', bytes: r.bytes };
+          return { ok: true, format: r.format, part: args.part || null, wrote: r.name || r.url || 'the band track', bytes: r.bytes };
         }
 
         case 'run_drill':
@@ -3209,6 +3230,7 @@ window.Coach = {
   }
   function toggleSide(force){
     const want = (force === undefined) ? !sheetEl.classList.contains('split') : !!force;
+    if (want) closeOtherPanes('split');
     sheetEl.classList.toggle('split', want);
     if (want && !side.innerHTML.trim()) renderSide(side.dataset.note || undefined);
   }
@@ -4043,6 +4065,7 @@ const Grid = (function(){
   // message is shown AND the scan stays available) and 'off'.
   function setState(state){
     const s = sheetEl(); if (!s) return;
+    if (state === 'grid' || state === 'miss') closeOtherPanes(state === 'grid' ? 'grid' : 'gridmiss');
     s.classList.toggle('grid', state === 'grid');
     s.classList.toggle('gridmiss', state === 'miss');
     const btn = document.querySelector('#sh-view');
@@ -4153,7 +4176,7 @@ const Grid = (function(){
     if (cur && cur.ex){ notice('The chord grid is for a Real Book chart.'); return; }
     await build();
   }
-  function reset(){ marks = []; live = 0; const p = pane(); if (p) p.innerHTML = ''; }
+  function reset(){ marks = []; live = 0; setState('off'); const p = pane(); if (p) p.innerHTML = ''; }
   function off(){ setState('off'); }
 
   return {
@@ -4256,16 +4279,29 @@ window.Grid = Grid;
   }
 
   // A chart for a tune that has none yet: 32 empty bars in the tune's own key,
-  // when the app already knows it from its own chord read.
+  // when the app already knows it from its own chord read, or seeded with the
+  // tune's machine-read chord list so exporting a part works out of the box.
   async function makeBlank(){
     const args = { title: tuneName(), bars: 32, key: 'C' };
+    let readChords = null;
     try {
       const c = cur || {};
       if (c.book){
         const page = (c.pdf_page != null) ? c.pdf_page : c.page;
-        const h = await api('/api/harmony/' + c.book + '/' + page);
-        const m = h && h.key ? /^\s*(.+?)\s+(major|minor)\s*$/.exec(h.key) : null;
-        if (m){ args.key = m[1].trim(); args.minor = (m[2] === 'minor'); }
+        const q = ['instrument=' + encodeURIComponent(activeInst || 'C')];
+        if ((activeInst || 'C') !== 'Eb' && (c.title || c.tune)){
+          q.push('title=' + encodeURIComponent(c.title || c.tune));
+        }
+        const ch = await api('/api/changes/' + c.book + '/' + page + '?' + q.join('&')).catch(() => null);
+        const h = ch || await api('/api/harmony/' + c.book + '/' + page).catch(() => null);
+        const rawKey = (ch && (ch.written_key || ch.key_to || ch.key)) || (h && h.key) || '';
+        const m = rawKey ? /^\s*([A-Ga-g][#b]?)(?:\s+(major|minor)|(m))?\s*$/i.exec(rawKey) : null;
+        if (m){
+          args.key = m[1][0].toUpperCase() + (m[1][1] || '');
+          args.minor = ((m[2] && m[2].toLowerCase() === 'minor') || m[3] === 'm');
+        }
+        if (ch && Array.isArray(ch.chords) && ch.chords.length) readChords = ch.chords;
+        else if (h && Array.isArray(h.chords) && h.chords.length) readChords = h.chords;
       }
     } catch (e){ /* the key is a nicety; a blank chart in C is fine */ }
     const r = await fetch('/api/chart/edit', {
@@ -4278,6 +4314,25 @@ window.Grid = Grid;
       return null;
     }
     chart = d.chart;
+    if (readChords && readChords.length && Array.isArray(chart.bars) && chart.bars.length){
+      const nBars = chart.bars.length;
+      const beats = (chart.time && chart.time[0]) || 4;
+      chart.bars.forEach(b => { b.cells = []; });
+      readChords.forEach((tok, idx) => {
+        if (!tok) return;
+        const bi = Math.min(nBars - 1, Math.floor((idx * nBars) / readChords.length));
+        const barCells = chart.bars[bi].cells;
+        if (barCells.length < beats){
+          barCells.push({ beat: 1, chord: String(tok) });
+        }
+      });
+      chart.bars.forEach(b => {
+        const k = b.cells.length;
+        if (k > 1){
+          b.cells.forEach((cell, j) => { cell.beat = 1 + Math.floor((j * beats) / k); });
+        }
+      });
+    }
     await save();
     return chart;
   }
@@ -4511,13 +4566,13 @@ window.Grid = Grid;
 
     pane.querySelectorAll('[data-export]').forEach(b2 => b2.addEventListener('click', () => {
       partChoice = '';                       // a plain format writes the whole chart
-      exportAs(b2.dataset.export);
+      exportAs(b2.dataset.export, '');
     }));
     // The part export: one player's part of the MIDI, in their own key.
     const partGo = el('ed-part-go');
     if (partGo) partGo.addEventListener('click', () => {
       partChoice = (el('ed-part') || {}).value || '';
-      exportAs('midi');
+      exportAs('midi', partChoice);
     });
 
     pane.querySelectorAll('.ed-cell').forEach(cell => cell.addEventListener('click', function(){
@@ -4534,8 +4589,10 @@ window.Grid = Grid;
     setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 4000);
   }
 
-  async function exportAs(fmt){
+  async function exportAs(fmt, explicitPart, explicitInst){
     if (!chart){ status('No chart is open to export.', true); return { ok: false, error: 'no chart' }; }
+    const usePart = (explicitPart !== undefined) ? String(explicitPart || '') : '';
+    const useInst = explicitInst ? String(explicitInst) : 'C';
     if (fmt === 'audio'){
       const t = tuneName();
       try {
@@ -4558,8 +4615,8 @@ window.Grid = Grid;
     try {
       const r = await fetch('/api/chart/export/' + fmt, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(partChoice
-          ? { chart: chart, part: partChoice, instrument: 'C' }
+        body: JSON.stringify(usePart
+          ? { chart: chart, part: usePart, instrument: useInst }
           : { chart: chart }),
       });
       if (!r.ok){
@@ -4590,6 +4647,7 @@ window.Grid = Grid;
   // ---------------------------------------------------------------- the pane
   async function open(on){
     const want = (on === undefined) ? !sheetEl.classList.contains('editing') : !!on;
+    if (want) closeOtherPanes('editing');
     sheetEl.classList.toggle('editing', want);
     btn.classList.toggle('accent', want);
     if (want){
@@ -4601,6 +4659,38 @@ window.Grid = Grid;
       sel = { bar: 0, cell: -1 };
     }
     return want;  }
+
+  async function loadFromListen(done){
+    if (!done || !Array.isArray(done.chords) || !done.chords.length) return open(true);
+    const nBars = Math.max(1, Math.min(192, done.chords.length));
+    const k = done.key || {};
+    const args = { title: tuneName(), bars: nBars, key: 'C' };
+    const kname = k.written_name || k.concert_name || '';
+    const m = kname ? /^\s*([A-Ga-g][#b]?)(?:\s+(major|minor)|(m))?\s*$/i.exec(kname) : null;
+    if (m){
+      args.key = m[1][0].toUpperCase() + (m[1][1] || '');
+      args.minor = ((m[2] && m[2].toLowerCase() === 'minor') || m[3] === 'm');
+    }
+    if (done.tempo && isFinite(Number(done.tempo))){
+      args.tempo = Math.max(20, Math.min(400, Math.round(Number(done.tempo))));
+    }
+    const r = await fetch('/api/chart/edit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'blank', args: args }),
+    });
+    const d = await r.json().catch(() => null);
+    if (d && d.chart){
+      key = chartKey();
+      chart = d.chart;
+      done.chords.forEach((b, i) => {
+        if (i < chart.bars.length && b && b.chord){
+          chart.bars[i].cells = [{ beat: 1, chord: String(b.chord) }];
+        }
+      });
+      await save();
+    }
+    return open(true);
+  }
 
   // The sheet is showing another tune: load that tune's own chart.
   function tuneChanged(){
@@ -4631,7 +4721,7 @@ window.Grid = Grid;
   btn.addEventListener('click', () => open());
   window.Editor = {
     open: open, ensure: ensure, tuneChanged: tuneChanged, summary: summary,
-    exportAs: exportAs, apply: apply,
+    exportAs: exportAs, apply: apply, loadFromListen: loadFromListen,
     get chart(){ return chart; },
     get error(){ return lastError; },
     get open(){ return sheetEl.classList.contains('editing'); },
@@ -5755,6 +5845,7 @@ const FirstRun = (() => {
 
   function open(on){
     const want = (on === undefined) ? !document.querySelector('#sheet').classList.contains('solo') : !!on;
+    if (want) closeOtherPanes('solo');
     document.querySelector('#sheet').classList.toggle('solo', want);
     if (want){ if (!pane.innerHTML.trim()) shell(); refreshLoopOption(); }
   }
@@ -5991,6 +6082,7 @@ const FirstRun = (() => {
 
   function open(on){
     const want = (on === undefined) ? !document.querySelector('#sheet').classList.contains('isolate') : !!on;
+    if (want) closeOtherPanes('isolate');
     document.querySelector('#sheet').classList.toggle('isolate', want);
     if (want){ if (!pane.innerHTML.trim()) shell(); loadParts(); }
   }
@@ -6246,6 +6338,7 @@ const FirstRun = (() => {
 
   function open(on){
     const want = (on === undefined) ? !document.querySelector('#sheet').classList.contains('listen') : !!on;
+    if (want) closeOtherPanes('listen');
     document.querySelector('#sheet').classList.toggle('listen', want);
     if (want){ if (!pane.innerHTML.trim()) shell(); loadInfo(); }
   }
@@ -6278,7 +6371,11 @@ const FirstRun = (() => {
     document.querySelector('#li-go').addEventListener('click', () => hear(picked));
     document.querySelector('#li-rec').addEventListener('click', recToggle);
     document.querySelector('#li-edit').addEventListener('click', () => {
-      const b = document.querySelector('#sh-edit-btn'); if (b) b.click();
+      if (window.Editor && window.Editor.loadFromListen && result){
+        window.Editor.loadFromListen(result);
+      } else {
+        const b = document.querySelector('#sh-edit-btn'); if (b) b.click();
+      }
     });
   }
 
@@ -6637,7 +6734,7 @@ const FirstRun = (() => {
   async function open(on){
     const sheet = document.querySelector('#sheet');
     const want = (on === undefined) ? !sheet.classList.contains('band') : !!on;
-    sheet.classList.remove('solo');
+    if (want) closeOtherPanes('band');
     sheet.classList.toggle('band', want);
     if (want){
       renderPanel();

@@ -78,8 +78,9 @@ LIB="${REALBOOK_LIBRARY_SRC:-$REPO/Library}"
 # once: a release reused a sidecar built before a route and a static file changed.
 step "build  sidecar ($TRIPLE)"
 SIDECAR_INPUTS=()
-for p in "$APP/server.py" "$APP/static" "$APP/coach" "$APP/solo" "$APP/band" \
+for p in "$APP/server.py" "$APP/static" "$APP/coach" "$APP/drills" "$APP/solo" "$APP/band" \
          "$APP/songbook" "$APP/chartexport" "$APP/isolate" "$APP/listen" \
+         "$APP/drills.py" "$APP/remote.py" "$APP/importer.py" \
          "$LIB/fingerings" \
          "$APP/requirements.txt" "$APP/src-tauri/scripts/build-sidecar.sh" \
          "$APP/src-tauri/scripts/fetch-models.sh"; do

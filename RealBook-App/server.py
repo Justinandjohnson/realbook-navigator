@@ -3696,6 +3696,9 @@ async def api_chart_export(fmt: str, request: Request):
         raise HTTPException(400, str(e))
     stem = (_chart_model.from_json(body.get("chart"))["title"] or "chart"
             if body.get("chart") else "setlist")
+    part_tag = str(body.get("part") or "").strip().lower() if fmt == "midi" else ""
+    if part_tag:
+        stem = "%s - %s" % (stem, part_tag)
     name = _file_stem(stem) + "." + _chart_file_ext[fmt]
     return Response(blob, media_type=_chart_content_types[fmt],
                     headers={"Content-Disposition": 'attachment; filename="%s"' % name})
@@ -5029,13 +5032,16 @@ COACH_TOOLS = [
         "function": {
             "name": "export_chart",
             "description": "Export the open chart from the editor: irealb for a shareable URL, midi "
-                           "for a sequencer, musicxml for notation, audio for the rendered band "
-                           "track when one exists, or setlist for a plain list of tunes. Returns "
-                           "what was written and where it is, or the plain reason it could not be.",
+                           "for a sequencer (with optional part 'sax', 'horn', 'piano' or 'bass' for "
+                           "a single player's part in their own key), musicxml for notation, audio for "
+                           "the rendered band track when one exists, or setlist for a plain list of tunes. "
+                           "Returns what was written and where it is, or the plain reason it could not be.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "format": {"type": "string", "description": "irealb, midi, musicxml, audio or setlist"},
+                    "part": {"type": "string", "description": "optional MIDI part: 'sax', 'horn', 'piano' or 'bass'"},
+                    "instrument": {"type": "string", "description": "optional instrument key when exporting a concert chart: 'C', 'Bb', 'Eb', 'F', 'BassClef'"},
                 },
                 "required": ["format"],
             },

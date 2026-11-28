@@ -93,12 +93,17 @@ cd "$APP"
   --hidden-import convert \
   --hidden-import notation_ai \
   --hidden-import fingering \
-  --hidden-import transcribe \
+  --hidden-import solo.transcribe \
   --hidden-import onnxruntime \
   --hidden-import band \
   --hidden-import songbook \
   --hidden-import chartexport \
   --hidden-import isolate \
+  --hidden-import listen \
+  --hidden-import remote \
+  --hidden-import drills \
+  --hidden-import importer \
+  --hidden-import coach \
   --collect-binaries pymupdf \
   --collect-data pymupdf \
   --exclude-module torch \
