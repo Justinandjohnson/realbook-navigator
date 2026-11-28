@@ -377,6 +377,12 @@ check("each octave of the same note is its own drawing",
 # The editor must offer every key the chart model accepts, or a tune in C# minor
 # silently shows up as C and exports with the wrong key signature.
 _html = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+_tconf = _Path(str(server.__file__)).parent / "src-tauri" / "tauri.conf.json"
+if _tconf.exists():
+    import json as _jv
+    _tv = _jv.loads(_tconf.read_text()).get("version")
+    check("the app states the same version the installer carries",
+          server.APP_VERSION == _tv, f"app {server.APP_VERSION} vs tauri.conf.json {_tv}")
 _kept = _html[_html.index("const KEYS = ["):]
 _kept = _kept[:_kept.index("];")]
 check("the editor's key list carries every spelling the model accepts",
