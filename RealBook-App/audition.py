@@ -137,15 +137,42 @@ def judge(wav, meta=None, notes=None, timeout=120):
     if text.startswith("```"):
         text = text.strip("`")
         text = text.split("\n", 1)[1] if "\n" in text else text
+    if not text:
+        raise AuditionError("the ear answered with nothing at all - the listen was empty")
+    got = None
     try:
         got = json.loads(text[text.index("{"):text.rindex("}") + 1])
     except Exception:
-        raise AuditionError("the ear answered, but not in a shape this app can read")
-    if not isinstance(got, dict) or not isinstance(got.get("verdict"), dict):
-        raise AuditionError("the ear answered, but not in a shape this app can read")
+        got = None
+    if isinstance(got, dict) and isinstance(got.get("verdict"), dict):
+        return {
+            "heard": got.get("heard") or {},
+            "verdict": got["verdict"],
+            "model": (data.get("model") or MODEL),
+            "seconds": round(time.time() - started, 2),
+            "raw": text[:2000],
+        }
+    # The ear sometimes answers in prose instead of the JSON shape asked for -
+    # most often on a quiet or nearly silent take. That answer is still a
+    # judgement, so it is kept and marked as words rather than thrown away: a
+    # player who just played deserves to hear what the ear said, not an error.
+    heard = (got.get("heard") if isinstance(got, dict) else None) or {}
+    if isinstance(got, dict) and isinstance(got.get("summary"), str):
+        words = got["summary"]
+    elif isinstance(got, dict) and isinstance(got.get("verdict"), str):
+        words = got["verdict"]
+    else:
+        words = text
     return {
-        "heard": got.get("heard") or {},
-        "verdict": got["verdict"],
+        "heard": heard,
+        "verdict": {
+            "summary": words[:900],
+            "strengths": [],
+            "fix": "",
+            "bars": "",
+            "confidence": "low",
+        },
+        "in_words": True,
         "model": (data.get("model") or MODEL),
         "seconds": round(time.time() - started, 2),
         "raw": text[:2000],

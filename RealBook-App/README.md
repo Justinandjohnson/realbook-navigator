@@ -2,7 +2,7 @@
 
 A local practice app for jazz players. It puts the Real Book (Vol 1–2 and the New
 Real Book Vol 1–3, for C, B♭, E♭ and bass clef) beside a practice library and a
-voice coach. Everything runs on this Mac; nothing is uploaded.
+voice coach. The library and practice data stay on this device. The optional voice coach sends speech to OpenAI, and the optional audio judge sends a selected recording for feedback.
 
 ```
 /opt/homebrew/bin/python3 server.py      # then open http://127.0.0.1:8900
@@ -146,7 +146,7 @@ The ✏️ button on the chart.
 
 ## Asking the coach
 
-The **Coach** tab, or the **Hold to talk** button at the bottom of any screen.
+Choose your instrument in the **Coach** tab and start a lesson or resume a saved step. You can also use **Hold to talk** at the bottom of any screen. See [the coach guide](COACH.md) for the lesson, voice and recording workflows.
 The coach can open tunes and scales, search the books, read a page or a bar of
 notation, show fingerings, build a lesson or a song plan, and drive the practice
 features above — play, slow down, loop by bar, follow the chart, transpose, run

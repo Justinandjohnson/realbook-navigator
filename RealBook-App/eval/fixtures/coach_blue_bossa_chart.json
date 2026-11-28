@@ -1,0 +1,164 @@
+{
+  "provenance": "Local library and app-source run on 2026-11-28. Chrome showed BLUE BOSSA, concert edition, PDF p64/printed p51, with repeating C minor seventh and F minor seventh in the first four full bars. GET /api/harmony/rb1/64 returned BODY AND SOUL with D flat from the E-flat cache. GET /api/songplan?title=Blue%20Bossa&part=1-4&instrument=C adopted that key.",
+  "extraction": "Keep the two colliding chart index rows in each edition, all fields used by the concert mapping, and the complete cached harmony rows at pages 56 and 64. The replay generates blank PDF pages solely to retain the original files’ names and page counts. It does not include music images or attempt OCR.",
+  "expected": "The concert Blue Bossa match must use the E-flat source p56 and report C minor in the concert edition. Machine-extracted flat chord tokens are not evidence of exact bar boundaries. An explicitly mismatched chart/page must not return harmony or a grid for a different tune.",
+  "files": {
+    "RealBook-All/C/index_rb1.json": {
+      "sha256": "fdfa2754e7e6a4e9640c3c7f4b872175b32c34796edfc77578946d8a6f0ad6d7",
+      "data": [
+        {
+          "title": "BLUE BOSSA",
+          "composer": null,
+          "printed_page": 51
+        },
+        {
+          "title": "BODY AND SOUL",
+          "composer": null,
+          "printed_page": 59
+        }
+      ]
+    },
+    "RealBook-All/C/map_rb1.json": {
+      "sha256": "6fec3cc8931b66d8811b543823438ffc29726f70bec01cbfb414cba26aacd10a",
+      "data": {
+        "mode": "offset",
+        "offset": 13,
+        "additions_offset": 497,
+        "additions_titles": [
+          "ALFIE",
+          "BLACK MONDAY",
+          "CONTEMPLATION",
+          "THE DISGUISE, THE SPHINX",
+          "KELO",
+          "I'M AFRAID",
+          "MR. JIN",
+          "OLINOQUI VALLEY",
+          "PERFECT LOVE, JAMALA",
+          "PLAIN JANE",
+          "REFLECTIONS",
+          "ROAD SONG",
+          "VALSE HOT"
+        ]
+      }
+    },
+    "RealBook-Eb/final_index.json": {
+      "sha256": "c91b9940d3d464580634245203f954abefa943dca65ad7ab00fce9f2c293a3b7",
+      "data": [
+        {
+          "title": "BLUE BOSSA",
+          "printed_page": 49,
+          "book": "rb1",
+          "composer": null,
+          "pdf_page": 56
+        },
+        {
+          "title": "BODY & SOUL",
+          "printed_page": 57,
+          "book": "rb1",
+          "composer": null,
+          "pdf_page": 64
+        }
+      ]
+    },
+    "Library/harmony_ai/rb1.json": {
+      "sha256": "305815fc306f025fb4085666ac3f26083dee530bd5d4c9a5a86b65d2c65ba71e",
+      "data": {
+        "book": "rb1",
+        "pdf": "Real_Book_Vol1_Eb.pdf",
+        "pages": {
+          "56": {
+            "ok": true,
+            "title": "Blue Bossa",
+            "composer": "Kenny Dorham",
+            "key": "C minor",
+            "handwritten": true,
+            "chord_count": 13,
+            "chords": [
+              "A-7",
+              "D-7",
+              "B-7(b5)",
+              "E7",
+              "A-7",
+              "C-7",
+              "F7",
+              "BbMA7",
+              "B-7(b5)",
+              "E7",
+              "A-7",
+              "B-7(b5)",
+              "E7"
+            ],
+            "unclear": 0,
+            "notes": "The sheet instructs to play the last four bars twice more to end.",
+            "seconds": 2.5,
+            "source": "openai vision - machine read, check the chart"
+          },
+          "64": {
+            "ok": true,
+            "title": "BODY AND SOUL",
+            "composer": "GREEN",
+            "key": "D flat",
+            "handwritten": true,
+            "chord_count": 42,
+            "chords": [
+              "C-7",
+              "G7(b9)",
+              "C-7",
+              "B7",
+              "BbMA7",
+              "Eb7",
+              "D-7",
+              "G7",
+              "C-7",
+              "A7(b9)",
+              "D7",
+              "G7",
+              "C7",
+              "C7/F",
+              "BbMA7",
+              "G7",
+              "Bbm7",
+              "Eb7",
+              "A7(b9)",
+              "D7",
+              "G7",
+              "C7",
+              "C7/F",
+              "BbMA7",
+              "Bbm7",
+              "Eb7",
+              "D-7",
+              "G7",
+              "C-7",
+              "B7",
+              "BbMA7",
+              "Eb7",
+              "D-7",
+              "G7",
+              "C-7",
+              "A7(b9)",
+              "D7",
+              "G7",
+              "C7",
+              "C7/F",
+              "Bb6",
+              "(G7)"
+            ],
+            "unclear": 0,
+            "notes": "The lead sheet is dedicated to John Coltrane and Wes Montgomery.",
+            "seconds": 4.5,
+            "source": "openai vision - machine read, check the chart"
+          }
+        }
+      }
+    },
+    "RealBook-All/C/Real_Book_Vol1_C.pdf": {
+      "sha256": "dd5159ea7571cac62d1ec72e43d3c3bcd349fba94943b509a978aca26902d503",
+      "page_count": 512
+    },
+    "RealBook-Eb/Real_Book_Vol1_Eb.pdf": {
+      "sha256": "2e66b50ade8fc335aec470918c81d61a100521f8f9e7cc2cda66f63d88badcfc",
+      "page_count": 446
+    }
+  }
+}
