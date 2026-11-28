@@ -52,7 +52,8 @@ Real recordings will be harder than these tests: expect some piano bleed and mis
   - The record lives in a Google Drive folder, "Jazz Coach (Claude)", so Claude Duet can write each 9 AM lesson and the Mac session can run it and log it.
   - The Drive connector can't edit files, so every update is a new dated file.
 - **Live control:**
-  - `realbook_do`, `realbook_do_steps` and `realbook_actions` run RealBook Navigator's own 52 coach actions on the open window.
+  - `realbook_do`, `realbook_do_steps` and `realbook_actions` run RealBook Navigator's own 61 coach actions on the open window.
+  - The audio ones are included: `judge_take` (the app's ear hears the take and returns a verdict), `separate_stems` (split a finished take into parts on this Mac and report each level), `hear_chords` (name the changes of a finished take bar by bar, in the player's written key), `last_take`, `run_drill`/`run_lesson`, `tuner`, `metronome`, `play_band`, `play_tune`, and `save_lesson_checkpoint` so the app remembers where the player got to.
   - This needs the app's `feat/claude-remote` branch: a command queue, an SSE stream to the page, `Coach.act`, and 10 new tests.
 - **Tested on a Linux test machine with a real headless browser,** running the actual app and books: open tune, read changes, count-in, metronome, log practice, practice log, what-to-play, and refusing an unknown action.
 - **The app's `test_app.py`:** same results as master plus 10 new passes. The 6 failures, in the sheet-music reader, also happen on untouched master on Linux.
@@ -69,9 +70,10 @@ What Claude can do with it:
   - **not provable:** never
 - **Put a gig recording on a tune in the app** for slow-down, loops and bar maps. It always asks before replacing an existing recording.
 - **Pull the app's lesson plans:** for a tune or part of it, for a key, the jam-essentials list, and the curriculum.
+- **Run the audio itself, on the open window:** judge a finished take by listening to it, separate its parts, name its chords, start the tuner or the metronome, play the tune or the band, and record where the player got to.
 - **Read any other endpoint the app has.** New app features show up without changing the plugin.
 
-Tested against a sandboxed copy of the app, with its own cache and audio folders: all 13 tools work, and so do the error paths (app not running, wrong file type, path outside `/api/`, replace guard). The alignment test was checked with three controls:
+Tested against a sandboxed copy of the app, with its own cache and audio folders: all 17 tools work, and so do the error paths (app not running, wrong file type, path outside `/api/`, replace guard). The alignment test was checked with three controls:
 - A chord-tone solo was found at the right downbeat.
 - A solo with half its notes replaced by random in-key notes was also found.
 - Random notes in the right key gave a false "leaning" in 1 of 10 trials and never a false "supported".
@@ -84,7 +86,24 @@ The bar layout format is in `skills/jazz-coach/references/changes-format.md`. To
 - The first run downloads the Demucs model (~55 MB) and the Weimar Jazz Database (~42 MB) into `~/.cache`.
 
 ## Use in Codex
-Copy `skills/jazz-coach/` to `~/.codex/skills/jazz-coach/` and restart Codex.
+Two steps, once:
+
+1. Register the same MCP server. Append to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.realbook]
+command = "/opt/homebrew/bin/python3"
+args = ["/Users/jjohnson/Jazz/jazz-coach/plugin/mcp/realbook_mcp.py"]
+startup_timeout_sec = 30.0
+tool_timeout_sec = 300.0
+
+[mcp_servers.realbook.env]
+REALBOOK_URL = "http://127.0.0.1:8900"
+```
+
+2. Copy `skills/jazz-coach/` to `~/.codex/skills/jazz-coach/` and restart Codex.
+
+The skill's own model calls are unchanged; what Codex gains is the 17 `realbook_*` tools, so it can read the app, drive the open window and run the same lessons Claude can.
 
 ## Run by hand
 ```

@@ -100,6 +100,15 @@ Blocks that aren't playing-to-a-target still use direct actions: the sound block
 
 Between blocks, ask one short question ("green the whole 20 seconds?") and adapt: repeat, simplify, or move on. Keep him playing, not reading.
 
+## Hearing what he actually played
+
+The app can hear a finished take itself; you do not need the audio.
+- **A recording already exists** when a drill ran (it records behind each try) or when he tapped record in **Your solo**. Find it with `realbook_do("last_take")`; the id it prints is what the next three take.
+- **`judge_take {id}`** plays the recording to the app's own ear and returns a verdict (summary, strengths, the one fix, bars, confidence). Use it instead of asking "how did that feel". If it comes back low-confidence or as a sentence rather than a verdict, say so plainly and go on what the transcription and the drill log show.
+- **`separate_stems {take_id, stem: "other"}`** splits the take on his Mac and reports each part's level. There is no saxophone stem: his horn is in `other`. Useful when the band is loud in the recording.
+- **`hear_chords {take_id}`** names the changes bar by bar in his written key. Use it before claiming which chord a phrase sat on; if a bar is unnamed the recogniser could not judge it, so do not fill it in.
+- **Never invent a note, a chord or a grade.** Everything above returns measured evidence; if it is missing, say what is missing and ask for one more take.
+
 ## End of a session
 
 1. In the app: `log_practice {}`, then `practice_log {}` for the streak.

@@ -301,8 +301,18 @@ def t_songplan(a):
 
 
 def t_plan(a):
-    return _get("/api/plan", {"topic": a.get("topic"), "key": a.get("key"),
-                              "level": a.get("level"), "instrument": a.get("instrument")})
+    # An empty plan is not an answer: say what the plan is built from, so a
+    # caller that guessed a title is told to pass a key or a topic instead.
+    if not (a.get("topic") or a.get("key")):
+        raise ValueError("give a topic (a style or skill, e.g. 'bebop') or a key "
+                         "(e.g. 'F minor') - the plan is built from one of them")
+    out = _get("/api/plan", {"topic": a.get("topic"), "key": a.get("key"),
+                             "level": a.get("level"), "instrument": a.get("instrument")})
+    if isinstance(out, dict) and not (out.get("songs") or out.get("scales") or out.get("steps")):
+        raise ValueError("%r matched nothing in the app's plan - try a key like "
+                         "'F minor', or a topic like 'bebop' or 'ballad'"
+                         % (a.get("topic") or a.get("key")))
+    return out
 
 
 def t_jam(_):
