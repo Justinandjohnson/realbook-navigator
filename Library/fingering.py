@@ -80,6 +80,34 @@ def fingering(note, instrument="saxophone"):
     return data["notes"][canon]
 
 
+def octaves_for(note):
+    """Every drawn note spelling the same pitch class, e.g. 'Bb' -> Bb3, Bb4, Bb5.
+
+    A bare note cannot be answered with one guess: a saxophone fingering is not
+    the same in every octave (low Bb uses the whole tube, Bb4 the bis key, Bb5 a
+    side key), so the caller names the octaves instead of drawing the wrong one.
+    Returns [] when the note already carries an octave, or is not a note at all.
+    """
+    s = str(note or "").strip().replace("\u266d", "b").replace("\u266f", "#")
+    if not s or s[0].upper() not in "ABCDEFG":
+        return []
+    letter = s[0].upper()
+    i = 1
+    acc = ""
+    while i < len(s) and s[i] in "#b":
+        acc += s[i]
+        i += 1
+    if s[i:].lstrip("-").isdigit():
+        return []
+    semis = (_PC[letter] + sum(_ACC.get(c, 0) for c in acc)) % 12
+    out = []
+    for name in load()["notes"]:
+        cl, cacc = name[0], name[1:-1]
+        if (_PC.get(cl, 99) + sum(_ACC.get(x, 0) for x in cacc)) % 12 == semis:
+            out.append(name)
+    return sorted(out, key=lambda n: int("".join(ch for ch in n if ch.isdigit())))
+
+
 def covered_notes():
     return list(load()["notes"].keys())
 

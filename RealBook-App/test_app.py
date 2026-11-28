@@ -359,6 +359,32 @@ check("a note's fingering renders as an SVG",
 r = c.get("/api/fingering/Zz9")
 check("a note with no fingering is refused", r.status_code == 404)
 
+# A bare note name is never answered with a guessed octave: a saxophone fingering
+# differs between octaves (low Bb uses the whole tube, Bb4 the bis key), so the
+# refusal names the spellings the chart actually draws.
+r = c.get("/api/fingering/Bb")
+_o = r.json().get("detail", "") if r.status_code == 404 else ""
+check("a bare note is refused with the octaves it is drawn in",
+      r.status_code == 404 and "Bb3" in _o and "Bb4" in _o and "Bb5" in _o, _o[:90])
+_n = {}
+for _note in ("Bb3", "Bb4", "Bb5"):
+    _rr = c.get("/api/fingering/" + _note)
+    _n[_note] = _rr.content
+check("each octave of the same note is its own drawing",
+      len(set(_n.values())) == 3 and all(_v[:4] == b"<svg" for _v in _n.values()),
+      f"{len(set(_n.values()))} distinct")
+
+# The editor must offer every key the chart model accepts, or a tune in C# minor
+# silently shows up as C and exports with the wrong key signature.
+_html = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+_kept = _html[_html.index("const KEYS = ["):]
+_kept = _kept[:_kept.index("];")]
+check("the editor's key list carries every spelling the model accepts",
+      all(("'" + _k + "'") in _kept for _k in
+          ("C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb",
+           "G", "G#", "Ab", "A", "A#", "Bb", "B")),
+      _kept[:120])
+
 # ------------------------------------------------------- composers / artists
 r = c.get("/api/creators", params={"inst": "Eb"})
 _cr = r.json()

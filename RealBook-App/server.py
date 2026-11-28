@@ -1123,6 +1123,11 @@ def api_fingering(note: str, instrument: str = "saxophone"):
     try:
         svg = fing.render_svg(note, instrument=instrument)
     except KeyError:
+        octaves = getattr(fing, "octaves_for", lambda _n: [])(note)
+        if octaves:
+            raise HTTPException(
+                404, "%r is drawn as %s - a fingering depends on the octave, "
+                     "so say which one" % (note, ", ".join(octaves)))
         raise HTTPException(404, f"no fingering for {note!r}")
     except Exception as e:
         raise HTTPException(502, f"fingering render failed: {e}")
