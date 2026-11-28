@@ -3112,6 +3112,27 @@ window.Coach = {
           if (window.Solo && Solo.showVerdict) Solo.showVerdict(jd);
           return { ok: true, ...jd };
         }
+        case 'separate_stems': {
+          const sTake = args.take_id || (window.Drill && (await Drill.lastTake())?.id);
+          if (!sTake) return { ok: false, error: 'There is no finished take to separate.' };
+          if (!(window.Iso && Iso.separateTake))
+            return { ok: false, error: 'The separator is not available in this build.' };
+          const done = await Iso.separateTake(sTake, args.stem || 'horn', args.enhance !== false);
+          if (!done) return { ok: false, error: 'The separator did not finish. The pane says why.' };
+          return { ok: true, id: done.id, stem: done.stem, levels: done.levels,
+                   note: done.note, audio_url: done.audio_url, seconds: done.seconds };
+        }
+        case 'hear_chords': {
+          const hTake = args.take_id || (window.Drill && (await Drill.lastTake())?.id);
+          if (!hTake) return { ok: false, error: 'There is no finished take to hear.' };
+          if (!(window.Listen && Listen.hearTake))
+            return { ok: false, error: 'The chord recogniser is not available in this build.' };
+          const heard = await Listen.hearTake(hTake);
+          if (!heard) return { ok: false, error: 'The recogniser did not finish. The pane says why.' };
+          return { ok: true, id: heard.id, key: heard.key, named: heard.named,
+                   total: heard.total, chords: (heard.chords || []).slice(0, 64),
+                   note: heard.note, chart_url: heard.chart_url };
+        }
 
         default:
           return { ok: false, error: `Unknown action "${name}"` };
@@ -6704,8 +6725,41 @@ const FirstRun = (() => {
     }
   }
 
+  // The agent's door: separate a take that is already in the app - no file
+  // picker, no button. The pane opens so the player can watch and hear it back.
+  async function separateTake(takeId, want, enhance){
+    if (!takeId) return null;
+    open(true);
+    try {
+      status('Reading the take\u2026');
+      const rec = await api('/api/solo/result/' + encodeURIComponent(takeId));
+      const blob = await (await fetch(rec.audio_url)).blob();
+      const wav = await fileAsWav(blob);
+      if (!wav.byteLength){ status('That take was empty.'); return null; }
+      const meta = {
+        stem: want || 'horn', enhance: enhance !== false,
+        tune: rec.tune || (cur && cur.title) || '',
+        instrument: rec.instrument || activeInst || 'C',
+        book: rec.book, page: rec.page,
+      };
+      status('Separating the parts\u2026 this takes a few seconds.');
+      const res = await fetch('/api/isolate/start', {
+        method: 'POST', body: wav,
+        headers: { 'X-Isolate-Meta': encodeURIComponent(JSON.stringify(meta)) },
+      });
+      if (!res.ok){ status('The take was refused: HTTP ' + res.status); return null; }
+      const job = await res.json();
+      const done = await waitFor(job.id);
+      if (done) showDone(done);
+      return done;
+    } catch (e){
+      status('The take could not be separated: ' + esc(e && e.message));
+      return null;
+    }
+  }
+
   btn.addEventListener('click', () => open());
-  window.Iso = { open, present: showDone, get result(){ return result; } };
+  window.Iso = { open, separateTake, present: showDone, get result(){ return result; } };
 })();
 
 /* ---------- hear the changes ----------
@@ -6902,8 +6956,47 @@ const FirstRun = (() => {
     }
   }
 
+  // The agent's door: hear the changes of a take that is already in the app.
+  async function hearTake(takeId){
+    if (!takeId) return null;
+    if (!(window.Solo && window.Solo._takeAsWav)){ status('The take converter is not available.'); return null; }
+    open(true);
+    try {
+      status('Reading the take\u2026');
+      const rec = await api('/api/solo/result/' + encodeURIComponent(takeId));
+      const blob = await (await fetch(rec.audio_url)).blob();
+      const wav = await window.Solo._takeAsWav(blob, null);
+      const heardMeta = {
+        tune: rec.tune || '', instrument: rec.instrument || activeInst || 'C',
+        book: rec.book, page: rec.page,
+        tempo: rec.tempo || 120, beats: rec.beats || 4, bars: null,
+      };
+      status('Listening\u2026');
+      const res = await fetch('/api/listen/start', {
+        method: 'POST', body: wav,
+        headers: { 'X-Listen-Meta': encodeURIComponent(JSON.stringify(heardMeta)) },
+      });
+      if (!res.ok){ status('The recogniser refused it: HTTP ' + res.status); return null; }
+      const job = await res.json();
+      let done = null;
+      for (let i = 0; i < 900; i++){
+        let s;
+        try { s = await api('/api/listen/status/' + job.id); } catch (e){ await sleep(400); continue; }
+        if (s.state === 'error'){ status('It could not be heard: ' + esc(s.error)); return null; }
+        if (s.state === 'done'){ done = await api('/api/listen/result/' + job.id); break; }
+        await sleep(300);
+      }
+      if (!done){ status('The reading is taking too long.'); return null; }
+      show(done);
+      return done;
+    } catch (e){
+      status('It could not be heard: ' + esc(e && e.message));
+      return null;
+    }
+  }
+
   if (btn) btn.addEventListener('click', () => open());
-  window.Listen = { open, get result(){ return result; } };
+  window.Listen = { open, hearTake, get result(){ return result; } };
 })();
 
 /* ---------- play with the band ----------

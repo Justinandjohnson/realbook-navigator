@@ -708,4 +708,23 @@ TOOLS = [
                                               'Leave empty for the last take.',
                                'type': 'string'}},
          'type': 'object'}}},
+    {"type": "function", "function": {
+        "name": 'separate_stems',
+        "description": "Separate a finished take into its parts on this machine and report each part's level. Use when the player wants the horn line alone, or a take has a band behind it. There is no saxophone stem: a horn lands in 'other'. Defaults to the newest finished take.",
+        "parameters": {'properties': {
+            'take_id': {'description': 'A take id; leave empty for the newest finished take.',
+                        'type': 'string'},
+            'stem': {'description': "which part to keep: other (the horn), bass, drums, "
+                                    "vocals, guitar or piano (default other)",
+                     'type': 'string'},
+            'enhance': {'description': 'clean the kept part (default true)',
+                        'type': 'boolean'}},
+         'type': 'object'}}},
+    {"type": "function", "function": {
+        "name": 'hear_chords',
+        "description": "Listen to a finished take and name its chords bar by bar, with the key it heard, in the player's written key. Use when the player asks what the changes were, or before building a lesson from a recording. Defaults to the newest finished take.",
+        "parameters": {'properties': {
+            'take_id': {'description': 'A take id; leave empty for the newest finished take.',
+                        'type': 'string'}},
+         'type': 'object'}}},
 ]
