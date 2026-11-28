@@ -74,7 +74,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.0"
+APP_VERSION = "0.10.1"
 
 
 def _app_data():
@@ -5023,10 +5023,20 @@ def api_realtime_session():
                     # Pinned to English so a noisy/musical input is not
                     # transcribed (or answered) as another language.
                     "transcription": {"model": "whisper-1", "language": "en"},
-                    # Deliberately NO server VAD. The coach hears only what the
-                    # player commits with the push-to-talk button; with VAD on,
-                    # any sound in the room would start a turn.
-                    "turn_detection": None,
+                    # Server VAD: the player speaks, the server notices they have
+                    # stopped, and the turn ends by itself - so nobody holds a
+                    # button while playing. create_response stays FALSE on
+                    # purpose: the transcript still passes through the layer-2
+                    # turn gate below, so a cough, a horn note or a remark to
+                    # the room is not answered as if it were a question.
+                    "turn_detection": {
+                        "type": "server_vad",
+                        "threshold": 0.5,
+                        "prefix_padding_ms": 300,
+                        "silence_duration_ms": 700,
+                        "create_response": False,
+                        "interrupt_response": True,
+                    },
                 },
                 "output": {"voice": "alloy"},
             },
