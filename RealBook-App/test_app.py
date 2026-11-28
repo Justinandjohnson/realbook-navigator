@@ -2037,6 +2037,70 @@ for _tool in ("read_chart_grid", "edit_chord", "set_chart_key", "set_chart_feel"
 check("the tool list and the page's actions agree in count",
       len(_names) == 58, f"{len(_names)} tools")
 
+# ------------------------------------------- one catalog, three doors (tool-surfaces)
+# tools/catalog.py is the ONLY place an action is described: the chat list, the
+# Realtime session and the bridge all read it. These checks are what keeps it
+# that way, and what keeps a session alive.
+from tools import catalog as _catalog  # noqa: E402
+
+_chat = _catalog.as_tools("voice")
+check("one catalog describes every action, once",
+      [t["function"]["name"] for t in _chat] == _names
+      and len(set(_names)) == len(_names), f"{len(_chat)} entries, no duplicates")
+
+_rt = _catalog.as_realtime("voice")
+_rt_chars = len(_json.dumps(_rt))
+_budget = len(server.COACH_INSTRUCTIONS) + _rt_chars
+check("the realtime payload fits the provider's character budget",
+      _budget <= _catalog.REALTIME_BUDGET,
+      f"instructions {len(server.COACH_INSTRUCTIONS)} + tools {_rt_chars} = "
+      f"{_budget} of {_catalog.REALTIME_BUDGET}")
+
+
+def _patterns(node, path=""):
+    """Every "pattern" key in a tool schema, with the path it sits at."""
+    found = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "pattern":
+                found.append(path or "<root>")
+            found.extend(_patterns(v, path + "/" + str(k)))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            found.extend(_patterns(v, path + "/" + str(i)))
+    return found
+
+
+_pattern_hits = [(t["function"]["name"], p)
+                 for t in _chat
+                 for p in _patterns(t["function"].get("parameters") or {})]
+check("no tool parameter carries a regular expression", not _pattern_hits,
+      str(_pattern_hits[:3]) or "no patterns anywhere")
+
+_surf = {s: [t["function"]["name"] for t in _catalog.as_tools(s)]
+         for s in _catalog.SURFACES}
+check("each surface carries every action exactly once",
+      all(len(set(v)) == len(v) == len(_catalog.TOOLS) for v in _surf.values()),
+      ", ".join(f"{s} {len(v)}" for s, v in _surf.items()))
+
+try:
+    _catalog.as_tools("nonsense")
+    _refused = ""
+except ValueError as _e:
+    _refused = str(_e)
+check("an unknown surface is refused in one plain sentence",
+      "is not a surface this app has" in _refused and "voice" in _refused, _refused[:80])
+
+_page = _Path("/Users/jjohnson/Jazz/RealBook-App/static/index.html")
+_handled = set()
+if _page.exists():
+    import re as _re
+    _handled = set(_re.findall(r"case '([a-z_]+)'", _page.read_text()))
+check("every catalogued action has a handler on the page, and every handler an entry",
+      _handled == set(_names),
+      f"{len(_handled)} handlers vs {len(_names)} entries; "
+      f"missing {sorted(set(_names) - _handled)[:4]} extra {sorted(_handled - set(_names))[:4]}")
+
 # ------------------------------------------------ remote control (Claude drives the page)
 import threading as _th  # noqa: E402
 import json as _json     # noqa: E402
