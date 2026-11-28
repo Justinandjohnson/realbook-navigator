@@ -58,7 +58,7 @@ fail=0
 for p in "$@"; do
   hits=$(grep -rlF -f "$PAT" "$p" 2>/dev/null | grep -v "/$" || true)
   n=$(printf '%s' "$hits" | grep -c . || true)
-  sk=$(grep -rEo 'sk-[A-Za-z0-9_-]{20,}' "$p" 2>/dev/null | wc -l | tr -d ' ')
+  sk=$(grep -rEoI --exclude-dir=target '(^|[^A-Za-z0-9_])sk-[A-Za-z0-9_-]{20,}' "$p" 2>/dev/null | wc -l | tr -d ' ')
   keyfiles=$(find "$p" \( -name 'keys.json' -o -name '.env' -o -name '.env.*' \) 2>/dev/null | head -20)
   nk=$(printf '%s' "$keyfiles" | grep -c . || true)
   echo "== $p =="

@@ -133,7 +133,10 @@ def _infer_onsets(onsets, frames, n_diff=2):
     frame_diff = np.min(diffs, axis=0)
     frame_diff[frame_diff < 0] = 0
     frame_diff[:n_diff, :] = 0
-    frame_diff = np.max(onsets) * frame_diff / np.max(frame_diff)
+    fmax = float(np.max(frame_diff)) if frame_diff.size else 0.0
+    omax = float(np.max(onsets)) if onsets.size else 0.0
+    if fmax > 0.0:
+        frame_diff = omax * frame_diff / fmax
     return np.max([onsets, frame_diff], axis=0)
 
 
@@ -250,6 +253,8 @@ def transcribe(samples, sample_rate=AUDIO_SAMPLE_RATE, onset_threshold=DEFAULT_O
         raise RuntimeError("the Basic Pitch model is not installed")
 
     x = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if x.size == 0:
+        return []
     hop = AUDIO_N_SAMPLES - DEFAULT_OVERLAPPING_FRAMES * FFT_HOP
     overlap_len = DEFAULT_OVERLAPPING_FRAMES * FFT_HOP
     original_length = x.shape[0]

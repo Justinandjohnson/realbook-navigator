@@ -6,25 +6,44 @@ MusicXML stab.
 """
 from __future__ import annotations
 
-_PC = {"C": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3, "E": 4, "F": 5,
-       "F#": 6, "Gb": 6, "G": 7, "G#": 8, "Ab": 8, "A": 9, "A#": 10,
-       "Bb": 10, "B": 11}
+_PC = {"C": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3, "E": 4, "Fb": 4,
+       "E#": 5, "F": 5, "F#": 6, "Gb": 6, "G": 7, "G#": 8, "Ab": 8, "A": 9,
+       "A#": 10, "Bb": 10, "B": 11, "Cb": 11, "B#": 0}
 
 _STEP = {"C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6}
-_ALTER = {"C#": 1, "Db": -1, "D#": 1, "Eb": -1, "F#": 1, "Gb": -1, "G#": 1,
-          "Ab": -1, "A#": 1, "Bb": -1}
+_ALTER = {"C#": 1, "Db": -1, "D#": 1, "Eb": -1, "Fb": -1, "E#": 1,
+          "F#": 1, "Gb": -1, "G#": 1, "Ab": -1, "A#": 1, "Bb": -1,
+          "Cb": -1, "B#": 1}
+
+_LETTER_FIFTHS = {"F": -1, "C": 0, "G": 1, "D": 2, "A": 3, "E": 4, "B": 5}
 
 
 def pitch_class(root):
     """0-11 for a root spelling, or None when the text is not a note name."""
-    return _PC.get(root)
+    if not root:
+        return None
+    if root in _PC:
+        return _PC[root]
+    letter = root[0]
+    if letter in _LETTER_FIFTHS and len(root) > 1 and all(c in "#b" for c in root[1:]):
+        acc = sum(1 if c == "#" else -1 for c in root[1:])
+        return (_PC[letter] + acc) % 12
+    return None
 
 
 def split_root(root):
     """('C', 0) / ('E', -1) / ('F', 1); (None, 0) when it is not a note."""
     if not root:
         return None, 0
-    return root[0], _ALTER.get(root, 0)
+    if root in _ALTER:
+        return root[0], _ALTER[root]
+    letter = root[0]
+    if letter in _LETTER_FIFTHS:
+        if len(root) == 1:
+            return letter, 0
+        if all(c in "#b" for c in root[1:]):
+            return letter, sum(1 if c == "#" else -1 for c in root[1:])
+    return None, 0
 
 
 def step_alter(root):
@@ -35,24 +54,27 @@ def step_alter(root):
 
 def fifths(key, minor=False):
     """The key-signature count a MusicXML ``<fifths>`` and a MIDI meta need."""
-    pc = pitch_class(key)
-    if pc is None:
+    letter, alter = split_root(key)
+    if letter is None:
         return 0
-    maj = (pc + 3) % 12 if minor else pc
-    return ((maj * 7 + 6) % 12) - 6
+    f = _LETTER_FIFTHS[letter] + 7 * alter - (3 if minor else 0)
+    return max(-7, min(7, f))
 
 
 def quality_kind(quality):
     """A coarse family for a chord quality: major, minor, dim, aug, sus, dom."""
-    q = quality or ""
+    q = (quality or "").strip()
     if q.startswith("sus") or "sus" in q:
         return "sus"
-    if q.startswith("o") or q in ("h", "h7", "h9"):
+    if (q.startswith("o") or q.startswith("dim") or q.startswith("°")
+            or q in ("h", "h7", "h9", "ø", "ø7")
+            or "7b5" in q and (q.startswith("-") or q.startswith("m"))):
         return "dim"
-    if q.startswith("+") or q.endswith("#5") or q.endswith("7#5"):
+    if q.startswith("+") or q.startswith("aug") or q.endswith("#5") or q.endswith("7#5") or q.endswith("+5"):
         return "aug"
-    if q.startswith("-") or q.startswith("min"):
-        return "minor"
+    if q.startswith("-") or q.startswith("m"):
+        if not q.startswith("maj") and not q.startswith("MA") and not q.startswith("Ma"):
+            return "minor"
     return "major"
 
 
@@ -74,11 +96,24 @@ def voicing(chord):
     fifths_off = {"major": 7, "dom": 7, "minor": 7, "dim": 6, "aug": 8, "sus": 7}
     out = [0, thirds[kind], fifths_off[kind]]
     q = quality
-    if "7" in q or "^7" in q or "h7" in q or "o7" in q or "9" in q or "13" in q:
-        if q.startswith("^"):
+    is_sixth = q in ("6", "-6", "m6", "min6", "69", "6/9", "-69", "m69", "-6/9", "m6/9")
+    if is_sixth:
+        out.append(9)
+        if "9" in q:
+            out.append(14)
+    elif "o7" in q or "dim7" in q or "°7" in q:
+        if "^7" in q:
+            out.append(11)
+        else:
+            out.append(9)                       # a diminished seventh
+    elif "7" in q or "^" in q or "Δ" in q or "h" in q or "ø" in q or "9" in q or "11" in q or "13" in q:
+        if q.startswith("add") or q.startswith("madd") or q.startswith("-add"):
+            out.append(14)
+        elif ("^" in q or "Δ" in q or "maj" in q.lower() or "M7" in q or "M9" in q
+              or "M13" in q or q.startswith("MA") or "-MA" in q or "mMA" in q):
             out.append(11)                      # a major seventh
         else:
-            out.append(10)                      # a dominant/minor seventh
+            out.append(10)                      # a dominant/minor/half-dim seventh
     return sorted(set(out))
 
 

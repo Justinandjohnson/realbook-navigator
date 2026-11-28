@@ -12,13 +12,14 @@ Install the engine once with:  uv tool install 'homr[cpu]'
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import fitz
 
-BASE = Path("/Users/jjohnson/Jazz")
+BASE = Path(os.environ.get("REALBOOK_HOME", "/Users/jjohnson/Jazz"))
 EXERCISES = BASE / "Exercises"
 LIBRARY = BASE / "Library"
 XMLDIR = LIBRARY / "musicxml"

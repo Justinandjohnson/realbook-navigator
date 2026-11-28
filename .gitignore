@@ -56,3 +56,6 @@ realbook_health.log
 
 # --- scratch working dir ---
 _tmp/
+
+# generated eval fixtures
+RealBook-App/*.wav

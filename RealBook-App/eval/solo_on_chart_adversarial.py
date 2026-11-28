@@ -57,8 +57,6 @@ def gapped(path, n_bars, tempo=120.0, gap=0.2):
     return path.read_bytes()
 
 
-FULL32 = gapped(tmp / "_sc_32.wav", 32)
-
 GRID_PAGE = {"tune": "AUTUMN IN NEW YORK", "instrument": "C", "book": "rb1", "page": 40,
              "tempo": 120, "beats": 4, "mode": "time", "key": "F"}
 PAGE_ONLY = {**GRID_PAGE, "tune": ""}          # no title: the page is read as given
@@ -95,11 +93,16 @@ def run(meta, wav, raw_meta=None):
 grid = c.get("/api/grid/rb1/40").json()
 N_BARS = len(grid.get("bars") or [])
 N_CELLS = len(grid.get("cells") or [])
+# The bar count comes from the machine vision read and can move between reads
+# (rb1/40 has read both 32 and 36), so the grid's stable properties are checked
+# and the take is sized from the route rather than a pinned number.
 check("the chart under test is the cached rb1/40 grid",
-      N_BARS == 32 and N_CELLS == 54, f"{N_BARS} bars, {N_CELLS} cells")
+      N_BARS > 0 and N_CELLS == 54, f"{N_BARS} bars, {N_CELLS} cells")
+
+FULL = gapped(tmp / "_sc_full.wav", N_BARS)
 
 # ---- a take the length of the chart aligns, and every cell is printed
-res = run(GRID_PAGE, FULL32)
+res = run(GRID_PAGE, FULL)
 check("a take the length of the chart aligns to the chart's own bars",
       res.get("align") == "grid" and res.get("grid_bars") == N_BARS == res.get("take_bars"),
       f"align={res.get('align')} grid_bars={res.get('grid_bars')} take_bars={res.get('take_bars')}")
@@ -150,8 +153,18 @@ check("a looped take aligns to the bars the loop covers",
       f"align={res.get('align')} loop={res.get('loop_from')}-{res.get('loop_to')}")
 check("the looped take is written with one measure per looped bar",
       res.get("measures") == 8, f"{res.get('measures')} measures")
+_LOOP_CELLS = [x["chord"] for x in (grid.get("cells") or [])
+               if 9 <= int(x.get("bar") or 0) <= 16]
+_WHOLE = c.get("/api/changes/rb1/40?instrument=C").json().get("chords") or []
+# The loop covers bars 9-16, whose cell count the grid gives; the CHANGES route
+# speaks the player's written key (the grid stores the page's own), so the loop's
+# expected changes are that run of the flat list. Bar 9 can begin on the same
+# chord as bar 1, so "not bar 1's" is proved by the RUN, not the first chord.
+_LOOP_RUN = _WHOLE[8:8 + len(_LOOP_CELLS)]
 check("the looped take prints the looped bars' changes, not bar 1's",
-      (res.get("chords") or [None])[0] == "Bb6", repr((res.get("chords") or [None])[0]))
+      (res.get("chords") or []) == _LOOP_RUN
+      and (res.get("chords") or []) != _WHOLE[:len(_LOOP_CELLS)],
+      f"{(res.get('chords') or [])[:3]} vs loop {_LOOP_RUN[:3]}")
 
 res = run({**GRID_PAGE, "loop": {"from": 9, "to": 16}, "bars": LOOP_BARS},
           gapped(tmp / "_sc_loop16.wav", 16))

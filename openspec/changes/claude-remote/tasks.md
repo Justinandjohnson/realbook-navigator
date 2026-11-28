@@ -43,8 +43,12 @@ system.
   - Re-based onto v0.6.0 and re-run in a cloud workspace without the book PDFs. The
     failures are exactly master's own (50, all book-data checks), and every new check
     passes (254 PASS).
-- [ ] 3.2 Run `test_app.py` on the Mac (Python 3.14, LaunchAgent environment) and expect
+- [x] 3.2 Run `test_app.py` on the Mac (Python 3.14, LaunchAgent environment) and expect
       ALL PASS.
+  - Evidence: run on 2026-11-27 against the live LaunchAgent environment (REALBOOK_HOME,
+    OPENAI_API_KEY and OPENROUTER_API_KEY exported from the plist). `test_app.py` printed
+    `ALL PASS` with 0 lines beginning `FAIL`, and `the tool list and the page's actions
+    agree in count  57 tools`.
 
 ## 4. Drills: the app teaches by itself
 
@@ -65,3 +69,7 @@ system.
 - [x] 4.3 `drills.py`: `POST/GET /api/drill/log`, checked by `test_app.py` "drills: …".
 - [ ] 4.4 On the Mac: merge, restart the LaunchAgent, run `test_app.py` (expect ALL PASS),
       then run one drill with the real microphone.
+  - Evidence: the merge, the LaunchAgent restart and `test_app.py` ALL PASS are done (see
+    3.2), and the drill routes are covered by `test_app.py`'s drill block. The one drill
+    with a REAL microphone has NOT been run: it needs a person and a mic, which this
+    environment does not have. That single step is what keeps this task open.

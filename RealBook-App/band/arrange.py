@@ -137,11 +137,26 @@ def validate_grid(grid):
         cells = b.get("cells")
         cc = []
         if isinstance(cells, list):
-            for c in cells:
+            # songbook/grid.py emits 0-based cell indices (0, 1, ...) inside a bar;
+            # space those evenly across the bar's 1..time beats so two chords in 4/4
+            # land on beats 1 and 3 instead of both collapsing onto beat 1.
+            zero_based = any(
+                isinstance(x, dict) and x.get("beat") is not None
+                and int(round(float(x.get("beat")))) == 0
+                for x in cells
+            )
+            n_cells = max(1, len(cells))
+            for idx, c in enumerate(cells):
                 if not isinstance(c, dict):
                     continue
                 try:
-                    beat = int(round(float(c.get("beat") or 1)))
+                    raw_b = c.get("beat")
+                    if raw_b is None:
+                        beat = 1
+                    elif zero_based:
+                        beat = 1 + (idx * time) // n_cells
+                    else:
+                        beat = int(round(float(raw_b))) or 1
                 except (TypeError, ValueError):
                     beat = 1
                 cc.append({"beat": beat, "chord": c.get("chord")})

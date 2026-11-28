@@ -27,13 +27,14 @@ import base64
 import json
 import os
 import plistlib
+import os
 import re
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
-LIB = Path("/Users/jjohnson/Jazz/Library")
+LIB = Path(os.environ.get("REALBOOK_HOME", "/Users/jjohnson/Jazz")) / "Library"
 sys.path.insert(0, str(LIB))
 
 import convert            # noqa: E402  (page -> MusicXML via homr, cached)

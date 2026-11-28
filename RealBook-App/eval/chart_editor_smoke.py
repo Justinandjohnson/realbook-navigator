@@ -73,6 +73,7 @@ def main():
 
     # ---- a real chart, edited over the wire
     st, d, _ = edit("blank", title="Smoke Tune", key="Eb", tempo=146, bars=8)
+    TUNE_KEY = "smoke-tune"   # a tune key becomes a filename, so no spaces
     check("a blank chart is made over HTTP", st == 200 and len(d["chart"]["bars"]) == 8)
     ch = d["chart"]
     st, d, _ = edit("put_chord", ch, bar=1, cell=1, chord="Eb^7")
@@ -113,7 +114,7 @@ def main():
     check("setlist export", st == 200 and b"Smoke Tune" in blob and b"146" in blob,
           f"{len(blob)} bytes {blob[:46]!r}")
 
-    st, probe, _ = req("GET", "/api/band/" + urllib.parse.quote("Smoke Tune"))
+    st, probe, _ = req("GET", "/api/band/" + TUNE_KEY)
     check("the band track is honestly reported",
           st == 200 and probe["present"] in (True, False),
           f"present={probe.get('present')} {probe.get('reason', '')[:40]}")
@@ -127,16 +128,16 @@ def main():
         _wav = (b"RIFF" + _struct.pack("<I", 36 + _n * 2) + b"WAVEfmt "
                 + _struct.pack("<IHHIIHH", 16, 1, 1, 22050, 44100, 2, 16)
                 + b"data" + _struct.pack("<I", _n * 2) + b"\x00\x00" * _n)
-        (BAND_DIR / "Smoke Tune.wav").write_bytes(_wav)
-        st, probe, _ = req("GET", "/api/band/" + urllib.parse.quote("Smoke Tune"))
+        (BAND_DIR / (TUNE_KEY + ".wav")).write_bytes(_wav)
+        st, probe, _ = req("GET", "/api/band/" + TUNE_KEY)
         check("a band track that exists is reported", st == 200 and probe["present"] is True
               and probe["bytes"] == len(_wav), f"{probe.get('bytes')} bytes")
-        st, blob, hdrs = req("GET", "/api/band/" + urllib.parse.quote("Smoke Tune") + "/audio", raw=True)
+        st, blob, hdrs = req("GET", "/api/band/" + TUNE_KEY + "/audio", raw=True)
         check("the audio export is the band track's own bytes",
               st == 200 and blob[:4] == b"RIFF" and blob == _wav
               and hdrs.get("content-type", "").startswith("audio/"),
               f"{len(blob)} bytes, {hdrs.get('content-type')}")
-        (BAND_DIR / "Smoke Tune.wav").unlink()
+        (BAND_DIR / (TUNE_KEY + ".wav")).unlink()
 
     # ---- adversarial
     print("\n  adversarial")

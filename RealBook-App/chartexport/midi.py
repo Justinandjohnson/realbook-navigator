@@ -145,32 +145,47 @@ def _part_midi(chart, part, instrument):
 
     channel = CH_HARMONY
     octave = _PART_OCTAVE[name]
+    unit = int(round((4.0 / beat_type) * TPQ))
     events = [(0, bytes([0xC0 | channel, _PART_PROGRAM[name]]))]
     for i, bar in enumerate(chart["bars"]):
         bar0 = i * tpb                      # bar 1 is the first bar, no count-in
         for beat, grp in _groups(bar):
+            start = bar0 + (beat - 1) * unit
             written = theory.shift_symbol(grp[0]["chord"], steps, semis)
-            events.append((bar0, _meta(0x06, _marker_text(written).encode("utf-8"))))
+            events.append((start, _meta(0x06, _marker_text(written).encode("utf-8"))))
             root = _root_of(written)
             if theory.pitch_class(root) is None:
                 continue
-            start = bar0 + (beat - 1) * TPQ
             nxt = _next_beat(bar, beat, beats)
-            length = max(1, nxt - beat) * TPQ
+            length = max(1, nxt - beat) * unit
             # Written pitch is the concert note moved UP by the instrument's own
             # interval, so an E flat horn reads a major sixth above the piano rather
             # than the same pitch class an octave down. The marker already carries the
             # respelled symbol; the notes are the concert voicing raised by ``semis``.
-            concert_root = _root_of(grp[0]["chord"])
-            for off in theory.voicing(grp[0]["chord"]):
-                base = theory.midi_note(concert_root, off, octave)
-                if base is None:
-                    continue
+            raw_chord = grp[0]["chord"]
+            concert_root = _root_of(raw_chord)
+            if name == "bass":
+                bass_root = concert_root
+                if "/" in raw_chord:
+                    _, _, bpart = raw_chord.rpartition("/")
+                    cand = _root_of(bpart)
+                    if theory.pitch_class(cand) is not None:
+                        bass_root = cand
+                base = theory.midi_note(bass_root, -12, 2) or 36
                 note = base + semis
-                if not 0 <= note <= 127:
-                    continue
-                events.append((start, bytes([0x90 | channel, note, 80])))
-                events.append((start + length - 6, bytes([0x80 | channel, note, 0])))
+                if 0 <= note <= 127:
+                    events.append((start, bytes([0x90 | channel, note, 84])))
+                    events.append((start + length - 6, bytes([0x80 | channel, note, 0])))
+            else:
+                for off in theory.voicing(raw_chord):
+                    base = theory.midi_note(concert_root, off, octave)
+                    if base is None:
+                        continue
+                    note = base + semis
+                    if not 0 <= note <= 127:
+                        continue
+                    events.append((start, bytes([0x90 | channel, note, 80])))
+                    events.append((start + length - 6, bytes([0x80 | channel, note, 0])))
     tracks.append(_track(events, name.capitalize()))
     header = _chunk(b"MThd", struct.pack(">HHH", 1, len(tracks), TPQ))
     return header + b"".join(tracks)
@@ -227,13 +242,20 @@ def to_midi(chart, part=None, instrument=None):
                 groups[-1][1].append(cell)
             else:
                 groups.append((cell["beat"], [cell]))
+        unit = int(round((4.0 / beat_type) * TPQ))
         for k, (beat, grp) in enumerate(groups):
-            start = bar0 + (beat - 1) * TPQ
+            start = bar0 + (beat - 1) * unit
             nxt = groups[k + 1][0] if k + 1 < len(groups) else beats + 1
-            length = max(1, (nxt - beat)) * TPQ
+            length = max(1, (nxt - beat)) * unit
             chord = grp[0]["chord"]
             root = chord.split("/")[0][:1] + (chord.split("/")[0][1:2]
                                               if chord.split("/")[0][1:2] in ("#", "b") else "")
+            bass_root = root
+            if "/" in chord:
+                _, _, bpart = chord.rpartition("/")
+                cand = bpart[:1] + (bpart[1:2] if bpart[1:2] in ("#", "b") else "")
+                if theory.pitch_class(cand) is not None:
+                    bass_root = cand
             offsets = theory.voicing(chord)
             if offsets and theory.pitch_class(root) is not None:
                 for off in offsets:
@@ -243,9 +265,9 @@ def to_midi(chart, part=None, instrument=None):
                     harmony.append((start, bytes([0x90 | CH_HARMONY, note, 72])))
                     harmony.append((start + length - 6, bytes([0x80 | CH_HARMONY, note, 0])))
                 bass.append((start, bytes([0x90 | CH_BASS,
-                                           theory.midi_note(root, -12, 2) or 36, 84])))
+                                           theory.midi_note(bass_root, -12, 2) or 36, 84])))
                 bass.append((start + length - 6, bytes([0x80 | CH_BASS,
-                                                        theory.midi_note(root, -12, 2) or 36, 0])))
+                                                        theory.midi_note(bass_root, -12, 2) or 36, 0])))
     tracks.append(_track(harmony, "Harmony"))
     tracks.append(_track(bass, "Bass"))
 

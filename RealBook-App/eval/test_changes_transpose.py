@@ -123,7 +123,9 @@ def main():
         if not canon_from:
             continue
         for target in [""] + TARGETS:
-            for inst in [""] + INSTRUMENTS:
+            for inst in INSTRUMENTS:
+                # `_changes_move` always names the player's instrument, so every
+                # member of the table is exercised; "" is not one of them.
                 # Call the route's own composition, so the test cannot drift
                 # from the code it is testing.
                 steps, semis, key_to, wkey = srv._changes_move(canon_from, target, minor, inst)
