@@ -2044,6 +2044,21 @@ function coachState(){
 // note it has no chart for instead of claiming success and leaving a broken
 // image in the reference panel.
 let _FING_NOTES = null;
+function _fingMidi(s){
+  const m = /^([A-G])([#b]*)(-?\d+)$/.exec(String(s || '')
+    .replace(/\u266f/g, '#').replace(/\u266d/g, 'b').trim());
+  if (!m) return null;
+  const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  const acc = (m[2].match(/#/g) || []).length - (m[2].match(/b/g) || []).length;
+  return 12 * (Number(m[3]) + 1) + PC[m[1]] + acc;
+}
+function _fingPc(s){
+  // Pitch class of a note with or without an octave ('Bb' and 'Bb3' both 10).
+  const bare = String(s || '').replace(/\u266f/g, '#').replace(/\u266d/g, 'b')
+    .replace(/\s+/g, '');
+  const m = _fingMidi(/([A-G][#b]*)$/i.test(bare) && !/\d$/.test(bare) ? bare + '4' : bare);
+  return m === null ? null : ((m % 12) + 12) % 12;
+}
 async function fingeringHasNote(note){
   try {
     if (!_FING_NOTES){
@@ -2055,6 +2070,26 @@ async function fingeringHasNote(note){
                           .replace(/\s+/g, '');
   const want = norm(note);
   return _FING_NOTES.some(n => norm(n) === want);
+}
+// One sentence saying why a note cannot be drawn, or '' when it can. A bare note
+// is never guessed at: the same written name is a different fingering in each
+// octave, so the sentence names the octaves the chart actually has.
+async function fingeringHint(note){
+  if (await fingeringHasNote(note)) return '';
+  const pc = _fingPc(note);
+  const same = (_FING_NOTES || []).filter(n => _fingPc(n) === pc);
+  if (same.length)
+    return `"${note}" - a saxophone fingering depends on the octave, and this chart ` +
+           `draws it as ${same.join(', ')}. Say which one.`;
+  let lo = null, hi = null;
+  (_FING_NOTES || []).forEach(n => {
+    const m = _fingMidi(n);
+    if (m === null) return;
+    if (lo === null || m < _fingMidi(lo)) lo = n;
+    if (hi === null || m > _fingMidi(hi)) hi = n;
+  });
+  return `No fingering chart for "${note}". The saxophone chart covers whole written ` +
+         (lo ? `notes from ${lo} to ${hi}.` : 'notes.');
 }
 
 window.Coach = {
@@ -2397,9 +2432,8 @@ window.Coach = {
         case 'show_fingering': {
           const note = String((args && args.note) || '').trim();
           if (!note) return { ok: false, error: 'no note given' };
-          if (!(await fingeringHasNote(note)))
-            return { ok: false,
-                     error: `No fingering for "${note}" — the saxophone chart covers Bb3 up to F#6.` };
+          const hint = await fingeringHint(note);
+          if (hint) return { ok: false, error: hint };
           if (window.CoachSide && CoachSide.showNote) CoachSide.showNote(note);
           return { ok: true, note: note, shown: true };
         }
@@ -4227,7 +4261,7 @@ window.Grid = Grid;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g,
     c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-  const KEYS = ['C','Db','D','Eb','E','F','F#','Gb','G','Ab','A','Bb','B'];
+  const KEYS = ['C','C#','Db','D','D#','Eb','E','F','F#','Gb','G','G#','Ab','A','A#','Bb','B'];
   const TIMES = [[4,4],[3,4],[2,4],[5,4],[6,4],[7,4],[6,8],[9,8],[12,8],[5,8],[7,8],[2,2],[3,2]];
   const LETTERS = [['A','A'],['B','B'],['C','C'],['D','D'],['i','Intro'],['V','Verse'],['','clear']];
   const FORMATS = [['irealb','irealb:// URL'],['midi','MIDI'],['musicxml','MusicXML'],
@@ -4405,7 +4439,11 @@ window.Grid = Grid;
         '<div class="ed-marks">' + esc(marks.join(' ')) + '</div></div>';
     });
 
-    const keyOpts = KEYS.map(k => '<option value="' + k + '"' + (k === chart.key ? ' selected' : '') + '>' + k + '</option>').join('');
+    // Every key the chart can hold is always offered: a tune read in C# minor or
+    // A# major must not silently show up as C because the list was ordered by
+    // common keys. The chart's own key is appended if it is somehow absent.
+    const keyList = KEYS.indexOf(chart.key) >= 0 ? KEYS : KEYS.concat([chart.key]);
+    const keyOpts = keyList.map(k => '<option value="' + k + '"' + (k === chart.key ? ' selected' : '') + '>' + k + '</option>').join('');
     const timeOpts = TIMES.map(t => {
       const v = timeText(t);
       return '<option value="' + v + '"' + (timeText(chart.time) === v ? ' selected' : '') + '>' + v + '</option>';
