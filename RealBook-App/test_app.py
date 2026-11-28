@@ -122,7 +122,7 @@ check("router hard-pins DeepSeek by exclusion", j.get("excluded_families", 0) >=
 
 r = c.get("/api/coach/tools")
 _names = [t.get("name") for t in r.json().get("tools", [])]
-check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 57,
+check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 58,
       f"{len(_names)} tools")
 check("the coach can enumerate scale ids", "list_scales" in _names)
 check("the coach can brief the page that is open", "brief_page" in _names)
@@ -2032,10 +2032,10 @@ if _fixtures and ireal_probe:
 
 # ------------------------------------------------ the coach drives the editor
 for _tool in ("read_chart_grid", "edit_chord", "set_chart_key", "set_chart_feel",
-              "edit_section", "export_chart"):
+              "edit_section", "export_chart", "judge_take"):
     check(f"the coach can {_tool}", _tool in _names)
 check("the tool list and the page's actions agree in count",
-      len(_names) == 57, f"{len(_names)} tools")
+      len(_names) == 58, f"{len(_names)} tools")
 
 # ------------------------------------------------ remote control (Claude drives the page)
 import threading as _th  # noqa: E402

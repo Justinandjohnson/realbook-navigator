@@ -498,6 +498,57 @@ def _exercise_row(cat, idx):
 
 # ------------------------------------------------------------------------- API
 
+@app.get("/api/map")
+def api_map():
+    """Where every feature lives: one directory for the whole app.
+
+    Kept here rather than in the page so the coach, a script and a person all
+    read the same answer. `where` names the control a person presses; `route`
+    names the endpoint behind it when there is one.
+    """
+    return {"app": "RealBook Navigator", "version": "0.8.0", "sections": [
+        {"name": "Find a tune", "items": [
+            {"name": "Search the books", "where": "the search box at the top of the page (#q), or press /",
+             "route": "/api/search"},
+            {"name": "Change instrument (C, Bb, Eb, F, Bass clef)",
+             "where": "the instrument pills under the search box", "route": "/api/index"}]},
+        {"name": "Read the page", "items": [
+            {"name": "Open a chart", "where": "click a search result"},
+            {"name": "Chord grid", "where": "the ▦ button in the chart header - opens on the right",
+             "route": "/api/grid/{book}/{page}"},
+            {"name": "Reference panel (fingering, scale, coach notes)",
+             "where": "the 🎼 button in the chart header", "route": "/api/changes/{book}/{page}"},
+            {"name": "Highlight bars, add notes", "where": "drag on the scanned page"}]},
+        {"name": "Practise", "items": [
+            {"name": "Play the tune / the band", "where": "the transport under the chart"},
+            {"name": "Loop a region", "where": "the loop control beside the transport"},
+            {"name": "Metronome and tuner", "where": "the ⏱ and 🎯 buttons in the header"},
+            {"name": "Drills and lessons", "where": "the 🥁 button, or ask the coach"},
+            {"name": "Scale drill for the tune's key", "where": "the 🎼 reference panel"}]},
+        {"name": "Record and hear it back", "items": [
+            {"name": "Record your solo", "where": "the 🎤 button in the chart header",
+             "route": "/api/solo/start"},
+            {"name": "Hear the take, judged", "where": 'in Your solo, press "Hear this take and judge it"',
+             "route": "/api/audition/judge"}]},
+        {"name": "Work with audio", "items": [
+            {"name": "Separate the instruments", "where": "the 🎚 button", "route": "/api/isolate/start"},
+            {"name": "Recognise the changes from a recording", "where": "the 🎧 button",
+             "route": "/api/listen/start"},
+            {"name": "Send a recognised take to the editor", "where": 'Open in the editor, in the listen pane'}]},
+        {"name": "Edit and export", "items": [
+            {"name": "Edit the chart", "where": "the ✎ button in the chart header",
+             "route": "/api/chart/edit"},
+            {"name": "Export one player's part (MIDI)", "where": "Editor -> Your part -> Export my part",
+             "route": "/api/chart/export/midi"},
+            {"name": "Export iReal Pro, MusicXML, setlist, PDF, band audio",
+             "where": "Editor -> Export", "route": "/api/chart/export/{fmt}"}]},
+        {"name": "Ask the coach", "items": [
+            {"name": "Talk (push to talk)", "where": "the Hold to talk dock at the bottom"},
+            {"name": "Judge a recorded take by voice", "where": 'ask "how did that take sound?"',
+             "route": "/api/audition/judge"}]},
+    ]}
+
+
 @app.get("/api/index")
 def api_index(inst: str = ""):
     inst = _resolve_inst(inst)
@@ -2808,6 +2859,59 @@ def api_solo_result(job_id: str):
     }
 
 
+def _newest_take(take_id=None):
+    """The most recent finished take, or the one whose id was given."""
+    if take_id:
+        rec = _solo_get(str(take_id))
+        if rec.get("state") != "done":
+            raise HTTPException(404, "that take is not finished")
+        return rec
+    best = None
+    for p in _SOLO.glob("*.json"):
+        try:
+            rec = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if rec.get("state") != "done":
+            continue
+        if best is None or int(rec.get("created") or 0) > int(best.get("created") or 0):
+            best = rec
+    if best is None:
+        raise HTTPException(404, "there is no recorded take yet - record one, then ask again")
+    return best
+
+
+@app.post("/api/audition/judge")
+def api_audition_judge(payload: dict):
+    """Hear the last take (or the one named) and judge it.
+
+    The recording itself goes to an audio model together with the chart, so the
+    answer is about how it SOUNDED, not only which notes a transcriber guessed.
+    The verdict is stored on the take, so `last_take` and the Solo pane both see it.
+    """
+    from audition import AuditionError, judge
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "the judge request was not an object")
+    rec = _newest_take(payload.get("id"))
+    wav = _solo_audio_path(rec["id"])
+    if not wav.exists():
+        raise HTTPException(404, "the recording for that take is not on disk")
+    meta = {"tune": rec.get("tune"), "key": rec.get("written_key"),
+            "tempo": rec.get("tempo"), "beats": rec.get("beats"),
+            "instrument": rec.get("instrument")}
+    chords = rec.get("chords")
+    if isinstance(chords, list):
+        meta["chords"] = [c.get("chord") if isinstance(c, dict) else c for c in chords][:64]
+    try:
+        got = judge(wav.read_bytes(), meta, rec.get("notes") or [])
+    except AuditionError as e:
+        raise HTTPException(503, str(e))
+    rec["audition"] = got
+    rec["audition_at"] = int(time.time())
+    _solo_save(rec)
+    return {"ok": True, "id": rec["id"], "tune": rec.get("tune"), **got}
+
+
 @app.get("/api/solo/chart/{job_id}")
 def api_solo_chart(job_id: str):
     """The solo's MusicXML, for OpenSheetMusicDisplay to render."""
@@ -5111,6 +5215,15 @@ COACH_TOOLS += [
         "description": "The notes of the most recent recorded take (a drill try or 'Your solo'): bar, beat "
                        "and written note name for each.",
         "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "judge_take",
+        "description": "LISTEN to the most recent recorded take and judge it: time, tone, phrasing, and "
+                       "how the line sits on the changes. Use this whenever the player asks how a take "
+                       "sounded, whether it was good, or what to fix. It hears the recording itself, not "
+                       "just the notes.",
+        "parameters": {"type": "object", "properties": {
+            "id": {"type": "string",
+                   "description": "A take id to judge instead of the most recent one. Leave empty for the last take."}}}}},
 ]
 
 COACH_INSTRUCTIONS = """\
@@ -5127,11 +5240,12 @@ LANGUAGE — THIS IS ABSOLUTE
 
 WHAT YOU CAN AND CANNOT HEAR
 - You only hear the player while they hold the talk button. Every other moment
-  the microphone is closed, so you never hear them play the horn.
-- Therefore you cannot judge their playing. If they ask "how did that sound?",
-  "was that right?", or "did you hear that?", say plainly that you cannot hear
-  them play, then ask them to hold the button and tell you what happened, or to
-  name the bar or note they are stuck on.
+  the microphone is closed, so you never hear them play the horn live.
+- But you CAN hear a RECORDED take: call `judge_take` and the recording itself is
+  played to an audio model, which reports how it sounded - time, tone, phrasing,
+  and where the line sat on the changes. Use it whenever the player asks "how did
+  that sound?", "was that any good?", or "what should I fix?". Report what the ear
+  heard, never what you assume; if the verdict says confidence is low, say so.
 - If what reaches you is nonsense syllables, a lone note name, or the sound of
   an instrument, do not answer it as speech. Stay quiet.
 
