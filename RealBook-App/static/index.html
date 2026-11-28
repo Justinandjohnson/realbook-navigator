@@ -436,6 +436,11 @@ input[type=search]::placeholder{color:var(--dim)}
    printed bars in the image's own coordinates, which means it follows every
    zoom without any maths of its own. */
 .chartwrap{position:relative; display:inline-block; max-width:100%; line-height:0}
+/* A zoomed page is wider than the pane, so the body stops centring it: a flex
+   child that overflows a centred scroll box has its right edge clipped where no
+   scrollbar reaches it. Left-aligned, the whole page is reachable by scrolling. */
+.sheet .body.zoomed{align-items:flex-start; justify-content:flex-start}
+.sheet .body.zoomed .chartwrap{max-width:none}
 .syncbox{
   position:absolute; display:none; z-index:3; pointer-events:none; border-radius:5px;
   background:rgba(240,184,102,.20);
@@ -3673,6 +3678,15 @@ window.Coach = {
 
   function apply(){
     if (!img.naturalWidth) return;
+    // Fitted means CSS fits it: no pixel width is written at all, so the page can
+    // never inherit a size from the page before it and overflow its own pane.
+    if (z <= 1.001){
+      img.style.width = ''; img.style.maxWidth = ''; img.style.maxHeight = ''; img.style.height = '';
+      body.classList.remove('zoomed');
+      if (zin)  zin.disabled  = false;
+      if (zout) zout.disabled = true;
+      return;
+    }
     const availW = Math.max(120, body.clientWidth  - 20);
     const availH = Math.max(120, body.clientHeight - 96);
     const s = Math.min(availW / img.naturalWidth, availH / img.naturalHeight) * z;
@@ -3680,10 +3694,20 @@ window.Coach = {
     img.style.maxHeight = 'none';
     img.style.height    = 'auto';
     img.style.width     = Math.round(img.naturalWidth * s) + 'px';
+    // A zoomed page is wider than the pane. Centring a child that overflows a
+    // scroll box clips its right edge where no scroll can reach it, so the body
+    // starts its content at the left whenever the page is larger than the fit,
+    // and the whole width is reachable by scrolling.
+    body.classList.toggle('zoomed', z > 1.001);
     if (zin)  zin.disabled  = z >= MAX;
     if (zout) zout.disabled = z <= 1;
   }
-  function reset(){ z = 1; apply(); }
+  function reset(){
+    z = 1;
+    img.style.width = ''; img.style.maxWidth = ''; img.style.maxHeight = '';
+    body.classList.remove('zoomed');
+    apply();
+  }
   function bump(f){ z = Math.min(MAX, Math.max(1, z * f)); apply(); }
 
   if (zin)  zin.addEventListener('click',  function(){ bump(1.25); });
@@ -7599,6 +7623,7 @@ const FirstRun = (() => {
     panel.innerHTML = '<p class="cap" id="dr-where"></p><h3 id="dr-title"></h3><p id="dr-explain"></p>' +
       '<div class="ex" id="dr-ex"></div><div class="row"><button id="dr-hear">▶ Hear it</button>' +
       '<button class="go" id="dr-go">Start</button><button id="dr-skip">Skip</button><button id="dr-stop">Stop</button></div>' +
+      '<label class="cap" style="display:flex;align-items:center;gap:7px;margin:0 0 4px"><input type="checkbox" id="dr-auto"> Start recording by itself</label>' +
       '<div class="st" id="dr-st"></div><p class="cap" id="dr-live"></p><p class="cap" id="dr-affirm" role="status"></p>' +
       '<ul id="dr-checks"></ul><div id="dr-ear"></div>' +
       '<div id="dr-recording"></div><div class="tk" id="dr-take" style="display:none"></div>';
@@ -7611,6 +7636,11 @@ const FirstRun = (() => {
       if (S.waiting) { const w = S.waiting; S.waiting = null; w(); }
     };
     panel.querySelector('#dr-stop').onclick = () => stop();
+    const auto = panel.querySelector('#dr-auto');
+    if (auto){
+      auto.checked = autoStart();
+      auto.onchange = () => localStorage.setItem('rb.drill.auto', auto.checked ? 'on' : 'off');
+    }
     return panel;
   }
   function show(o){
@@ -7619,6 +7649,11 @@ const FirstRun = (() => {
     if (o.checks){ panel.querySelector('#dr-checks').innerHTML = o.checks.map(c =>
       '<li class="' + (c.ok ? 'ok' : 'no') + '">' + esc(c.label) + ' <span class="cap">(' + esc(c.got) + ')</span></li>').join(''); }
   }
+  // A player with a horn in both hands should not have to press Start. Recording
+  // begins by itself after a short cue; the button still works for anyone who
+  // wants it, and the panel's switch turns the automatic start off for good.
+  function autoStart(){ return localStorage.getItem('rb.drill.auto') !== 'off'; }
+
   function waitClick(label){
     ensurePanel();
     const b = panel.querySelector('#dr-go');
@@ -7684,8 +7719,16 @@ const FirstRun = (() => {
       await waitClick('Next');
       return { step: d.title, type: 'explain', done: !S.skip };
     }
-    show({ status: d.bars + ' bars at ' + d.tempo + ' bpm. Press Start when the horn is up.' });
-    await waitClick('Start');
+    if (autoStart()){
+      show({ status: 'Ready - ' + d.bars + ' bars at ' + d.tempo + ' bpm. Recording starts in a moment.' });
+      await sleep(1500);
+      if (S.stop || S.skip)
+        return { step: d.title, type: 'drill', passed: false, tries: 0, streak: 0,
+                 needed: d.pass_streak, skipped: !!S.skip, last: null };
+    } else {
+      show({ status: d.bars + ' bars at ' + d.tempo + ' bpm. Press Start when the horn is up.' });
+      await waitClick('Start');
+    }
     while (!S.stop && !S.skip && S.attempt < d.max_tries && S.streak < d.pass_streak){
       S.attempt++;
       S.take = null;
