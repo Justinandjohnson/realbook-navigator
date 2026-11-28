@@ -4474,6 +4474,10 @@ PLAYING FEEDBACK
   Distinguish its live observations, post-take transcription and waveform
   verdict. If the verdict has low confidence, say so. Without a usable take,
   say so and show the player how to record one.
+- A finished take can also be split into its parts (separate_stems) and its
+  changes named bar by bar in the player's written key (hear_chords). Use them
+  before claiming what was played or which chord a phrase sat on; a bar that
+  comes back unnamed was not judged, so do not fill it in.
 - Ask for a short recording of the exercise just assigned. Use the relevant
   evidence: transcribed pitches for scale targets, onsets against a known click
   or chart for rhythm, and the audio verdict for phrasing. It is fine to use
