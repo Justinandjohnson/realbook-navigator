@@ -13,13 +13,15 @@ import json
 import mimetypes
 import os
 import re
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 BASE = os.environ.get("REALBOOK_URL", "http://127.0.0.1:8900").rstrip("/")
-VERSION = "0.8.0"
+VERSION = "0.10.0"
 AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".aac",
              ".mp4", ".mov", ".m4v", ".webm"}
 MAX_UPLOAD = 200 * 1024 * 1024
@@ -109,6 +111,100 @@ def _first_match(title, instrument):
     return res[0], res
 
 
+# ------------------------------------------------- start the app, open its window
+LAUNCH_LABEL = os.environ.get("REALBOOK_LAUNCHD", "com.jjohnson.realbook")
+_NO_WINDOW = ("isn't open in a window", "didn't answer", "can't reach")
+_FOCUS = """tell application "Google Chrome"
+  set found to false
+  repeat with w in windows
+    set i to 0
+    repeat with t in tabs of w
+      set i to i + 1
+      if URL of t starts with "%(base)s" then
+        set active tab index of w to i
+        set index of w to 1
+        if %(reload)s then tell t to reload
+        set found to true
+        exit repeat
+      end if
+    end repeat
+    if found then exit repeat
+  end repeat
+  if %(open)s and not found then open location "%(base)s/"
+  activate
+end tell"""
+
+
+def _reachable():
+    try:
+        _get("/api/index", timeout=3)
+        return True
+    except AppError:
+        return False
+
+
+def _start_app(wait=45):
+    """Start RealBook (its LaunchAgent) if it isn't answering; wait until it is."""
+    if _reachable():
+        return False
+    try:
+        subprocess.run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{LAUNCH_LABEL}"],
+                       capture_output=True, timeout=20)
+    except Exception:
+        pass
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        if _reachable():
+            return True
+        time.sleep(1)
+    raise AppError(f"RealBook Navigator didn't start (launchd label {LAUNCH_LABEL}); "
+                   f"check ~/Library/LaunchAgents/{LAUNCH_LABEL}.plist")
+
+
+def _browser(reload, open_new=True):
+    try:
+        r = subprocess.run(["osascript", "-e", _FOCUS % {"base": BASE, "reload": "true" if reload else "false", "open": "true" if open_new else "false"}],
+                           capture_output=True, timeout=20)
+        if r.returncode == 0:
+            return
+    except Exception:
+        pass
+    if open_new:
+        subprocess.run(["open", BASE + "/"], capture_output=True, timeout=20)
+
+
+def _wait_ready(wait):
+    t0 = time.time()
+    rs = _remote_status()
+    while not rs.get("ready") and time.time() - t0 < wait:
+        time.sleep(1)
+        rs = _remote_status()
+    return rs
+
+
+def _open_window(wait=25):
+    """Make sure the app runs AND a window is open and connected: start it, then
+    bring its Chrome tab to the front (or open one), reloading a stale tab."""
+    started = _start_app()
+    rs = _remote_status()
+    if rs.get("ready") and not started:
+        _browser(reload=False, open_new=False)
+        return {**rs, "started": False}
+    _browser(reload=started)
+    rs = _wait_ready(wait // 2)
+    if not rs.get("ready"):
+        _browser(reload=True)
+        rs = _wait_ready(wait)
+    if not rs.get("ready"):
+        raise AppError(f"opened {BASE} in the browser but the page never connected; "
+                       "check the tab for an error, then try again")
+    return {**rs, "started": started}
+
+
+def t_open(_):
+    return _open_window()
+
+
 # ---------------------------------------------------------------- tools
 
 def _remote_status():
@@ -119,6 +215,11 @@ def _remote_status():
 
 
 def t_status(_):
+    opened = None
+    try:
+        opened = _open_window()
+    except AppError as e:
+        opened = {"error": str(e)}
     idx = _get("/api/index")
     out = {"app": BASE, "running": True, "instrument": idx.get("instrument"),
            "tunes_indexed": idx.get("total"), "books": idx.get("books"),
@@ -258,9 +359,14 @@ def t_do(a):
     args = a.get("args") or {}
     if not isinstance(args, dict):
         raise AppError("args must be an object")
-    res = _post_json("/api/remote/command", {"tool": tool, "args": args,
-                                             "timeout": a.get("timeout") or 20})
-    return res
+    body = {"tool": tool, "args": args, "timeout": a.get("timeout") or 20}
+    try:
+        return _post_json("/api/remote/command", body)
+    except AppError as e:
+        if not any(m in str(e) for m in _NO_WINDOW):
+            raise
+    _open_window()
+    return _post_json("/api/remote/command", body)
 
 
 def t_do_many(a):
@@ -307,7 +413,8 @@ INT = {"type": "integer"}
 INST = {"type": "string", "enum": INSTRUMENTS, "description": "Book edition / written pitch. Alto sax = Eb (default)."}
 
 TOOLS = [
-    ("realbook_status", "Check RealBook Navigator is running on this Mac and what it holds (books, chord reads, the app's own coach tools).", S(), t_status),
+    ("realbook_open", "Start RealBook Navigator if it isn't running and bring its window to the front in Chrome (opening or reloading the tab as needed), then wait until Claude can drive it. realbook_do and realbook_status do this on their own when the window is missing.", S(), t_open),
+    ("realbook_status", "Start RealBook Navigator and open its window if needed, then report what it holds (books, chord reads, the app's own coach tools).", S(), t_status),
     ("realbook_find_tune", "Find a tune in the Real Books (RB1-2, New Real Book 1-3). Returns book, printed page, pdf_page and tune_key.",
      {**S(title=STR, instrument=INST, limit=INT), "required": ["title"]}, t_find),
     ("realbook_changes", "A tune's chord changes as machine-read from the user's own Real Book page, in the written pitch of an instrument (alto = Eb), with the key worked out from the chords. Give a title, or book + page (pdf_page).",

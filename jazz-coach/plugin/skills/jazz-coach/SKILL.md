@@ -104,3 +104,7 @@ Answer from these files: `coaching_report.md`, `listening_notes.md` (raw per-pas
 - A corpus match means the line shares an interval shape with that solo: "exact" or "1 note different", and "common vocabulary" or "rare". It does not mean the player copied it.
 - Tone advice is directional, because the models hear downsampled audio. Gear changes should be tested cheaply (reeds first) before buying.
 - To dig into one moment in more depth, cut that section with ffmpeg and run the script on just that piece.
+
+## After a report: one visual, then a drill
+
+Don't paste the report text into chat. Summarise it as ONE visual: a timeline of the clip with 6 pins, the 3 keepers (cool colour, ✓) and the 3 fixes (warm colour, !), each pin labelled with its timestamp and 2–4 words ("0:54 patient opening", "1:17 high B♭ flat"). Under it, at most 4 lines of chat. Then offer a drill on the top fix, run in RealBook (run_drill or run_lesson), and send the full report file only if he asks.
