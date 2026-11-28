@@ -1,6 +1,6 @@
 {
   "name": "jazz-coach",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Jazz sax coach + teacher. Paste a clip for a frank, timestamped coaching report judged against your Real Book's real changes; get daily 30-minute lessons (planned by Claude Duet, tracked in Google Drive) that your RealBook Navigator app runs by itself - notation you can hear, count-in, record, auto-grade every try, repeat until you pass.",
   "author": {
     "name": "Justin"
