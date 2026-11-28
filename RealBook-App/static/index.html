@@ -7050,6 +7050,24 @@ const FirstRun = (() => {
 
   // ---- capture: exactly N bars, mic opened before the count so nothing is lost
   async function capture(d){
+    // The tuner listens ALONGSIDE the recorder, so the player can SEE the pitch
+    // of every note while playing - not only afterwards, from the transcription.
+    const live = ensurePanel().querySelector('#dr-live');
+    let tunerOn = false;
+    if (window.Tuner && !window.Tuner.running){
+      tunerOn = await window.Tuner.start({
+        a4: 440,
+        spelling: 'flat',
+        onPitch: p => {
+          if (!live) return;
+          if (!p){ live.textContent = 'Listening for a note…'; return; }
+          live.textContent = p.name + ' · ' + p.hz.toFixed(1) + ' Hz · ' +
+            (Math.abs(p.cents) <= 5 ? 'in tune'
+              : (p.cents > 0 ? 'sharp ' : 'flat ') + Math.abs(p.cents) + '¢');
+        },
+        onState: s => { if (live) live.textContent = s; },
+      });
+    }
     const stream = await navigator.mediaDevices.getUserMedia({ audio: {
       echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     const mime = (window.MediaRecorder && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) ? 'audio/webm;codecs=opus' : '';
@@ -7079,6 +7097,8 @@ const FirstRun = (() => {
       if (useClick) Metro.setOn(false);
       await stopped;
       stream.getTracks().forEach(t => t.stop());
+      if (tunerOn && window.Tuner && window.Tuner.running) window.Tuner.stop();
+      if (live) live.textContent = '';
     }
     return new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
   }
@@ -7116,14 +7136,23 @@ const FirstRun = (() => {
       '#drill .st{margin:8px 0;font:500 14px var(--font-round);color:var(--amber)}#drill ul{list-style:none;padding:0;margin:6px 0}' +
       '#drill li{margin:3px 0}#drill li.ok::before{content:"✓ ";color:var(--green)}#drill li.no::before{content:"✗ ";color:var(--red)}' +
       '#drill .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}#drill button{font:500 13px var(--font-round);padding:7px 12px;border-radius:12px;' +
-      'border:1px solid var(--glass-line);background:rgba(255,255,255,.08);color:var(--tx);cursor:pointer}#drill button.go{background:var(--amber);color:#2a1d08;border:0}';
+      'border:1px solid var(--glass-line);background:rgba(255,255,255,.08);color:var(--tx);cursor:pointer}#drill button.go{background:var(--amber);color:#2a1d08;border:0}' +
+      ' #drill #dr-live{margin:4px 0 0;min-height:1.15em;font:600 13.5px var(--font-round);color:var(--tx)}' +
+      '#drill #dr-ear{margin-top:10px}#drill .earcard{padding:10px 12px;border-radius:14px;' +
+      'background:rgba(255,255,255,.06);border:1px solid var(--glass-line)}' +
+      '#drill .earcard.ok{border-color:rgba(111,208,140,.55)}#drill .earcard.no{border-color:rgba(240,120,120,.45)}' +
+      '#drill .earcard p{margin:4px 0;font-size:13px;line-height:1.45}' +
+      '#drill .er-head{margin:0 0 4px;font:600 14px var(--font-round)}' +
+      '#drill .er-go{margin:8px 0 0!important;font:600 13.5px var(--font-round);color:var(--amber)}';
     document.head.appendChild(st);
     panel = document.createElement('section');
     panel.id = 'drill';
     panel.innerHTML = '<p class="cap" id="dr-where"></p><h3 id="dr-title"></h3><p id="dr-explain"></p>' +
       '<div class="ex" id="dr-ex"></div><div class="row"><button id="dr-hear">▶ Hear it</button>' +
       '<button class="go" id="dr-go">Start</button><button id="dr-skip">Skip</button><button id="dr-stop">Stop</button></div>' +
-      '<div class="st" id="dr-st"></div><ul id="dr-checks"></ul><div class="tk" id="dr-take" style="display:none"></div>';
+      '<div class="st" id="dr-st"></div><p class="cap" id="dr-live"></p>' +
+      '<ul id="dr-checks"></ul><div id="dr-ear"></div>' +
+      '<div class="tk" id="dr-take" style="display:none"></div>';
     document.body.appendChild(panel);
     panel.querySelector('#dr-hear').onclick = () => { const d = S.steps[S.i]; if (d) hear(d.example, d.tempo); };
     panel.querySelector('#dr-go').onclick = () => { if (S.waiting) { const w = S.waiting; S.waiting = null; w(); } };
@@ -7144,6 +7173,43 @@ const FirstRun = (() => {
     return new Promise(r => { S.waiting = () => { b.style.display = 'none'; r(); }; });
   }
 
+  // ---- the teacher card: the grade, the ear's verdict, and the plain answer to
+  // "do it again or move on". One take, one card, the way a teacher answers.
+  function showEarCard(box, g, ear, d, streak, earErr){
+    if (!box) return;
+    const passed = !!(g && g.passed);
+    const stepPassed = passed && streak >= (d.pass_streak || 1);
+    let html = '<div class="earcard ' + (passed ? 'ok' : 'no') + '">' +
+      '<div class="er-head">' + (passed ? '✓ That one counted' : '✗ Not yet') +
+      (stepPassed ? '<span class="cap"> · ' + streak + ' of ' + (d.pass_streak || 1) + ' — step passed</span>' : '') +
+      '</div>';
+    if (ear){
+      const h = ear.heard || {}, v = ear.verdict || {};
+      if (h.notes != null){
+        html += '<p class="cap">Heard ' + esc(String(h.notes)) + ' notes' +
+          (h.range ? ' · ' + esc(String(h.range)) : '') +
+          (h.tempo ? ' · ' + esc(String(h.tempo)) : '') + '</p>';
+      }
+      if (v.summary) html += '<p>' + esc(String(v.summary)) + '</p>';
+      if (v.fix) html += '<p><b>Work on:</b> ' + esc(String(v.fix)) + '</p>';
+      if (v.bars) html += '<p class="cap">Bars to look at: ' + esc(String(v.bars)) + '</p>';
+      if (v.confidence) html += '<p class="cap">Confidence: ' + esc(String(v.confidence)) +
+        ' · judged by listening to the recording</p>';
+    } else if (earErr){
+      // Say WHY the ear stayed quiet. A silent "it did not judge" hides the one
+      // fact the player can act on (a service blip, a take with no sound).
+      html += '<p class="cap">The ear could not judge this take: ' + esc(String(earErr)) +
+        '. This card rests on the notes alone, which still count.</p>';
+    } else {
+      html += '<p class="cap">The ear did not judge this take, so this card rests on the notes alone.</p>';
+    }
+    html += '<p class="er-go">' +
+      (stepPassed ? 'Move on to the next step.'
+        : passed ? 'One more like that, holding the time.'
+        : 'Do it again — ' + (d.rest || 0) + ' s.') + '</p></div>';
+    box.innerHTML = html;
+  }
+
   async function runStep(d){
     S.attempt = 0; S.streak = 0; S.skip = false; S.last = null;
     ensurePanel();
@@ -7151,6 +7217,7 @@ const FirstRun = (() => {
     panel.querySelector('#dr-title').textContent = d.title;
     panel.querySelector('#dr-explain').textContent = d.explain || d.text || '';
     panel.querySelector('#dr-checks').innerHTML = '';
+    panel.querySelector('#dr-ear').innerHTML = '';
     const tk = panel.querySelector('#dr-take'); tk.style.display = 'none'; tk.innerHTML = '';
     const ex = panel.querySelector('#dr-ex');
     ex.style.display = d.example.length ? '' : 'none';
@@ -7166,7 +7233,7 @@ const FirstRun = (() => {
     await waitClick('Start');
     while (!S.stop && !S.skip && S.attempt < d.max_tries && S.streak < d.pass_streak){
       S.attempt++;
-      let g;
+      let g, ear = null, earErr = '';
       try {
         const blob = await capture(d);
         if (S.stop) break;
@@ -7176,6 +7243,28 @@ const FirstRun = (() => {
         g = grade(d, take);
         tk.style.display = '';
         drawXml(tk, await (await fetch(take.chart_url)).text());
+        // The ear hears the take itself, on every try, so one attempt ends with
+        // both the transcript grade and a teacher's sentence about the sound.
+        const earBox = panel.querySelector('#dr-ear');
+        if (earBox) earBox.innerHTML = '<p class="cap">The ear is listening to the recording…</p>';
+        try {
+          const er = await fetch('/api/audition/judge', { method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: take.id || take.job_id || '' }) });
+          const ed = await er.json().catch(() => ({}));
+          if (er.ok && ed && ed.ok) { ear = ed; }
+          else {
+            earErr = (ed && (ed.detail || ed.error)) || ('HTTP ' + er.status);
+            if (earBox) {
+              earBox.innerHTML = '<p class="cap">The ear could not judge this take: ' +
+                esc(earErr) + '. The notation above still stands.</p>';
+            }
+          }
+        } catch (e3){
+          earErr = String((e3 && e3.message) || e3);
+          if (earBox) earBox.innerHTML = '<p class="cap">The ear could not judge this take: ' +
+            esc(earErr) + '. The notation above still stands.</p>';
+        }
       } catch (e){
         show({ status: 'That try could not be heard: ' + ((e && e.message) || e) + '.' });
         g = null;
@@ -7183,9 +7272,11 @@ const FirstRun = (() => {
       }
       if (g){
         S.streak = g.passed ? S.streak + 1 : 0;
-        S.last = { attempt: S.attempt, passed: g.passed, checks: g.checks, notes: g.count };
+        S.last = { attempt: S.attempt, passed: g.passed, checks: g.checks,
+                   notes: g.count, ear: ear };
         show({ checks: g.checks, status: (g.passed ? 'Yes! ' : 'Not yet. ') + S.streak + ' of ' + d.pass_streak + ' in a row' +
           (S.streak >= d.pass_streak ? ' - passed.' : S.attempt < d.max_tries ? ' - again in ' + d.rest + ' s.' : '.') });
+        showEarCard(panel.querySelector('#dr-ear'), g, ear, d, S.streak, earErr);
       }
       if (S.streak >= d.pass_streak || S.attempt >= d.max_tries || S.stop || S.skip) break;
       await sleep(d.rest * 1000);
