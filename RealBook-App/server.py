@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.6"
+APP_VERSION = "0.10.7"
 
 
 def _app_data():
@@ -5038,6 +5038,42 @@ def _realtime_tools(surface="voice", available=None):
     return _tool_catalog.as_realtime(surface, available)
 
 
+def _learner_brief():
+    """Who is being taught, and where they stopped, for the live session.
+
+    The coach cannot read the browser's learner store, so without this it told a
+    player who HAD a saved checkpoint "there's no previous lesson to resume, what
+    would you like to focus on" - a dead end the player cannot get past. This
+    states the instrument and the checkpoint, and says to resume rather than
+    re-ask. It is read per session, so it follows whatever the Coach tab saved.
+    """
+    try:
+        state = LEARNER.read()
+    except Exception:
+        return ""
+    instrument = LEARNER_INSTRUMENTS.get(state.get("active_instrument") or "")
+    checkpoint = state.get("checkpoint") or {}
+    level = checkpoint.get("level")
+    step = (checkpoint.get("next_step") or "").strip()
+    if not instrument and not (level and step):
+        return ""
+    lines = ["", "THE PLAYER - THIS IS WHO YOU ARE TEACHING"]
+    if instrument:
+        label, edition, _clef, offset = instrument
+        lines.append("- Instrument: %s. Reads the %s book, sounding %+d semitones "
+                     "from written pitch." % (label, edition, offset))
+    if level and step:
+        lines.append('- Saved checkpoint: curriculum level %s; next practice step: "%s".'
+                     % (level, step[:300]))
+        lines.append("- Continue from that step. While a checkpoint exists, never ask "
+                     "what they want to focus on - resume it, and save an updated "
+                     "checkpoint when they finish a step.")
+    elif instrument:
+        lines.append("- No checkpoint saved yet: choose the first step of level 1 for "
+                     "them rather than asking what to work on.")
+    return "\n".join(lines)
+
+
 @app.post("/api/realtime/session")
 def api_realtime_session():
     """Mint a short-lived ephemeral Realtime credential.
@@ -5056,7 +5092,7 @@ def api_realtime_session():
         "session": {
             "type": "realtime",
             "model": model,
-            "instructions": COACH_INSTRUCTIONS,
+            "instructions": COACH_INSTRUCTIONS + _learner_brief(),
             "tools": _realtime_tools(),
             "tool_choice": "auto",
             "audio": {

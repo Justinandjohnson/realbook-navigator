@@ -1772,8 +1772,8 @@ function learnerHubView(){
         <label>Next practice step<input name="next_step" required maxlength="500" value="${esc(checkpoint && checkpoint.next_step)}"></label>
         <div class="ctas">
           <button class="cta amber" type="button" id="learner-lesson" ${learnerBusy ? 'disabled' : ''}>${checkpoint ? 'Resume lesson' : 'Start lesson'}</button>
-          <button class="cta" type="submit" ${learnerBusy ? 'disabled' : ''}>Save checkpoint</button>
         </div>
+        <p class="learner-saved" id="learner-saved">Saved automatically \u2014 change the level or the step and it keeps up.</p>
         ${edition && !edition.available ? `<p>${esc(edition.label)} charts are unavailable in your library.</p>` : ''}
       </form>` : ''}
     <p role="status" id="learner-status">${esc(learnerStatus)}</p>
@@ -1814,23 +1814,42 @@ function wireLearnerHub(el){
   const picker = el.querySelector('#learner-instrument');
   picker?.addEventListener('change', () => update({ instrument: picker.value }, '', true));
   const form = el.querySelector('#learner-checkpoint');
+  // The checkpoint saves itself. A player should never have to press a button to
+  // be remembered, and a lesson must always have a place to resume from, so the
+  // level and the step both write through the moment they change.
+  const levelSelect = form && form.elements.level;
+  const stepInput = form && form.elements.next_step;
+  const chosenLevel = () => coachLevels().find(level => level.n === (Number(levelSelect && levelSelect.value) || 0)) || null;
+  const firstStep = level => 'Level ' + level.n + ' \u00b7 ' + level.name + ' \u2014 the first step';
+  const saveNow = async message => {
+    const level = chosenLevel();
+    if (!level) return false;
+    const typed = stepInput && stepInput.value.trim();
+    const step = typed || firstStep(level);
+    if (stepInput && !typed) stepInput.value = step;
+    await update({ instrument: picker.value, level: level.n, next_step: step }, message || 'Saved.');
+    return true;
+  };
+  levelSelect?.addEventListener('change', () => {
+    const level = chosenLevel();
+    if (level && stepInput) stepInput.value = firstStep(level);
+    saveNow(level ? 'Saved: level ' + level.n + '.' : '');
+  });
+  stepInput?.addEventListener('change', () => saveNow('Saved.'));
   form?.addEventListener('submit', event => {
     event.preventDefault();
-    const nextStep = form.elements.next_step.value.trim();
-    if (!nextStep) {
-      showLearnerStatus('Enter the next practice step.');
-      return;
-    }
-    update({ instrument: picker.value, level: Number(form.elements.level.value), next_step: nextStep }, 'Checkpoint saved.');
+    saveNow('Saved.');
   });
   el.querySelector('#learner-lesson')?.addEventListener('click', async event => {
     const button = event.currentTarget;
     button.disabled = true;
-    showLearnerStatus('Opening the coach…');
     try {
+      showLearnerStatus('Saving your place\u2026');
+      await saveNow('Saved.');
       const learner = currentLearner();
       await useLearnerEdition(learner.instrument);
-      await window.CoachVoice.requestLesson(learner, Number(form.elements.level.value) || null);
+      showLearnerStatus('Opening the coach\u2026');
+      await window.CoachVoice.requestLesson(learner, learner.checkpoint && learner.checkpoint.level);
     } catch (error) {
       showLearnerStatus((error.message || 'The coach is unavailable.') + ' Your learning path and practice shelf are available below.');
     } finally {
@@ -3376,6 +3395,25 @@ window.Coach = {
     speaking = true;
   }
 
+  // Barge-in. Talking to the coach while the coach is talking has to work, so a
+  // tap cancels the reply in flight and opens the microphone at once. Server VAD
+  // also cancels (interrupt_response: true); this covers the tap that lands
+  // before the detector fires, and the text path (a coach action) which never
+  // goes through the microphone at all.
+  function interrupt(){
+    if (!speaking) return;
+    if (session && session.channel.readyState === 'open'){
+      try { send(session, { type: 'response.cancel' }); } catch (error) {}
+      try { send(session, { type: 'output_audio_buffer.clear' }); } catch (error) {}
+    }
+    try {
+      if (session && session.audio){ session.audio.pause(); session.audio.currentTime = 0; }
+    } catch (error) {}
+    speaking = false;
+    sayAccum = '';
+    resetLabel();
+  }
+
   function runTool(active, item){
     if (!item.call_id || !item.name || active.calls.has(item.call_id)) return;
     active.calls.add(item.call_id);
@@ -3465,7 +3503,9 @@ window.Coach = {
   async function decideSpoken(active, transcript){
     if (active !== session) return;
     if (!transcript || !transcript.trim()) return;
-    if (speaking) return;                       // do not answer over ourselves
+    // A transcript arriving mid-reply IS the player interrupting: the gate below
+    // decides whether it was addressed to the coach, so nothing is dropped for
+    // being spoken over our own voice.
     try {
       const response = await fetch('/api/coach/turn', {
         method: 'POST',
@@ -3501,7 +3541,8 @@ window.Coach = {
   }
 
   async function press(){
-    if (!ready || hold || pending || speaking || openingText) return;
+    if (!ready || hold || pending || openingText) return;
+    interrupt();                                 // you may talk over the coach
     if (window.Drill?.isCapturing()){
       say('The drill is recording. Talk to the coach during a break.');
       return;
@@ -3551,12 +3592,13 @@ window.Coach = {
   async function requestText(text, isLesson){
     if (!ready) throw new Error('The voice coach is unavailable.');
     if (window.Drill?.isCapturing()) throw new Error('The drill is recording. Talk to the coach during a break.');
-    if (hold || pending || speaking || openingText) throw new Error('Wait for the current turn to finish.');
+    if (hold || pending) throw new Error('Wait for the current turn to finish.');
+    interrupt();
     openingText = true;
     try {
       const active = await openSession();
       if (window.Drill?.isCapturing()) throw new Error('The drill is recording. Talk to the coach during a break.');
-      if (hold || pending || speaking) throw new Error('Wait for the current turn to finish.');
+      if (hold || pending) throw new Error('Wait for the current turn to finish.');
       send(active, {
         type: 'conversation.item.create',
         item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
@@ -3579,11 +3621,22 @@ window.Coach = {
   }
 
   function requestLesson(learner, startingLevel){
-    const request = learner.checkpoint
-      ? 'Resume my lesson from the saved checkpoint.'
-      : startingLevel
-        ? 'Start a lesson for my selected instrument at curriculum level ' + startingLevel + '.'
-        : 'Start a lesson for my selected instrument.';
+    // The coach cannot read the learner store, so the checkpoint's own contents
+    // travel in the message. Saying only "resume from the saved checkpoint" left
+    // the coach asking "what would you like to focus on", which is the dead end
+    // the player could not get past.
+    const horn = learner.instrument ? learner.instrument.label : 'my instrument';
+    const saved = learner.checkpoint;
+    const level = startingLevel || (saved && saved.level) || null;
+    const step = saved && saved.next_step ? String(saved.next_step) : '';
+    const request = saved && saved.level && step
+      ? 'Resume my lesson from my saved checkpoint. My instrument is ' + horn +
+        '. My checkpoint is curriculum level ' + saved.level +
+        ', next practice step: "' + step + '". Carry on from that step now - ' +
+        'do not ask me what to focus on.'
+      : 'Start a lesson for my instrument (' + horn + ')' +
+        (level ? ' at curriculum level ' + level : '') +
+        '. Choose the first step yourself - do not ask me what to focus on.';
     return requestText(request + ' Read the screen for my instrument and progress.', true);
   }
 
@@ -3597,7 +3650,8 @@ window.Coach = {
       release();
       return;
     }
-    if (!ready || pending || speaking || openingText) return;
+    interrupt();                    // a tap while the coach speaks cuts it off
+    if (!ready || pending || openingText) return;
     locked = true;
     press();
   }
