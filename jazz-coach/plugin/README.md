@@ -1,5 +1,7 @@
 # jazz-coach
 
+Releases: `Justinandjohnson/jjohnson-plugins` (auto-published from this folder).
+
 Paste a clip of yourself playing jazz sax and get a frank, timestamped coaching report.
 
 **What you get:**
