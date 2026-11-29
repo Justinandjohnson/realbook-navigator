@@ -1,5 +1,8 @@
 # RealBook Jazz Coach
 
+> Releases are published from **Justinandjohnson/jjohnson-plugins**
+> (`plugins/jazz-coach/`). This folder is the working copy.
+
 A jazz teacher for Claude and Codex that works through the **RealBook Navigator**
 app on your own machine. It finds a tune in the edition your instrument reads,
 reads the changes, plans a lesson from where you left off, runs drills that record
