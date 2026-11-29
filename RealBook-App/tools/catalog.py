@@ -727,4 +727,26 @@ TOOLS = [
             'take_id': {'description': 'A take id; leave empty for the newest finished take.',
                         'type': 'string'}},
          'type': 'object'}}},
+    {"type": "function", "function": {
+        "name": 'record_take',
+        "description": "Record a free take of whatever the player plays and transcribe it. action 'start' opens the recorder and begins listening; action 'stop' ends it and returns the finished take's id, its note count and its notes. Use it when the player says 'record me' - start, let them play, then stop. A drill or a lesson records itself already, so do not use this for one of those.",
+        "parameters": {'properties': {
+            'action': {'description': "'start' begins recording, 'stop' ends it and transcribes",
+                       'enum': ['start', 'stop'], 'type': 'string'},
+            'tune': {'description': 'optional tune name to tag the take with; defaults to the tune that is open',
+                     'type': 'string'}},
+         'required': ['action'], 'type': 'object'}}},
+    {"type": "function", "function": {
+        "name": 'show_visual',
+        "description": "Draw a chord, a scale or an interval on the player's screen as a piano keyboard plus a staff, with every note named. Use it whenever you explain a chord, a scale or an interval, so the player always SEES a piano and a staff - never describe the shape in words alone. value is the chord symbol ('F#-7'), the scale ('Bb major') or the interval ('C P5').",
+        "parameters": {'properties': {
+            'kind': {'description': 'chord, scale or interval',
+                     'enum': ['chord', 'scale', 'interval'], 'type': 'string'},
+            'value': {'description': "what to draw: a chord symbol like F#-7, a scale like "
+                                     "'Bb major', or an interval like 'C P5'",
+                      'type': 'string'},
+            'instrument': {'description': 'optional written key to draw in: C, Bb, Eb, F or '
+                                          'BassClef; defaults to C',
+                           'type': 'string'}},
+         'required': ['kind', 'value'], 'type': 'object'}}},
 ]

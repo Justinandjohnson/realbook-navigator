@@ -32,7 +32,8 @@ _SYSTEM = (
 )
 
 _SHAPE = (
-    '{"heard":{"notes":<int>,"range":"<lowest note to highest, e.g. D4-A5>",'
+    '{"heard":{"notes":<int>,"words":"<any words you heard, or empty string>",'
+    '"range":"<the measured lowest to highest, or empty>",'
     '"tempo":"<in time|rushing|dragging>","tone":"<one short sentence about the sound>"},'
     '"verdict":{"summary":"<two sentences: how the take went>",'
     '"strengths":["<one thing that worked>"],'
@@ -77,6 +78,10 @@ def _prompt(meta, notes):
         if shown:
             lines.append("The machine transcription of this same take: " + shown + ".")
     lines.append(
+        "The app has already measured the notes of this take; do not name pitches "
+        "or invent notes. Judge time, tone, phrasing, articulation, dynamics and how "
+        "the line sits on the changes. If words are audible, report them.")
+    lines.append(
         "Listen to the recording and fill exactly this JSON shape, no markdown:\n" + _SHAPE)
     return "\n".join(lines)
 
@@ -87,6 +92,69 @@ def _post(body, key, timeout):
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
+
+
+_NOTE_PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def _name_to_midi(name):
+    """A written note name like 'D4' or 'F#5' to its MIDI number, or None."""
+    s = str(name or "").strip()
+    if not s or s[0].upper() not in _NOTE_PC:
+        return None
+    letter, i, alter = s[0].upper(), 1, 0
+    while i < len(s) and s[i] in "#b":
+        alter += 1 if s[i] == "#" else -1
+        i += 1
+    try:
+        octave = int(s[i:])
+    except ValueError:
+        return None
+    return 12 * (octave + 1) + (_NOTE_PC[letter] + alter) % 12
+
+
+def _measured_range(notes):
+    """The measured lowest to highest note, as 'D4-A5', or None.
+
+    Uses the note's own written name when it has one, so the range is spelled the
+    way the take is written; falls back to its MIDI number.
+    """
+    rows = []
+    for n in notes or []:
+        if not isinstance(n, dict):
+            continue
+        name = n.get("name")
+        midi = n.get("midi_written")
+        if midi is None:
+            midi = n.get("midi")
+        if midi is None:
+            midi = _name_to_midi(name)
+        if midi is None and not name:
+            continue
+        rows.append((int(midi) if midi is not None else 0, str(name or "")))
+    if not rows:
+        return None
+    rows.sort(key=lambda r: r[0])
+    low, high = rows[0][1], rows[-1][1]
+    return "%s-%s" % (low, high) if low and high else None
+
+
+def _measured(heard, notes):
+    """Force ``range`` to what the app measured, and never invent one.
+
+    The ear hears the shape, but the app has already measured the pitches; the
+    range it reports is the measured one, and when no notes were supplied the
+    range is empty rather than a guess.
+    """
+    out = dict(heard) if isinstance(heard, dict) else {}
+    if not isinstance(out.get("words"), str):
+        out["words"] = ""
+    if notes:
+        out["range"] = _measured_range(notes) or ""
+        out["measured"] = len(notes)
+    else:
+        out["range"] = ""
+    return out
 
 
 def judge(wav, meta=None, notes=None, timeout=120):
@@ -146,7 +214,7 @@ def judge(wav, meta=None, notes=None, timeout=120):
         got = None
     if isinstance(got, dict) and isinstance(got.get("verdict"), dict):
         return {
-            "heard": got.get("heard") or {},
+            "heard": _measured(got.get("heard") or {}, notes),
             "verdict": got["verdict"],
             "model": (data.get("model") or MODEL),
             "seconds": round(time.time() - started, 2),
@@ -164,7 +232,7 @@ def judge(wav, meta=None, notes=None, timeout=120):
     else:
         words = text
     return {
-        "heard": heard,
+        "heard": _measured(heard, notes),
         "verdict": {
             "summary": words[:900],
             "strengths": [],

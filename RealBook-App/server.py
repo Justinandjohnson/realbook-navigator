@@ -23,6 +23,7 @@ import os
 import re
 import sqlite3
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -74,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.5"
+APP_VERSION = "0.10.6"
 
 
 def _app_data():
@@ -130,6 +131,7 @@ from learner import INSTRUMENTS as LEARNER_INSTRUMENTS, LearnerStore
 from songbook import grid as songbook_grid
 from songbook import irealcodec as songbook_codec
 from songbook import store as chart_store
+import visual
 
 # ------------------------------------------------------------- crash reporting
 #
@@ -1138,6 +1140,39 @@ def api_fingering(note: str, instrument: str = "saxophone"):
         raise HTTPException(404, f"no fingering for {note!r}")
     except Exception as e:
         raise HTTPException(502, f"fingering render failed: {e}")
+    return Response(content=svg, media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+# ------------------------------------------------------------ visual
+#
+# One deterministic picture of a chord, a scale or an interval: a piano keyboard
+# and a staff, drawn by visual.py from the same theory the MIDI export uses, so a
+# picture and an exported part name the same notes. The SVG is cached in memory
+# by its arguments, so the same request is served the same bytes without redrawing.
+_VISUAL_CACHE = {}
+_VISUAL_LOCK = threading.Lock()
+
+
+@app.get("/api/visual")
+def api_visual(kind: str, value: str, instrument: str = "C", minor: bool = False):
+    """A chord, a scale or an interval as a piano-and-staff SVG."""
+    kind_l = (kind or "").strip().lower()
+    if kind_l not in visual.KINDS:
+        raise HTTPException(
+            400, "unknown kind %r - it draws %s" % (kind, ", ".join(visual.KINDS)))
+    if instrument not in _INSTRUMENT_INTERVAL:
+        raise HTTPException(400, "unknown instrument %r" % instrument)
+    key = (kind_l, str(value), instrument, bool(minor))
+    with _VISUAL_LOCK:
+        svg = _VISUAL_CACHE.get(key)
+    if svg is None:
+        try:
+            svg = visual.svg(kind_l, value, instrument=instrument, minor=bool(minor))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        with _VISUAL_LOCK:
+            _VISUAL_CACHE[key] = svg
     return Response(content=svg, media_type="image/svg+xml",
                     headers={"Cache-Control": "public, max-age=86400"})
 
@@ -2170,7 +2205,6 @@ except Exception:
 from chartexport import musicxml as _chart_musicxml      # noqa: E402
 from chartexport import theory as _chart_theory          # noqa: E402
 
-import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -4478,6 +4512,9 @@ PLAYING FEEDBACK
   changes named bar by bar in the player's written key (hear_chords). Use them
   before claiming what was played or which chord a phrase sat on; a bar that
   comes back unnamed was not judged, so do not fill it in.
+- When the player says "record me", record a free take with record_take: start it
+  (action start), let them play, then stop it (action stop); the stop returns the
+  transcribed take.
 - Ask for a short recording of the exercise just assigned. Use the relevant
   evidence: transcribed pitches for scale targets, onsets against a known click
   or chart for rhythm, and the audio verdict for phrasing. It is fine to use
@@ -4510,6 +4547,8 @@ HOW YOU WORK
 - Show, do not just tell. When you explain a scale or a song, open it with
   open_scale / open_tune so they can see it while you talk, then say one short
   clause naming what you just put on their screen.
+- When you explain a chord, a scale or an interval, use show_visual so the player
+  always sees a piano and a staff - never describe the shape in words alone.
 - Use show_fingering for standard saxophone fingerings within the renderer's
   range. For other instruments, use notation or suitable shelf material
   and state which fingering the app could not show.
