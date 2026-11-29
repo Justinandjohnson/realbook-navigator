@@ -853,6 +853,10 @@ color:var(--tx); font:600 12.5px var(--font-round); cursor:pointer; user-select:
 .vnote{pointer-events:auto; font-size:11.5px; line-height:1.45; color:var(--dim);
   text-align:center; max-width:440px; padding:0 6px; min-height:0}
 .vnote b{color:var(--tx); font-weight:600}
+.vheard{pointer-events:auto; font-size:12px; line-height:1.45; color:var(--tx);
+  text-align:center; max-width:470px; padding:0 8px; opacity:.9}
+.vheard:empty{display:none}
+.vheard b{color:var(--amber); font-weight:650}
 #toast{position:fixed; left:50%; bottom:calc(96px + env(safe-area-inset-bottom));
   transform:translate(-50%, 8px); z-index:120; max-width:min(88vw, 440px);
   padding:11px 15px; border-radius:14px; background:var(--glass-bg-strong);
@@ -3254,6 +3258,7 @@ window.Coach = {
       '<span class="vdot"></span><span class="vlabel">Start listening</span>' +
     '</button>' +
     '<button class="vbrief" id="vbrief" aria-label="Read me this page">Read me this page</button>' +
+    '<div class="vheard" id="vheard" role="status"></div>' +
     '<div class="vnote" id="vnote" role="status"></div>';
   document.body.appendChild(dock);
 
@@ -3261,14 +3266,38 @@ window.Coach = {
   const brief = dock.querySelector('#vbrief');
   const label = dock.querySelector('.vlabel');
   const note = dock.querySelector('#vnote');
+  const heardEl = dock.querySelector('#vheard');
 
   let ready = false, session = null, connecting = null;
   let hold = null, locked = false, pending = null, speaking = false, lesson = false;
   let sayAccum = '', openingText = false;
+  // Nothing may leave the dock waiting on a toggle: a turn that never reports
+  // back is cleared by the watchdog below, and a tap is never silently ignored.
+  let pendingAt = 0, committedAt = 0, watch = null;
 
   function say(message){
     note.textContent = message;
     if (lesson) showLearnerStatus(message);
+  }
+
+  // The player must always be able to see what the app heard, or "it did not
+  // understand" is indistinguishable from "it ignored me".
+  function heardSay(transcript){
+    heardEl.textContent = transcript ? ('I heard: \u201c' + String(transcript).trim() + '\u201d') : '';
+  }
+
+  function armWatch(){
+    if (watch) clearTimeout(watch);
+    if (!pending) return;
+    pendingAt = Date.now();
+    watch = setTimeout(() => {
+      watch = null;
+      if (!pending) return;
+      clearPending();
+      label.textContent = 'Start listening';
+      talk.classList.remove('on', 'live');
+      say('Nothing came back that time - tap and say it again.');
+    }, 15000);
   }
 
   function resetLabel(){
@@ -3285,7 +3314,7 @@ window.Coach = {
     } catch (error) {
       say('Voice is unavailable right now.');
     }
-    talk.disabled = !ready;
+    talk.disabled = false;
     brief.disabled = !ready;
     dock.classList.remove('gone');
   }
@@ -3303,7 +3332,8 @@ window.Coach = {
   }
 
   function clearPending(){
-    if (pending) clearTimeout(pending.timer);
+    if (watch) { clearTimeout(watch); watch = null; }
+    pendingAt = 0;
     pending = null;
   }
 
@@ -3321,6 +3351,12 @@ window.Coach = {
     resetLabel();
     if (interrupted) say('The voice session disconnected. Try again.');
     lesson = false;
+  }
+
+  async function ensureReady(){
+    if (ready) return true;
+    await probe();
+    return ready;
   }
 
   async function connect(){
@@ -3450,16 +3486,31 @@ window.Coach = {
       say(message.transcript || message.text || sayAccum);
       sayAccum = '';
     }
-    if (type === 'input_audio_buffer.committed' && pending) pending.itemId = message.item_id;
+    if (type === 'input_audio_buffer.committed'){
+      committedAt = Date.now();
+      if (pending) pending.itemId = message.item_id;
+    }
     if (type === 'conversation.item.input_audio_transcription.completed'){
-      if (pending && pending.itemId === message.item_id) await decideTurn(active, pending, message.transcript);
+      heardSay(message.transcript || '');
+      // A held turn is the one this dock committed, so its item id identifies it;
+      // a turn the server detected on its own has no pending record either way.
+      if (pending && (!pending.itemId || pending.itemId === message.item_id)) await decideTurn(active, pending, message.transcript);
       else await decideSpoken(active, message.transcript);
     }
     if (type === 'conversation.item.input_audio_transcription.failed' && pending?.itemId === message.item_id)
       finishInput(active, pending, 'I didn’t catch that - tap to listen again.');
     if (type === 'error'){
       const error = message.error?.message || 'The voice service could not finish the turn.';
-      if (pending) finishInput(active, pending, error);
+      // Committing a buffer the server already committed is not a failure the
+      // player can act on, so it is dropped instead of hijacking the dock. An
+      // empty buffer means the microphone gave us nothing: that deserves a plain
+      // sentence, not the provider's wording about milliseconds of audio.
+      if (/buffer|commit/i.test(error) && !pending && !speaking) return;
+      const plain = /buffer too small|no audio|0\.00ms/i.test(error)
+        ? 'I did not get any audio that time - check the microphone is not muted, then tap and try again.'
+        : (/buffer|commit/i.test(error) ? '' : error);
+      if (!plain) { if (pending) clearPending(); resetLabel(); return; }
+      if (pending) finishInput(active, pending, plain);
       else if (speaking) {
         say(error);
         lesson = false;
@@ -3502,7 +3553,10 @@ window.Coach = {
   // turn gate, and only an addressed remark earns a spoken answer.
   async function decideSpoken(active, transcript){
     if (active !== session) return;
-    if (!transcript || !transcript.trim()) return;
+    if (!transcript || !transcript.trim()){
+      say('I did not catch any words that time - tap and say it again.');
+      return;
+    }
     // A transcript arriving mid-reply IS the player interrupting: the gate below
     // decides whether it was addressed to the coach, so nothing is dropped for
     // being spoken over our own voice.
@@ -3517,9 +3571,14 @@ window.Coach = {
       if (decision.addressed_to_agent === true){
         createResponse(active);
         label.textContent = 'Coach is replying…';
+      } else {
+        // It heard, it just did not read it as being for the coach. Saying so is
+        // the difference between "broken" and "you were thinking out loud".
+        say('I caught that, but it did not sound like it was for me - start with \u201ccoach\u201d or ask me directly.');
+        resetLabel();
       }
     } catch (error) {
-      say(error.message || 'The turn detector is unavailable.');
+      say('I heard: \u201c' + String(transcript).trim() + '\u201d - but the turn detector is unavailable, so the answer may not come.');
       resetLabel();
     }
   }
@@ -3581,18 +3640,32 @@ window.Coach = {
     if (!hold) return;
     const activeHold = hold;
     hold = null;
+    const active = activeHold.active;
+    // Server VAD usually ends the turn by itself, but a tap that stops the
+    // microphone first used to throw the phrase away: nothing was committed, so
+    // no transcript arrived and the dock silently went back to "Start
+    // listening". Whatever was actually spoken is committed here instead.
+    const quiet = Date.now() - committedAt > 500;
+    if (activeHold.capturing && active === session && active?.channel.readyState === 'open' && quiet){
+      try {
+        send(active, { type: 'input_audio_buffer.commit' });
+        pending = { itemId: null };
+        armWatch();
+      } catch (error) {}
+    }
     stopCapture(activeHold);
     talk.classList.remove('on');
-    // Server VAD already ended the turn when the player stopped speaking, so
-    // switching the microphone off only closes the stream - it does not commit.
-    if (activeHold.capturing && pending) label.textContent = 'Coach is replying…';
+    if (activeHold.capturing && pending) label.textContent = 'Coach is replying\u2026';
     else resetLabel();
   }
 
   async function requestText(text, isLesson){
     if (!ready) throw new Error('The voice coach is unavailable.');
     if (window.Drill?.isCapturing()) throw new Error('The drill is recording. Talk to the coach during a break.');
-    if (hold || pending) throw new Error('Wait for the current turn to finish.');
+    if (hold) throw new Error('Wait for the current turn to finish.');
+    // A pending turn from an earlier tap must not block a lesson from starting.
+    if (pending && Date.now() - pendingAt > 8000) clearPending();
+    if (pending) throw new Error('Wait for the current turn to finish.');
     interrupt();
     openingText = true;
     try {
@@ -3644,14 +3717,21 @@ window.Coach = {
   // open - while you think, breathe, play a phrase - until you tap again, and then
   // the coach answers. Making the player hold a button meant playing with one hand
   // and watching a label instead of the music, which is not how a lesson feels.
-  function toggleListening(){
+  async function toggleListening(){
     if (locked || hold){
       locked = false;
       release();
       return;
     }
     interrupt();                    // a tap while the coach speaks cuts it off
-    if (!ready || pending || openingText) return;
+    if (!(await ensureReady())){
+      say('Voice needs an OpenAI key on the server, so it cannot listen yet. Everything else still works.');
+      label.textContent = 'Start listening';
+      return;
+    }
+    // A stale turn must never eat the tap: clear it and listen now.
+    if (openingText) openingText = false;
+    if (pending) clearPending();
     locked = true;
     press();
   }
