@@ -1,32 +1,88 @@
-# jazz-coach
+# RealBook Jazz Coach
 
-Everything for Justin's jazz sax coaching and daily lessons, in one place.
+A jazz teacher for Claude and Codex that works through the **RealBook Navigator**
+app on your own machine. It finds a tune in the edition your instrument reads,
+reads the changes, plans a lesson from where you left off, runs drills that record
+and grade every try, asks the app's ear to judge the recording, splits a take into
+its parts, names the chords bar by bar, and saves your checkpoint so the next
+session resumes.
 
-| Folder | What's in it |
-| --- | --- |
-| `plugin/` | Source of the **jazz-coach** Claude plugin (v0.9.0) |
-| `dist/jazz-coach.plugin` | The packaged plugin, ready to install |
-| `teacher-docs/` | Links to the Drive teacher folder, and the first lesson's drill plan |
+The plugin is a thin client. All the music lives in the app: the books, the chord
+reads, the ear, the transcriber and the instrument profile.
 
-## What the plugin does
+## What you need
 
-- **`jazz-coach` skill:** drop a gig clip and get a timestamped coaching report.
-  - Gemini 4 Argon listens to the clip (through OpenRouter).
-  - The sax line is separated out with Demucs, and the notes are transcribed.
-  - The solo is compared against the Weimar Jazz Database for licks, and judged against the tune's real changes from your Real Book.
-  - The report renders as an HTML page.
-- **`jazz-teacher` skill:** daily 30-minute lessons, placement, a 4-week plan and Sunday check-ins. The app runs the lessons as self-graded drills.
-- **`realbook` MCP bridge:** Claude talks to RealBook Navigator at `http://127.0.0.1:8900`, using only the Python standard library.
+- **RealBook Navigator** installed and running — the app serves its API at
+  `http://127.0.0.1:8900`.
+- `python3` on `PATH` (the MCP server is standard library only).
+- An account for whichever client you use (Claude Code, the Claude desktop app, or
+  Codex).
 
-## Install
+## Install — Claude Code
 
-1. In the Claude desktop app, open `dist/jazz-coach.plugin` and press Install. Or use the card in chat.
-2. Keep RealBook Navigator running (LaunchAgent `com.jjohnson.realbook`).
-3. Live control and drills need the app's remote-control and drills feature, which lives on the branch `feat/claude-remote`. Merge it into master and restart the app.
-4. Coaching runs need an OpenRouter key: `OPENROUTER_API_KEY`, or the file `~/.config/jazz-coach/openrouter_key`. Never commit a key.
-
-## Rebuild the package
-
-```bash
-cd jazz-coach/plugin && zip -qr ../dist/jazz-coach.plugin . -x "*.DS_Store" -x "*__pycache__*"
+```sh
+claude plugin marketplace add Justinandjohnson/realbook-jazz-coach
+claude plugin install jazz-coach@realbook
 ```
+
+## Install — Claude desktop app
+
+Open `dist/jazz-coach.plugin` and press **Install**.
+
+## Install — Codex
+
+```sh
+codex plugin marketplace add Justinandjohnson/realbook-jazz-coach
+codex plugin add jazz-coach@realbook
+```
+
+Codex does not expand `${CLAUDE_PLUGIN_ROOT}` inside a plugin's `.mcp.json`, so
+register the server in `~/.codex/config.toml` as well (the same block ships in
+`plugin/codex/config.toml`):
+
+```toml
+[mcp_servers.realbook]
+command = "/opt/homebrew/bin/python3"          # any python3 with the stdlib is fine
+args = ["<path to this repo>/plugin/mcp/realbook_mcp.py"]
+startup_timeout_sec = 30
+tool_timeout_sec = 300
+
+[mcp_servers.realbook.env]
+REALBOOK_URL = "http://127.0.0.1:8900"
+```
+
+## What it can do
+
+The coach reads the app's own tool catalog — **61 actions** — and drives them on
+the open window: search a book, open a tune, show the changes, start a lesson,
+record, transcribe, judge the take, separate stems, name the chords, tune, metronome,
+band playback, MIDI export by part, and `save_lesson_checkpoint` so progress
+survives between sessions.
+
+Over MCP it exposes **17 tools**, including `realbook_status` (which returns the
+learner profile: the horn you play, the eleven instruments, and your checkpoint),
+`realbook_find_tune`, `realbook_changes`, `realbook_lesson_plan`, `realbook_do`
+and `realbook_do_steps`.
+
+## Layout
+
+```
+.claude-plugin/marketplace.json     Claude Code marketplace
+.agents/plugins/marketplace.json    Codex marketplace
+plugin/                             the plugin itself
+  .claude-plugin/plugin.json
+  .codex-plugin/plugin.json
+  .mcp.json
+  mcp/realbook_mcp.py               the MCP server (17 tools)
+  skills/jazz-coach/SKILL.md        clip analysis and frank coaching
+  codex/config.toml                 the Codex MCP registration snippet
+dist/jazz-coach.plugin              packaged plugin for the Claude desktop app
+```
+
+## Limits worth knowing
+
+- Nothing is headless: every action drives an **open** app window.
+- The ear is an opinion, not a measurement. The app prints the confidence it
+  returns.
+- The chord read comes from the E-flat edition and carries no bar boundaries, so
+  an exact printed-bar claim is not supported.

@@ -93,7 +93,7 @@ Two steps, once:
 ```toml
 [mcp_servers.realbook]
 command = "/opt/homebrew/bin/python3"
-args = ["/Users/jjohnson/Jazz/jazz-coach/plugin/mcp/realbook_mcp.py"]
+args = ["/absolute/path/to/realbook-jazz-coach/plugin/mcp/realbook_mcp.py"]
 startup_timeout_sec = 30.0
 tool_timeout_sec = 300.0
 
