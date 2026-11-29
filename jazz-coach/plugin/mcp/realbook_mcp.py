@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 
 BASE = os.environ.get("REALBOOK_URL", "http://127.0.0.1:8900").rstrip("/")
-VERSION = "0.11.1"
+VERSION = "0.11.4"
 AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".aac",
              ".mp4", ".mov", ".m4v", ".webm"}
 MAX_UPLOAD = 200 * 1024 * 1024

@@ -1,0 +1,29 @@
+{
+  "name": "realbook",
+  "description": "RealBook Navigator - a jazz teacher that hears your take and knows your horn.",
+  "owner": {
+    "name": "Justin Johnson",
+    "email": "jjohnson@pinger.com"
+  },
+  "plugins": [
+    {
+      "name": "jazz-coach",
+      "displayName": "RealBook Jazz Coach",
+      "source": "./plugin",
+      "description": "Plays the RealBook Navigator app: finds tunes in your instrument's edition, reads the changes, runs a lesson, hears the take, separates the stems, names the chords, and remembers where you got to. Needs the app running at 127.0.0.1:8900.",
+      "author": {
+        "name": "Justin Johnson",
+        "email": "jjohnson@pinger.com"
+      },
+      "license": "UNLICENSED",
+      "category": "music",
+      "tags": [
+        "jazz",
+        "music",
+        "practice",
+        "realbook",
+        "mcp"
+      ]
+    }
+  ]
+}
