@@ -1,0 +1,21 @@
+{
+  "name": "realbook",
+  "plugins": [
+    {
+      "name": "jazz-coach",
+      "source": {
+        "source": "local",
+        "path": "./plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Music",
+      "interface": {
+        "displayName": "RealBook Jazz Coach",
+        "shortDescription": "A jazz teacher that hears your take and knows your horn"
+      }
+    }
+  ]
+}
