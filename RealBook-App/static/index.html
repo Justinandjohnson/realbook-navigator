@@ -1073,7 +1073,7 @@ border-top:1px solid var(--glass-line)}
 <script src="/static/vendor/idb.js"></script>
 <script>
 const $ = s => document.querySelector(s);
-let BOOKS = [], INSTRUMENTS = [], activeInst = "", activeBook = "", PAGES = {};
+let BOOKS = [], INSTRUMENTS = [], activeInst = "", activeHorn = "", activeBook = "", PAGES = {};
 let cur = null;
 
 // ---------- fetch helpers
@@ -1084,13 +1084,57 @@ async function boot(){
   const idx = await api('/api/index');
   INSTRUMENTS = idx.instruments || [];
   const avail = INSTRUMENTS.filter(i => i.available).map(i => i.key);
+  await loadLearner().catch(() => {});
+  // The horn comes first: the player says which instrument they play and the
+  // edition follows from it, so nobody has to work out that an alto reads the
+  // E flat book. A ?inst= link still wins, for a direct chart link.
+  const horns = (COACH.learner && COACH.learner.instruments) || [];
+  // The saved learner profile is the durable truth - it is what the Coach tab
+  // and the drills read - so it wins over this browser's own last pick, which is
+  // only a cache for the case where the profile cannot be read.
+  const savedHorn = (COACH.learner && COACH.learner.active_instrument)
+                 || localStorage.getItem('rb.horn') || '';
+  const horn = horns.find(h => h.id === savedHorn) || null;
+  activeHorn = horn ? horn.id : '';
   const wanted = new URLSearchParams(location.search).get('inst')
+              || (horn && horn.edition)
               || localStorage.getItem('rb.instrument') || idx.instrument || 'Eb';
-  await Promise.all([selectInst(avail.includes(wanted) ? wanted : (idx.instrument || 'Eb')), loadLearner().catch(() => {})]);
+  await selectInst(avail.includes(wanted) ? wanted : (idx.instrument || 'Eb'));
+  renderInstBar();
   loadJam();
 }
 
+function hornShort(label){
+  return String(label || '').replace(/ saxophone/i, ' sax').replace(/\s*\(B\u266d\)/i, '').trim();
+}
+
 function renderInstBar(){
+  const horns = (COACH.learner && COACH.learner.instruments) || [];
+  if (horns.length){
+    // The bar names the INSTRUMENT you play, not the key you read. A horn whose
+    // edition is not installed is shown but disabled, so the list tells the
+    // whole truth instead of only what happens to be on disk.
+    const bar = horns.map(h => {
+      const edition = INSTRUMENTS.find(i => i.key === h.edition) || {};
+      const on = h.id === activeHorn;
+      return `
+    <button class="inst ${on ? 'on' : ''}" data-horn="${esc(h.id)}"
+            ${edition.available ? '' : 'disabled'}
+            title="${esc(h.label)} — reads the ${esc(edition.label || h.edition)} book">
+      ${esc(hornShort(h.label))}${edition.available ? '' : ' · soon'}
+    </button>`;
+    }).join('');
+    $('#instbar').innerHTML = bar;
+    $('#instbar').querySelectorAll('.inst').forEach(b => b.addEventListener('click', () => {
+      if (b.disabled || b.dataset.horn === activeHorn) return;
+      selectHorn(b.dataset.horn);
+    }));
+    // On a phone the row is wider than the screen, so bring the chosen horn into
+    // view: a list where your instrument is off-screen looks like nothing is picked.
+    const on = $('#instbar .inst.on');
+    if (on) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+    return;
+  }
   const bar = INSTRUMENTS.map(i => `
     <button class="inst ${i.key === activeInst ? 'on' : ''}" data-inst="${esc(i.key)}"
             ${i.available ? '' : 'disabled'} title="${esc(i.sub || '')}">
@@ -1103,6 +1147,20 @@ function renderInstBar(){
   }));
 }
 
+async function selectHorn(id){
+  const horns = (COACH.learner && COACH.learner.instruments) || [];
+  const horn = horns.find(h => h.id === id);
+  if (!horn) return;
+  activeHorn = horn.id;
+  try { localStorage.setItem('rb.horn', horn.id); } catch(e){}
+  if (horn.edition !== activeInst) await selectInst(horn.edition);
+  else renderInstBar();
+  // One choice, one truth: the Coach tab, the drills and the tuner all read the
+  // same learner profile, so the horn picked here is the horn they teach.
+  try { await saveLearner({ instrument: horn.id }); } catch(e){}
+  if (COACH.view === 'hub') renderCoach();
+}
+
 async function selectInst(key){
   activeInst = key;
   activeBook = '';
@@ -1113,8 +1171,11 @@ async function selectInst(key){
   BOOKS = idx.books;
   PAGES = Object.fromEntries(BOOKS.map(b => [b.key, b.pages || 0]));
   const meta = INSTRUMENTS.find(i => i.key === key) || { label: key };
+  const horn = ((COACH.learner && COACH.learner.instruments) || []).find(h => h.id === activeHorn);
+  const who = horn ? `${hornShort(horn.label)} \u2014 reads the ${meta.label} book`
+                   : 'pick the horn you play';
   const parts = BOOKS.filter(b => b.count).map(b => `${b.short} ${b.count}`);
-  $('#stats').textContent = `${idx.total} tunes · ${meta.label}${meta.sub ? ' — ' + meta.sub : ''}${parts.length ? ' · ' + parts.join(' · ') : ''}`;
+  $('#stats').textContent = `${idx.total} tunes \u00b7 ${who}${parts.length ? ' \u00b7 ' + parts.join(' \u00b7 ') : ''}`;
 
   const chips = [`<button class="chip on" data-book="">All books</button>`];
   for (const b of BOOKS){
@@ -1721,6 +1782,11 @@ function wireLearnerHub(el){
     controls.forEach(control => { control.disabled = true; });
     try {
       await saveLearner(fields);
+      if (fields && fields.instrument){
+        activeHorn = fields.instrument;
+        try { localStorage.setItem('rb.horn', activeHorn); } catch(e){}
+        renderInstBar();
+      }
       if (changeEdition) await useLearnerEdition(currentLearner().instrument);
       showLearnerStatus(message);
       learnerBusy = false;
