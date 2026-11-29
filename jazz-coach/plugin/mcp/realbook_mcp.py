@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 
 BASE = os.environ.get("REALBOOK_URL", "http://127.0.0.1:8900").rstrip("/")
-VERSION = "0.10.0"
+VERSION = "0.11.1"
 AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".aac",
              ".mp4", ".mov", ".m4v", ".webm"}
 MAX_UPLOAD = 200 * 1024 * 1024
@@ -224,6 +224,13 @@ def t_status(_):
     out = {"app": BASE, "running": True, "instrument": idx.get("instrument"),
            "tunes_indexed": idx.get("total"), "books": idx.get("books"),
            "instruments": idx.get("instruments")}
+    # Which horn the player says they play, and where they got to. The app is
+    # instrument-first now: this is the choice the shelf and the drills follow,
+    # so an outside agent reads it rather than inferring a key from the edition.
+    try:
+        out["learner"] = _get("/api/coach/learner")
+    except AppError as e:
+        out["learner"] = str(e)
     try:
         out["chord_reads"] = _get("/api/harmony")
     except AppError as e:
