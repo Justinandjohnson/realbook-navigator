@@ -123,7 +123,7 @@ check("router hard-pins DeepSeek by exclusion", j.get("excluded_families", 0) >=
 
 r = c.get("/api/coach/tools")
 _names = [t.get("name") for t in r.json().get("tools", [])]
-check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 61,
+check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 63,
       f"{len(_names)} tools")
 check("the coach can enumerate scale ids", "list_scales" in _names)
 check("the coach can brief the page that is open", "brief_page" in _names)
@@ -385,6 +385,38 @@ for _note in ("Bb3", "Bb4", "Bb5"):
 check("each octave of the same note is its own drawing",
       len(set(_n.values())) == 3 and all(_v[:4] == b"<svg" for _v in _n.values()),
       f"{len(set(_n.values()))} distinct")
+
+# ------------------------------------------------------------------ visual
+# One deterministic picture of a chord, a scale or an interval: a piano keyboard
+# (two octaves, middle C marked) AND a staff, drawn from the same theory the MIDI
+# export uses. Same input, same bytes.
+r = c.get("/api/visual", params={"kind": "chord", "value": "F#-7"})
+_vch = r.content
+check("a chord draws as an SVG with a keyboard and a staff",
+      r.status_code == 200
+      and r.headers.get("content-type", "").startswith("image/svg+xml")
+      and _vch[:5] == b"<svg " and _vch.count(b"<rect") >= 14 and b"<ellipse" in _vch,
+      f"{len(_vch)} bytes, {_vch.count(b'<rect')} rects")
+check("the same visual is byte-identical twice",
+      c.get("/api/visual", params={"kind": "chord", "value": "F#-7"}).content == _vch)
+r = c.get("/api/visual", params={"kind": "chord", "value": "F#-7", "instrument": "Eb"})
+check("a visual for another horn is drawn in that horn's written key",
+      r.status_code == 200 and b"for Eb" in r.content and r.content != _vch,
+      f"{len(r.content)} bytes")
+r = c.get("/api/visual", params={"kind": "scale", "value": "Bb major"})
+check("a scale draws as a piano-and-staff SVG with middle C marked",
+      r.status_code == 200
+      and r.headers.get("content-type", "").startswith("image/svg+xml")
+      and b"middle C" in r.content, f"{len(r.content)} bytes")
+r = c.get("/api/visual", params={"kind": "blob", "value": "x"})
+_vd = r.json().get("detail", "")
+check("a kind the generator does not draw names the kinds it knows",
+      r.status_code == 400 and all(_k in _vd for _k in ("chord", "scale", "interval")),
+      _vd[:80])
+r = c.get("/api/visual", params={"kind": "scale", "value": "Zz"})
+check("a value that is not a scale is refused in a plain sentence",
+      r.status_code == 400 and "not a scale" in r.json().get("detail", ""),
+      r.json().get("detail", "")[:80])
 
 # The editor must offer every key the chart model accepts, or a tune in C# minor
 # silently shows up as C and exports with the wrong key signature.
@@ -2077,10 +2109,10 @@ if _fixtures and ireal_probe:
 # ------------------------------------------------ the coach drives the editor
 for _tool in ("read_chart_grid", "edit_chord", "set_chart_key", "set_chart_feel",
               "edit_section", "export_chart", "judge_take",
-              "separate_stems", "hear_chords"):
+              "separate_stems", "hear_chords", "record_take", "show_visual"):
     check(f"the coach can {_tool}", _tool in _names)
 check("the tool list and the page's actions agree in count",
-      len(_names) == 61, f"{len(_names)} tools")
+      len(_names) == 63, f"{len(_names)} tools")
 
 # ------------------------------------------- one catalog, three doors (tool-surfaces)
 # tools/catalog.py is the ONLY place an action is described: the chat list, the

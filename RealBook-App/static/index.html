@@ -657,6 +657,9 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
 .learner form{display:grid; gap:10px}
 .learner .ctas{margin-top:0}
 .learner [role="status"]{font-size:13px; color:var(--dim); min-height:1.25em}
+.learner .learner-prompt{padding:10px 12px; border:1px solid var(--glass-line); border-radius:8px; background:var(--glass-bg-strong); font-size:14px}
+.learner .learner-start{display:flex; flex-wrap:wrap; gap:5px 16px; align-items:baseline; font-size:13px}
+.learner .learner-start b{width:100%; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; font-size:11px}
 .hubcard{
   display:grid; grid-template-columns:40px 1fr; grid-template-rows:auto auto; column-gap:13px;
   text-align:left; padding:16px 17px; border-radius:var(--r-lg); color:var(--tx);
@@ -1747,8 +1750,17 @@ function learnerHubView(){
   const levels = coachLevels().map(level =>
     `<option value="${level.n}"${checkpoint && level.n === checkpoint.level ? ' selected' : ''}>${level.n} · ${esc(level.name)}</option>`).join('');
   const edition = instrument && INSTRUMENTS.find(item => item.key === instrument.edition);
+  const startHere = instrument
+    ? `<div class="learner-start">
+        <b>Start here</b>
+        <span>1 \u00b7 pick your horn</span>
+        <span>2 \u00b7 Start lesson</span>
+        <span>3 \u00b7 just talk \u2014 tap "Start listening"</span>
+      </div>`
+    : `<p class="learner-prompt"><b>Pick the horn you play</b> \u2014 every tune then opens in your written key.</p>`;
   return `<section class="learner">
     <h3>Your lessons</h3>
+    ${startHere}
     <label>Instrument
       <select id="learner-instrument" ${learnerBusy ? 'disabled' : ''}>
         <option value="" disabled ${instrument ? '' : 'selected'}>Choose an instrument</option>${options}
@@ -3164,6 +3176,44 @@ window.Coach = {
           return { ok: true, id: heard.id, key: heard.key, named: heard.named,
                    total: heard.total, chords: (heard.chords || []).slice(0, 64),
                    note: heard.note, chart_url: heard.chart_url };
+        }
+
+        case 'record_take': {
+          if (!(window.Solo && Solo.startTake && Solo.stopTake))
+            return { ok: false, error: 'The solo recorder is not available in this build.' };
+          const action = String(args.action || '');
+          if (action === 'start'){
+            const r = await Solo.startTake({ tune: args.tune });
+            return (r && r.ok)
+              ? { ok: true, action: 'start' }
+              : { ok: false, action: 'start', error: (r && r.error) || 'The recording could not start.' };
+          }
+          if (action === 'stop'){
+            const r = await Solo.stopTake();
+            if (!r || !r.ok)
+              return { ok: false, action: 'stop', error: (r && r.error) || 'The recording could not be stopped.' };
+            return { ok: true, action: 'stop', id: r.id, count: r.count, notes: r.notes };
+          }
+          return { ok: false, error: 'record_take needs action "start" or "stop".' };
+        }
+
+        case 'show_visual': {
+          const kind = String(args.kind || '').trim();
+          const value = String(args.value == null ? '' : args.value).trim();
+          if (!kind || !value) return { ok: false, error: 'A kind and a value are required.' };
+          const url = '/api/visual?kind=' + encodeURIComponent(kind) +
+            '&value=' + encodeURIComponent(value) +
+            (args.instrument ? '&instrument=' + encodeURIComponent(args.instrument) : '');
+          const vr = await fetch(url);
+          if (!vr.ok){
+            const vd = await vr.json().catch(() => ({}));
+            return { ok: false, error: (vd && vd.detail) || ('HTTP ' + vr.status) };
+          }
+          const svg = await vr.text();
+          const side = document.querySelector('#sh-side');
+          if (side){ side.dataset.note = ''; side.innerHTML = svg; }
+          if (window.CoachSide && CoachSide.toggle) CoachSide.toggle(true);
+          return { ok: true, kind, value, url };
         }
 
         default:
@@ -6160,6 +6210,7 @@ const FirstRun = (() => {
 
   let stream = null, recorder = null, chunks = [], recording = false;
   let result = null, osmd = null, osmdLoading = null, busy = false;
+  let takeResolver = null, takeTune = null;
 
   const P = () => window.Player;
   const beatsPerBar = () => {
@@ -6514,8 +6565,90 @@ const FirstRun = (() => {
     }
   }
 
+  // ---- a take the agent drives: start, let the player play, stop.
+  // The pane's own button is untouched; these two share its stream, recorder and
+  // conversion, so an agent-recorded take is the SAME take a player would make.
+  async function startTake(opts){
+    opts = opts || {};
+    if (recording || busy) return { ok: false, error: 'Already recording a take.' };
+    open(true);
+    if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia))
+      return { ok: false, error: 'This browser has no microphone support.' };
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: {
+        echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    } catch (e){
+      return { ok: false, error: 'The microphone could not be opened: ' + ((e && e.message) || e) };
+    }
+    chunks = [];
+    const mime = (window.MediaRecorder && MediaRecorder.isTypeSupported('audio/webm;codecs=opus'))
+      ? 'audio/webm;codecs=opus' : '';
+    try { recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); }
+    catch (e){ stopStream(); return { ok: false, error: 'This browser cannot record: ' + ((e && e.message) || e) }; }
+    recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: (recorder && recorder.mimeType) || 'audio/webm' });
+      chunks = [];
+      const done = takeResolver; takeResolver = null;
+      if (done) done(blob);
+    };
+    recorder.start();
+    recording = true;
+    takeTune = opts.tune || null;
+    const b = document.querySelector('#solo-rec');
+    if (b){ b.classList.add('on'); b.textContent = '■ Stop'; }
+    status('Recording… play, then ask the coach to stop.');
+    return { ok: true };
+  }
+
+  async function stopTake(){
+    if (!recording || !recorder) return { ok: false, error: 'Nothing is recording.' };
+    const finished = new Promise(res => { takeResolver = res; });
+    recorder.stop();
+    recording = false;
+    const b = document.querySelector('#solo-rec');
+    if (b){ b.classList.remove('on'); b.textContent = '● Record'; }
+    stopStream();
+    let blob;
+    try { blob = await finished; } catch (e){ return { ok: false, error: 'The recording could not be finished.' }; }
+    if (!blob || !blob.size) return { ok: false, error: 'That take was empty.' };
+    if (busy) return { ok: false, error: 'The transcriber is busy.' };
+    busy = true;
+    try {
+      status('Preparing the take…');
+      const wav = await takeAsWav(blob, null);
+      const mode = (document.querySelector('#solo-mode') || {}).value || 'time';
+      const k = await tuneKey();
+      const map = (P() && P().mapHere) || null;
+      const tempo = mapTempo() || 120;
+      const meta = {
+        tune: takeTune || (cur && cur.title) || '', instrument: activeInst,
+        book: cur && cur.book, page: cur && (cur.pdf_page != null ? cur.pdf_page : cur.page),
+        tempo, beats: beatsPerBar(), mode,
+        key: k ? k.key : null, minor: k ? k.minor : false,
+        bars: map ? map.map(x => x.t) : null, loop: null,
+      };
+      status('Sending the take…');
+      const res = await fetch('/api/solo/start', {
+        method: 'POST', body: wav,
+        headers: { 'X-Solo-Meta': encodeURIComponent(JSON.stringify(meta)) },
+      });
+      if (!res.ok) return { ok: false, error: 'The take was refused: HTTP ' + res.status };
+      const job = await res.json();
+      status('Transcribing…');
+      const done = await waitFor(job.id);
+      if (!done) return { ok: false, error: 'The take could not be transcribed.' };
+      present(done);
+      await render(done);
+      return { ok: true, id: done.id, count: done.count, notes: done.notes };
+    } catch (e){
+      return { ok: false, error: 'The take could not be transcribed: ' + ((e && e.message) || e) };
+    } finally { busy = false; }
+  }
+
   if (btn) btn.addEventListener('click', () => open());
   window.Solo = { open, present, render, showAlign, showVerdict, keyOf: tuneKey,
+                  startTake, stopTake,
                   get result(){ return result; }, _takeAsWav: takeAsWav };
 
   // The loop region checkbox appears as soon as a loop is set while the pane is up.
