@@ -3,6 +3,19 @@
 > Releases are published from **Justinandjohnson/jjohnson-plugins**
 > (`plugins/jazz-coach/`). This folder is the working copy.
 
+## Auto-sync
+
+A post-commit hook publishes any change under `jazz-coach/plugin/`:
+
+1. copies the releasable subset (never `skills/jazz-teacher` or `teacher-docs`)
+   into `~/Documents/plugin-releases/jjohnson-plugins`
+2. bumps the patch version, rebuilds `dist/jazz-coach.plugin`
+3. commits, tags `jazz-coach--vX.Y.Z`, pushes
+4. refreshes the local Claude and Codex installs
+
+Install the hook once with `jazz-coach/install-hooks.sh`; publish by hand with
+`jazz-coach/sync-to-marketplace.sh`. Log: `${TMPDIR:-/tmp}/jjplugins-sync.log`.
+
 A jazz teacher for Claude and Codex that works through the **RealBook Navigator**
 app on your own machine. It finds a tune in the edition your instrument reads,
 reads the changes, plans a lesson from where you left off, runs drills that record
