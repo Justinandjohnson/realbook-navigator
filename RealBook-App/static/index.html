@@ -1605,6 +1605,16 @@ async function loadJam(){
 }
 
 // ---------- tabs
+// The chart sheet is a full-screen overlay, so a coach action that switches tab
+// would land BEHIND it and the player would see nothing happen while the coach
+// said it had put something on the screen. Every agent-driven view change goes
+// through here: close the sheet first, then show the tab.
+function showTab(name){
+  const sheet = document.querySelector('#sheet');
+  if (sheet && sheet.classList.contains('open')) close();
+  switchTab(name);
+}
+
 function switchTab(name){
   const i = name === 'jam' ? 1 : (name === 'coach' ? 2 : (name === 'tools' ? 3 : 0));
   const seg = $('#seg');
@@ -1880,18 +1890,38 @@ function wireLearnerHub(el){
 function renderCoach(){
   const el = $('#tab-coach');
   if (!el) return;
-  if (COACH.view === 'scales'){ el.innerHTML = coachScalesView(); wireCoachScales(); return; }
-  if (COACH.view === 'path'){ el.innerHTML = coachPathView(); wireCoachPath(); return; }
-  if (COACH.view === 'ex'){ coachExLoad().then(() => { el.innerHTML = coachExView(); wireCoachEx(); }); return; }
-  if (COACH.view === 'who'){ coachWhoLoad().then(() => { el.innerHTML = coachWhoView(); wireCoachWho(); }); return; }
-  el.innerHTML = coachHubView();
-  wireLearnerHub(el);
-  el.querySelectorAll('.hubcard').forEach(b => b.addEventListener('click', () => {
-    const g = b.dataset.go;
-    if (g === 'search'){ switchTab('search'); $('#q').focus(); return; }
-    COACH.view = g;
-    renderCoach();
-  }));
+  if (COACH.view === 'scales'){ el.innerHTML = coachScalesView(); wireCoachScales(); }
+  else if (COACH.view === 'path'){ el.innerHTML = coachPathView(); wireCoachPath(); }
+  else if (COACH.view === 'ex'){
+    coachExLoad().then(() => { el.innerHTML = coachExView(); wireCoachEx(); mountAgentVisual(el); });
+    return;
+  } else if (COACH.view === 'who'){
+    coachWhoLoad().then(() => { el.innerHTML = coachWhoView(); wireCoachWho(); mountAgentVisual(el); });
+    return;
+  } else {
+    el.innerHTML = coachHubView();
+    wireLearnerHub(el);
+    el.querySelectorAll('.hubcard').forEach(b => b.addEventListener('click', () => {
+      const g = b.dataset.go;
+      if (g === 'search'){ showTab('search'); $('#q').focus(); return; }
+      COACH.view = g;
+      renderCoach();
+    }));
+  }
+  mountAgentVisual(el);
+}
+
+// The last picture the agent drew. The coach tab is rebuilt from scratch on every
+// render, so a picture written straight into it vanished the moment the tab drew
+// itself - and the coach went on describing something no longer there.
+let AGENT_VISUAL = '';
+
+function mountAgentVisual(el){
+  if (!el || !AGENT_VISUAL) return;
+  const box = document.createElement('div');
+  box.id = 'coach-visual';
+  box.innerHTML = AGENT_VISUAL;
+  el.insertBefore(box, el.firstChild);
 }
 
 function coachHubView(){
@@ -2037,7 +2067,7 @@ function wireCoachPath(){
   const back = el.querySelector('[data-back]');
   if (back) back.addEventListener('click', () => { COACH.view = 'hub'; renderCoach(); });
   el.querySelectorAll('.tune').forEach(b => b.addEventListener('click', () => {
-    switchTab('search');
+    showTab('search');
     $('#q').value = b.dataset.tune;
     run();
   }));
@@ -2501,7 +2531,7 @@ window.Coach = {
           const rows = (await coachSearch(args.q)).filter(r => r.valid && r.pdf_page);
           if (!rows.length) return { ok: false, error: `No chart found for "${args.q}"` };
           const pick = (args.book && rows.find(r => r.book === args.book)) || rows[0];
-          switchTab('search');
+          showTab('search');
           $('#q').value = pick.title;
           await run();
           openSheet(pick);
@@ -2529,7 +2559,7 @@ window.Coach = {
           COACH.family = s.family;
           if (args.root && ROOTS.indexOf(args.root) >= 0) COACH.root = args.root;
           COACH.view = 'scales';
-          switchTab('coach');
+          showTab('coach');
           return { ok: true, showing: { scale: s.name, root: COACH.root } };
         }
 
@@ -2539,7 +2569,7 @@ window.Coach = {
           const L = coachLevels().find(x => x.n === n);
           if (!L) return { ok: false, error: `No level ${args.n}` };
           COACH.level = n; COACH.view = 'path';
-          switchTab('coach');
+          showTab('coach');
           return { ok: true, showing: { level: L.n, name: L.name, goal: L.goal } };
         }
 
@@ -2814,7 +2844,7 @@ window.Coach = {
           const d = await api('/api/jam');
           const tiers = (d && d.tiers) || [];
           if (!tiers.length) return { ok: false, error: 'no jam list found' };
-          switchTab('coach');
+          showTab('coach');
           return { ok: true, tiers: tiers.map(function(t){
             return { name: t.name, blurb: t.blurb,
                      tunes: (t.tunes || []).map(function(x){ return { title: x.title, key: x.key }; }) };
@@ -2846,7 +2876,7 @@ window.Coach = {
 
         case 'go_tab': {
           const t = ['search', 'jam', 'coach', 'tools'].indexOf(args.tab) >= 0 ? args.tab : 'search';
-          switchTab(t);
+          showTab(t);
           return { ok: true, tab: t };
         }
 
@@ -2856,7 +2886,7 @@ window.Coach = {
           if (args.q){
             const rows = (await coachSearch(args.q)).filter(r => r.valid && r.pdf_page);
             if (!rows.length) return { ok: false, error: `No chart found for "${args.q}"` };
-            switchTab('search');
+            showTab('search');
             $('#q').value = rows[0].title;
             await run();
             openSheet(rows[0]);
@@ -2953,7 +2983,7 @@ window.Coach = {
           // same state changes the buttons make, and a button only learns the
           // new state once the panel exists to show it - wiring after the start
           // left the button reading "Start" while the click was already running.
-          if (args.on) switchTab('tools');
+          if (args.on) showTab('tools');
           toolsLoad();
           if (args.bpm != null) Metro.setBpm(Number(args.bpm));
           if (args.beats != null) Metro.setBeats(Number(args.beats));
@@ -2968,7 +2998,7 @@ window.Coach = {
             toolsLoad();
             return { ok: true, running: false };
           }
-          switchTab('tools');
+          showTab('tools');
           toolsLoad();
           const go = document.querySelector('#t-go');
           if (!window.Tuner.running && go) go.click();
@@ -3248,10 +3278,24 @@ window.Coach = {
             return { ok: false, error: (vd && vd.detail) || ('HTTP ' + vr.status) };
           }
           const svg = await vr.text();
-          const side = document.querySelector('#sh-side');
-          if (side){ side.dataset.note = ''; side.innerHTML = svg; }
-          if (window.CoachSide && CoachSide.toggle) CoachSide.toggle(true);
-          return { ok: true, kind, value, url };
+          const openSheet = document.querySelector('#sheet');
+          const isOpen = !!(openSheet && openSheet.classList.contains('open'));
+          if (isOpen){
+            // A chart or a page is open, so the reference pane is the visible home.
+            const side = document.querySelector('#sh-side');
+            if (side){ side.dataset.note = ''; side.innerHTML = svg; }
+            if (window.CoachSide && CoachSide.toggle) CoachSide.toggle(true);
+            return { ok: true, kind, value, url, shown: 'the chart pane' };
+          }
+          // Nothing is open: the reference pane lives inside the sheet, so writing
+          // there would be invisible and the coach would describe a picture the
+          // player cannot see. Keep it in the coach tab and bring that tab up.
+          AGENT_VISUAL = '<h3>' + esc(String(kind)) + ' \u00b7 ' + esc(String(value)) +
+            '</h3>' + svg;
+          COACH.view = 'hub';
+          switchTab('coach');
+          renderCoach();
+          return { ok: true, kind, value, url, shown: 'the coach tab' };
         }
 
         default:
