@@ -439,6 +439,14 @@ r = c.get("/api/visual", params={"kind": "arpeggio", "value": "zzz"})
 check("an arpeggio of something that is not a chord is refused plainly",
       r.status_code == 400 and "not a chord" in r.json().get("detail", ""),
       r.json().get("detail", "")[:80])
+_sv = [t for t in server.COACH_TOOLS if t["function"]["name"] == "show_visual"][0]
+check("the visual takes no instrument from the coach, so it cannot pick the wrong one",
+      sorted(_sv["function"]["parameters"]["properties"]) == ["kind", "value"],
+      str(sorted(_sv["function"]["parameters"]["properties"])))
+_html = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+check("the picture is drawn in the player's own edition, not the coach's guess",
+      "const mine = (currentLearner().instrument || {}).edition || activeInst" in _html,
+      "read from the learner profile")
 r = c.get("/api/visual", params={"kind": "blob", "value": "x"})
 _vd = r.json().get("detail", "")
 check("a kind the generator does not draw names the kinds it knows",

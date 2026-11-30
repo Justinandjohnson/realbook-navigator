@@ -738,7 +738,7 @@ TOOLS = [
          'required': ['action'], 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'show_visual',
-        "description": "Draw something on the player's screen as a piano keyboard plus a staff, with every note named and, for a chord, each tone's degree. USE THIS EVERY TIME YOU NAME NOTES to practise - a chord, an arpeggio, a scale, an interval, or an explicit line. Naming notes in words alone is a fault. Pass the CONCERT chord symbol with the player's instrument and read the written notes off the picture; never transpose by hand. value is the chord symbol ('F#-7'), the scale ('Bb major'), the interval ('C P5'), or the written notes ('D4 F#4 A4 C5').",
+        "description": "Draw something on the player's screen as a piano keyboard plus a staff, with every note named and, for a chord, each tone's degree. USE THIS EVERY TIME YOU NAME NOTES to practise - a chord, an arpeggio, a scale, an interval, or an explicit line. Naming notes in words alone is a fault. Pass the CONCERT chord symbol; the app draws it in the player's own written key and you read the notes off the picture. Never transpose by hand. value is the chord symbol ('F#-7'), the scale ('Bb major'), the interval ('C P5'), or the written notes ('D4 F#4 A4 C5').",
         "parameters": {'properties': {
             'kind': {'description': 'chord (a stack), arpeggio (a chord played one note at '
                                     'a time, with root/3rd/5th/7th labelled), scale, '
@@ -748,9 +748,6 @@ TOOLS = [
             'value': {'description': "what to draw: a chord symbol like F#-7, a scale like "
                                      "'Bb major', an interval like 'C P5', or written notes "
                                      "like 'D4 F#4 A4 C5'",
-                      'type': 'string'},
-            'instrument': {'description': 'optional written key to draw in: C, Bb, Eb, F or '
-                                          'BassClef; defaults to C',
-                           'type': 'string'}},
+                      'type': 'string'}},
          'required': ['kind', 'value'], 'type': 'object'}}},
 ]
