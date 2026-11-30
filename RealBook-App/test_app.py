@@ -2655,6 +2655,19 @@ check("bottom rail: the chart keeps room to scroll clear of both",
 check("bottom rail: closing the chart takes the rail away",
       "if (window.Links) window.Links.clear();" in _html and "classList.remove('rails')" in _html)
 
+# ------------------------------------------------ the music is never covered
+_html_fit = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+check("music: the picture is sized against the room actually free",
+      "window.FitMusic" in _html_fit and "img.style.maxHeight = room + 'px'" in _html_fit)
+check("music: the free room is measured from the dock's content, not its box",
+      "getComputedStyle(vd).paddingTop" in _html_fit and "vd.getBoundingClientRect().top + pad" in _html_fit)
+check("music: the listen strip also marks the floor",
+      "strip.getBoundingClientRect().top" in _html_fit and "img.style.maxHeight" in _html_fit)
+check("music: every picture and every resize re-fits it",
+      "document.addEventListener('load', soon, true)" in _html_fit and "window.addEventListener('resize', soon)" in _html_fit)
+check("music: a zoomed chart is left to be big",
+      "body.classList.contains('zoomed')" in _html_fit)
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")
