@@ -275,7 +275,10 @@ input[type=search]::placeholder{color:var(--dim)}
 .iconbtn:active{transform:scale(.9)}
 .iconbtn:disabled{opacity:.3; cursor:default}
 .iconbtn.accent{background:linear-gradient(150deg, var(--amber), var(--amber-deep)); border-color:transparent; color:#2a1c05; box-shadow:0 1px 0 rgba(255,255,255,.55) inset, 0 6px 18px rgba(217,155,69,.4)}
-.sheet .body{flex:1; overflow:auto; padding:8px 10px 152px; -webkit-overflow-scrolling:touch;
+/* The bottom padding is the room the floating controls take: the listen strip
+   (about 56) plus the voice dock (about 120), so the last system of the chart
+   can always be scrolled clear of them instead of hiding behind them. */
+.sheet .body{flex:1; overflow:auto; padding:8px 10px 210px; -webkit-overflow-scrolling:touch;
   display:flex; flex-direction:column; align-items:center; justify-content:center}
 /* ---------- split view: chart on the left, reference on the right ---------- */
 .panes{flex:1; min-height:0; display:flex}
@@ -591,6 +594,24 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
 @media (min-width:861px){
   .sheet.split .links{display:block; max-height:20vh; padding-top:10px}
 }
+/* THE LISTEN STRIP NEVER TAKES ROOM FROM THE MUSIC. It was a flex row, so every
+   pixel of it came out of the chart and the last system was pushed off the page.
+   It now floats along the bottom edge instead: one row, sideways with a scroll
+   when there are many links, translucent so a hair of the page shows through.
+   The body's bottom padding is what lets the last system scroll clear of it. */
+#sh-links{position:absolute; left:0; right:0; bottom:0; z-index:60; flex:none;
+  display:flex; align-items:center; gap:0; max-height:none; max-width:none;
+  padding:8px calc(var(--pad-r) + 12px) 8px calc(var(--pad-l) + 12px);
+  overflow-x:auto; overflow-y:hidden; white-space:nowrap;
+  border-top:1px solid var(--glass-line);
+  background:color-mix(in srgb, var(--glass-bg-strong) 84%, transparent);
+  -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px)}
+#sh-links:empty{display:none}
+#sh-links h3{margin:0 12px 0 0; flex:none}
+#sh-links a{margin:0 6px 0 0; flex:none; padding:7px 13px}
+@media (min-width:861px){
+  .sheet.split #sh-links{display:flex; padding-top:8px; max-height:none}
+}
 /* Phones: keep the header to ONE tight row. The title keeps its space and
    ellipsises; turning the page (swipe) and zooming (pinch / double-tap) are
    gestures, so only the three buttons you cannot reach that way stay. */
@@ -886,6 +907,11 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
   pointer-events:none; transition:opacity .25s, transform .25s}
 .vdock.gone{opacity:0; transform:translateY(14px); pointer-events:none}
 @media (min-width:861px){ body.practicing .vdock{right:50%} }
+/* The listen strip floats along the bottom edge, so the dock steps up above it:
+   one row of links, then the one control you reach for with a horn in your hands,
+   never on top of each other. */
+body.rails .vdock{padding-bottom:calc(14px + 88px + env(safe-area-inset-bottom))}
+body.rails #ply{bottom:51px}
 /* The record button is the one control that is always red: it is the button you
    reach for with a horn in your hands, so it must never look like the others. */
 .vdock #vrec{background:linear-gradient(150deg,#e0483c,#b3261c); color:#fff;
@@ -988,7 +1014,11 @@ border:1px solid var(--glass-line); box-shadow:0 14px 38px rgba(0,0,0,.5);
 .txrow .lbl{font:600 11px var(--font-round); color:var(--dim); text-transform:uppercase; letter-spacing:.08em}
 
 /* ---- the player bar along the bottom of a chart: the player's own recording ---- */
-.ply{display:none; align-items:center; gap:9px; flex-wrap:wrap;
+/* The player is an overlay too: it must never be the thing that shortens the
+   page of music. When the listen strip is along the bottom edge the player sits
+   above it, so the two bars stack instead of covering each other. */
+.ply{position:absolute; left:0; right:0; bottom:0; z-index:62;
+  display:none; align-items:center; gap:9px; flex-wrap:wrap;
   padding:9px calc(var(--pad-r) + 12px) calc(9px + env(safe-area-inset-bottom)) calc(var(--pad-l) + 12px);
   border-top:1px solid var(--glass-line); background:var(--glass-bg-strong);
 background:var(--glass-bg); color:var(--tx);
@@ -1702,6 +1732,7 @@ document.addEventListener('keydown', e => {
 function close(){
   closeOtherPanes('');
   if (window.Grid) window.Grid.reset();
+  if (window.Links) window.Links.clear();
   $('#sheet').classList.remove('open');
   $('#sheet').classList.remove('can-play');
   if (window.Player) Player.stop();
@@ -9045,6 +9076,7 @@ window.Links = (() => {
     if (sheetEl && sheetEl.classList.contains('open') && strip){
       strip.innerHTML = html;
       strip.scrollTop = 0;
+      document.body.classList.add('rails');
       const metric = (p.kind === 'book')
         ? (p.book || '') + (p.page ? ', page ' + p.page : '')
         : (p.title || '');
@@ -9075,6 +9107,7 @@ window.Links = (() => {
 
   function clear(){
     if (strip) strip.innerHTML = '';
+    document.body.classList.remove('rails');
     lastHtml = '';
   }
 
