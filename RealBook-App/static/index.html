@@ -9148,6 +9148,65 @@ window.Links = (() => {
   return { show, clear, row, title, book, paint };
 })();
 
+// ---------- the music is never covered
+// The bottom controls float over the page, so the page has to be sized against
+// the room that is actually free. That height is measured when the picture
+// draws, never guessed in a stylesheet: the dock grows and shrinks as it talks,
+// records and scrolls its links, and a guess is always wrong eventually.
+window.FitMusic = (() => {
+  let queued = 0, again = 0;
+
+  function now(){
+    const sheet = $('#sheet');
+    if (!sheet || !sheet.classList.contains('open')) return null;
+    const body = sheet.querySelector('.body');
+    const img = $('#sh-img');
+    if (!body || !img) return null;
+    const bodyTop = body.getBoundingClientRect().top;
+    let floor = window.innerHeight;
+    const vd = document.querySelector('.vdock');
+    if (vd && !vd.classList.contains('gone')){
+      // the dock's box reaches the bottom edge; its CONTENT starts after its
+      // top padding, and that is the line the music must not cross
+      const pad = parseFloat(getComputedStyle(vd).paddingTop) || 0;
+      const top = vd.getBoundingClientRect().top + pad;
+      if (top > 0 && top < floor) floor = top;
+    }
+    const strip = $('#sh-links');
+    if (strip && strip.offsetParent){
+      const t = strip.getBoundingClientRect().top;
+      if (t > 0 && t < floor) floor = t;
+    }
+    const room = Math.max(240, Math.floor(floor - bodyTop - 12));
+    if (body.classList.contains('zoomed')) img.style.maxHeight = 'none';
+    else img.style.maxHeight = room + 'px';
+    body.style.paddingBottom = Math.max(8, Math.round(window.innerHeight - floor + 12)) + 'px';
+    return { room, floor: Math.round(floor), bodyTop: Math.round(bodyTop) };
+  }
+
+  // one paint, then one more after the dock has settled (fonts, wrapped links)
+  function soon(){
+    if (queued) return;
+    queued = requestAnimationFrame(() => {
+      queued = 0;
+      try { now(); } catch (e) {}
+      clearTimeout(again);
+      again = setTimeout(() => { try { now(); } catch (e) {} }, 220);
+    });
+  }
+
+  window.addEventListener('resize', soon);
+  document.addEventListener('load', soon, true);   // every chart and page picture
+  const sheet = $('#sheet');
+  if (sheet) new MutationObserver(soon).observe(sheet, { attributes: true, attributeFilter: ['class'] });
+  const dock = document.querySelector('.vdock');
+  if (dock) new MutationObserver(soon).observe(dock, { attributes: true, childList: true, subtree: true });
+  const strip = $('#sh-links');
+  if (strip) new MutationObserver(soon).observe(strip, { childList: true, attributes: true });
+
+  return { now, soon };
+})();
+
 // ---------- practise from the books
 // The drills are the books, not the model. The server picks real pages of real
 // books on the shelf from the tune's own changes; this pane shows them big,
