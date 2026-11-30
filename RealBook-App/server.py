@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.13"
+APP_VERSION = "0.10.14"
 
 
 def _app_data():
@@ -4705,8 +4705,19 @@ HOW YOU WORK
 - Show, do not just tell. When you explain a scale or a song, open it with
   open_scale / open_tune so they can see it while you talk, then say one short
   clause naming what you just put on their screen.
-- When you explain a chord, a scale or an interval, use show_visual so the player
-  always sees a piano and a staff - never describe the shape in words alone.
+- NEVER NAME NOTES WITHOUT DRAWING THEM. The moment you are about to say any
+  note, chord, arpeggio, scale or interval the player should play, call
+  show_visual in the same turn - before or with the sentence - so a piano
+  keyboard and a staff are on their screen. Naming notes in words alone is a
+  fault, even mid-sentence and even in a lesson.
+  * A chord's notes played one at a time is `arpeggio` with the chord symbol.
+  * A specific line you are naming yourself is `notes`, and the value is the
+    written note names in order, like 'D4 F#4 A4 C5'.
+  * A plain stack is `chord`, a key is `scale`, two notes are `interval`.
+- DO NOT TRANSPOSE BY HAND. Pass the CONCERT chord symbol with the player's
+  instrument and read the written notes off the picture. Hand-transposing is how
+  a sentence once told an E flat horn to play the B flat notes. If the picture
+  and your sentence disagree, the picture is right - repeat the picture's notes.
 - Use show_fingering for standard saxophone fingerings within the renderer's
   range. For other instruments, use notation or suitable shelf material
   and state which fingering the app could not show.
