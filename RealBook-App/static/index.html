@@ -970,6 +970,7 @@ border-top:1px solid var(--glass-line)}
     <div class="instgroup">
       <span class="instlabel">I&nbsp;play</span>
       <div class="instbar" id="instbar"></div>
+      <button class="iconbtn" id="sh-settings" title="settings" aria-label="settings">&#9881;</button>
     </div>
   </div>
 
@@ -8505,6 +8506,152 @@ window.Tuner = {
   });
 
   window.AppMap = { open, close };
+})();
+</script>
+<script>
+/* ---------- settings ----------
+   The keys the coach needs, kept in the app instead of in a developer's
+   environment. It reads GET /api/settings, which reports where each key came
+   from and never returns a value, and writes through POST /api/settings/keys.
+   Reachable from the gear in the top bar, on every tab and with no chart open,
+   so a new install can be taught to listen without a terminal.
+*/
+(function(){
+  const css = document.createElement('style');
+  css.textContent =
+    '#settings{position:fixed; inset:0; z-index:70; display:none; overflow:auto; padding:26px 22px 80px;' +
+    ' background:rgba(14,12,10,.96); color:var(--tx); font:500 14px/1.55 var(--font-round)}' +
+    '#settings.on{display:block}' +
+    '#settings .wrap{max-width:720px; margin:0 auto}' +
+    '#settings h2{margin:0 0 2px; font:680 22px var(--font-round); letter-spacing:-.01em}' +
+    '#settings .sub{color:var(--dim); font-size:12.5px; margin:0 0 18px}' +
+    '#settings .x{position:sticky; top:0; float:right; background:var(--glass-bg-strong); border:1px solid var(--glass-line);' +
+    ' color:var(--tx); border-radius:10px; padding:6px 12px; cursor:pointer; font:600 12.5px var(--font-round)}' +
+    '#settings h3{margin:18px 0 8px; font:660 13px var(--font-round); text-transform:uppercase; letter-spacing:.08em; color:var(--amber)}' +
+    '#settings .krow{display:grid; grid-template-columns:150px 1fr; gap:10px; align-items:baseline; padding:7px 0;' +
+    ' border-top:1px solid var(--glass-line)}' +
+    '#settings .krow .kname{font-weight:600}' +
+    '#settings .krow .kval{color:var(--dim)}' +
+    '#settings .krow.ok .kval b{color:var(--ok, #6fd08c)}' +
+    '#settings label{display:block; margin:12px 0 0}' +
+    '#settings label span{display:block; font-size:12px; color:var(--dim); margin:0 0 5px}' +
+    '#settings input{width:100%; box-sizing:border-box; padding:10px 12px; border-radius:12px;' +
+    ' border:1px solid var(--glass-line); background:var(--glass-bg-strong); color:var(--tx);' +
+    ' font:500 14px var(--font-mono, ui-monospace, monospace)}' +
+    '#settings .row{margin-top:16px; display:flex; gap:10px; align-items:center; flex-wrap:wrap}' +
+    '#settings button.go{background:linear-gradient(150deg, var(--amber), var(--amber-deep)); color:#20160a;' +
+    ' border:1px solid transparent; border-radius:12px; padding:10px 16px; font:650 13.5px var(--font-round); cursor:pointer}' +
+    '#settings button.go[disabled]{opacity:.5; cursor:default}' +
+    '#settings .note{margin:10px 0 0; font-size:12.5px; color:var(--dim)}' +
+    '#settings .note.bad{color:#f08a8a}' +
+    '#settings .path{font:500 12px var(--font-mono, ui-monospace, monospace); color:var(--dim); word-break:break-all}' +
+    '@media (max-width:640px){#settings .krow{grid-template-columns:1fr; gap:1px}}';
+  document.head.appendChild(css);
+
+  const el = document.createElement('div');
+  el.id = 'settings';
+  document.body.appendChild(el);
+
+  let data = null;
+
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"]/g,
+      c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  }
+
+  function keyRows(){
+    if (!data) return '<p class="note">Reading the app’s settings…</p>';
+    return (data.keys || []).map(k =>
+      '<div class="krow' + (k.present ? ' ok' : '') + '">' +
+        '<div class="kname">' + esc(k.label) + '</div>' +
+        '<div class="kval">' + (k.present
+          ? '<b>set</b> · ' + esc(k.hint) + ' · ' + esc(k.source)
+          : 'not set') + '</div>' +
+      '</div>').join('');
+  }
+
+  function paint(note, bad){
+    el.innerHTML =
+      '<div class="wrap"><button class="x" id="set-x">Close</button>' +
+      '<h2>Settings</h2>' +
+      '<p class="sub">' + (data ? esc(data.version) + ' · ' : '') +
+        'the keys the coach listens with</p>' +
+      '<h3>Keys this app can see</h3>' + keyRows() +
+      '<p class="note">' + (data ? esc(data.note) : '') + '</p>' +
+      '<h3>Paste a key</h3>' +
+      '<label><span>OpenAI key — the coach’s voice and the ear</span>' +
+        '<input id="set-openai" type="password" autocomplete="off" spellcheck="false" placeholder="sk-…"></label>' +
+      '<label><span>OpenRouter key — optional, for the other models</span>' +
+        '<input id="set-openrouter" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-…"></label>' +
+      '<div class="row"><button class="go" id="set-save">Save</button>' +
+        '<span class="note' + (bad ? ' bad' : '') + '" id="set-note">' +
+        esc(note || 'A key already on this Mac is used without pasting anything.') +
+        '</span></div>' +
+      (data ? '<h3>Where things live</h3>' +
+        '<p class="path">Music library: ' + esc(data.data_root) + '</p>' +
+        '<p class="path">Keys file: ' + esc(data.keys_file) +
+          (data.keys_file_writable ? '' : ' (not writable)') + '</p>' : '');
+    el.querySelector('#set-x').addEventListener('click', close);
+    el.querySelector('#set-save').addEventListener('click', save);
+  }
+
+  function note(text, bad){
+    const n = el.querySelector('#set-note');
+    if (!n) return;
+    n.textContent = text;
+    n.classList.toggle('bad', !!bad);
+  }
+
+  async function load(){
+    try {
+      const r = await fetch('/api/settings');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      data = await r.json();
+    } catch (e){
+      data = null;
+      paint('The settings could not be read: ' + String(e.message || e) + '.', true);
+      return;
+    }
+    paint('', false);
+  }
+
+  async function save(){
+    const body = {};
+    const openai = el.querySelector('#set-openai').value.trim();
+    const openrouter = el.querySelector('#set-openrouter').value.trim();
+    if (openai) body.openai_api_key = openai;
+    if (openrouter) body.openrouter_api_key = openrouter;
+    const btn = el.querySelector('#set-save');
+    btn.disabled = true;
+    note('Saving…', false);
+    try {
+      const r = await fetch('/api/settings/keys', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || d.error || ('HTTP ' + r.status));
+      data = { ...(data || {}), ...d };
+      paint('Saved. The coach will use it as soon as you tap Start listening.', false);
+    } catch (e){
+      note(String(e.message || e), true);
+      btn.disabled = false;
+    }
+  }
+
+  function open(){ el.classList.add('on'); load(); }
+  function close(){ el.classList.remove('on'); }
+
+  document.addEventListener('click', function(ev){
+    const b = ev.target.closest && ev.target.closest('#sh-settings');
+    if (b){ ev.preventDefault(); ev.stopPropagation(); open(); }
+  }, true);
+
+  document.addEventListener('keydown', function(ev){
+    if (ev.key === 'Escape' && el.classList.contains('on')) close();
+  });
+
+  window.Settings = { open, close };
 })();
 </script>
 </body>

@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.8"
+APP_VERSION = "0.10.9"
 
 
 def _app_data():
@@ -89,13 +89,53 @@ def _app_data():
     return Path(base) / "realbook"
 
 
+# The keys this app knows by name. A keys file may carry others (a person may
+# keep a spare), and those are loaded too, but only these three are reported.
+KEY_NAMES = ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "REALBOOK_SENTRY_DSN")
+
+# Where each key came from, so the settings screen can say "already on this Mac"
+# rather than letting the player think they pasted it. name -> (label, detail).
+KEY_SOURCES = {}
+
+_LAUNCH_AGENT = Path.home() / "Library" / "LaunchAgents" / "com.jjohnson.realbook.plist"
+
+
+def _keys_file() -> Path:
+    """The keys file this app writes: its own, in the per-user data directory."""
+    return _app_data() / "keys.json"
+
+
+def _keys_from_launch_agent():
+    """The keys this Mac's launch agent carries, or {} when there are none.
+
+    A machine that runs the app from a launch agent keeps its long-lived keys in
+    that agent's plist. Reading them here is what lets an installed app run the
+    coach on an already-configured Mac with nothing pasted. Only the three known
+    names are taken, and a plist that is missing, unreadable or shaped otherwise
+    is simply not a source - there is no second guess at where keys might be.
+    """
+    try:
+        import plistlib
+        with open(_LAUNCH_AGENT, "rb") as fh:
+            environment = (plistlib.load(fh).get("EnvironmentVariables") or {})
+        return {name: str(environment[name]).strip() for name in KEY_NAMES
+                if str(environment.get(name) or "").strip()}
+    except Exception:
+        return {}
+
+
 def _load_keys() -> None:
-    """Populate os.environ from a private keys file, so the long-lived API keys
-    do not have to sit in the launchd plist. Values are only ever written into
-    this process's environment; they are never logged and never returned to a
-    client. Anything already set in the environment wins."""
+    """Populate os.environ from every place this app keeps its API keys.
+
+    Order, each later source only filling a gap: the environment, a keys file
+    beside the program (a developer's), the app data keys file (what the settings
+    screen writes), the legacy directory, and last the launch agent's plist (what
+    this Mac already has). Values are only ever written into this process's
+    environment; they are never logged and never returned to a client. Anything
+    already set wins, so an explicit choice is never overridden.
+    """
     for p in (Path(__file__).resolve().parent / "keys.json",
-              _app_data() / "keys.json",
+              _keys_file(),
               Path.home() / "Library" / "Application Support" / "realbook" / "keys.json"):
         try:
             text = p.read_text(encoding="utf-8")
@@ -117,6 +157,19 @@ def _load_keys() -> None:
                 _DOTENV["names"].append(name)
             if value and name not in os.environ:
                 os.environ[name] = value
+                KEY_SOURCES.setdefault(
+                    name, ("saved in this app", str(p))
+                    if p == _keys_file() else ("already on this Mac", str(p)))
+    for name, value in _keys_from_launch_agent().items():
+        if name not in os.environ:
+            os.environ[name] = value
+            KEY_SOURCES.setdefault(
+                name, ("already on this Mac", "the launch agent on this Mac"))
+    # A key that was already in the environment when the process started is this
+    # Mac's own configuration, not something saved from the settings screen.
+    for name in KEY_NAMES:
+        if name in os.environ and name not in KEY_SOURCES:
+            KEY_SOURCES[name] = ("already on this Mac", "the environment")
 
 
 _load_keys()
@@ -506,6 +559,105 @@ def _exercise_row(cat, idx):
 
 
 # ------------------------------------------------------------------------- API
+
+# ------------------------------------------------------------ the settings keys
+
+_KEY_FIELDS = (
+    ("openai_api_key", "OPENAI_API_KEY", "OpenAI key"),
+    ("openrouter_api_key", "OPENROUTER_API_KEY", "OpenRouter key"),
+    ("realbook_sentry_dsn", "REALBOOK_SENTRY_DSN", "Sentry DSN"),
+)
+
+
+def _masked(value):
+    """A key reduced to a hint: a few leading characters and the last four."""
+    if not value:
+        return ""
+    if len(value) <= 12:
+        return "\u2026"
+    return value[:3] + "\u2026" + value[-4:]
+
+
+def _keys_report():
+    """Every key this app knows, described but never revealed."""
+    out = []
+    for field, name, label in _KEY_FIELDS:
+        value = (os.environ.get(name) or "").strip()
+        source, detail = KEY_SOURCES.get(name, ("", ""))
+        out.append({"field": field, "name": name, "label": label,
+                    "present": bool(value), "length": len(value),
+                    "source": source if value else "",
+                    "detail": detail if value else "",
+                    "hint": _masked(value)})
+    return out
+
+
+@app.get("/api/settings")
+def api_settings():
+    """What this app is, where it keeps things, and which keys it can see.
+
+    A key's value never appears here - only whether it is present, how long it
+    is, where it came from and a hint. The settings screen renders this, and a
+    person reading the JSON learns nothing they could spend.
+    """
+    keys_file = _keys_file()
+    try:
+        writable = keys_file.parent.is_dir() and os.access(keys_file.parent, os.W_OK)
+    except OSError:
+        writable = False
+    return {"ok": True, "version": APP_VERSION, "frozen": FROZEN,
+            "data_root": str(BASE), "keys_file": str(keys_file),
+            "keys_file_writable": bool(writable), "keys": _keys_report(),
+            "note": ("A key already on this Mac is used automatically. A key you "
+                     "paste here is saved in this app and takes effect at once.")}
+
+
+@app.post("/api/settings/keys")
+async def api_settings_keys(request: Request):
+    """Save one pasted key, privately, and use it without a restart."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "the settings request was not JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "the settings request was not an object")
+    wanted = {}
+    for field, name, label in _KEY_FIELDS:
+        if field not in body:
+            continue
+        value = str(body.get(field) or "").strip()
+        if not value:
+            continue
+        if len(value) < 20:
+            raise HTTPException(400, "%s does not look like a key - it is only %d "
+                                     "characters" % (label, len(value)))
+        wanted[name] = value
+    if not wanted:
+        raise HTTPException(400, "no key was given - paste one and save again")
+    keys_file = _keys_file()
+    existing = {}
+    if keys_file.exists():
+        try:
+            got = json.loads(keys_file.read_text(encoding="utf-8"))
+            if isinstance(got, dict):
+                existing = {str(k): str(v or "") for k, v in got.items()}
+        except Exception:
+            existing = {}
+    existing.update(wanted)
+    try:
+        keys_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = keys_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, keys_file)
+    except OSError as e:
+        raise HTTPException(500, "the key could not be saved: %s" % e)
+    for name, value in wanted.items():
+        os.environ[name] = value
+        KEY_SOURCES[name] = ("saved in this app", str(keys_file))
+    return {"ok": True, "saved": [f for f, n, _l in _KEY_FIELDS if n in wanted],
+            "keys_file": str(keys_file), "keys": _keys_report()}
+
 
 @app.get("/api/map")
 def api_map():
