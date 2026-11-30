@@ -197,6 +197,15 @@ def judge(wav, meta=None, notes=None, timeout=120):
             break
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:300]
+            # An account with no credits answers 429 for every call, retrying will
+            # never fix it, and the raw provider JSON tells the player nothing.
+            # This is the one 429 worth naming plainly and not retrying.
+            if e.code == 429 and "insufficient_quota" in detail:
+                raise AuditionError(
+                    "the ear cannot listen because the OpenAI account has run out "
+                    "of credits - add credits at "
+                    "https://platform.openai.com/settings/organization/billing/ "
+                    "and it will work again. Nothing else in the app needs it.")
             last = AuditionError("the ear could not be reached: %s %s" % (e.code, detail))
             if e.code not in (429, 500, 502, 503, 504):
                 raise last
