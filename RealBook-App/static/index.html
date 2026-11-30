@@ -953,6 +953,15 @@ border:1px solid var(--glass-line); box-shadow:0 14px 38px rgba(0,0,0,.5);
   .nota g.on .nh{fill:var(--amber)}
   .nota g.on .hl{opacity:.3; transition:opacity .12s linear}
   .nota g.on .stm{stroke:var(--amber)}
+  /* the plain-words card: what the coach says in the simplest form it can */
+  .eli{padding:2px 0 4px}
+  .eli h3{margin:0 0 8px}
+  .eli h4{margin:12px 0 6px; font:650 12px var(--font-round); letter-spacing:.08em; text-transform:uppercase; color:var(--dim)}
+  .eli p{margin:0 0 10px; font-size:14px; line-height:1.5}
+  .eli p.eli-plain{font-size:15px; color:var(--tx)}
+  .eli p.eli-like{margin:0 0 10px; padding:10px 12px; border-left:3px solid var(--amber); border-radius:0 10px 10px 0; background:var(--glass-bg-strong)}
+  .eli p.eli-try{margin:0; padding:10px 12px; border-radius:12px; border:1px dashed color-mix(in srgb, var(--amber) 40%, var(--glass-line))}
+  .eli .eli-note{display:inline-block; margin:0 4px 4px 0; padding:3px 9px; border-radius:999px; border:1px solid var(--glass-line); background:var(--glass-bg); font:650 13px var(--font-round)}
   .exnote{font-size:13px;color:var(--dim);line-height:1.5}
   .whoq{width:100%;padding:12px 14px;margin:2px 0 10px;border-radius:14px;
     border:1px solid var(--glass-line);background:var(--glass-bg-strong);color:var(--tx);
@@ -3463,6 +3472,81 @@ window.Coach = {
             return { ok: true, action: 'stop', id: r.id, count: r.count, notes: r.notes };
           }
           return { ok: false, error: 'record_take needs action "start" or "stop".' };
+        }
+
+        case 'explain': {
+          // Plain words, on screen. The coach supplies the sentences; every fact
+          // on the card (the note names, their pitches, the sound) comes from the
+          // app itself, so an explanation cannot drift away from the music.
+          const topic = String(args.topic || '').trim();
+          const plain = String(args.plain || '').trim();
+          if (!topic) return { ok: false, error: 'A topic is required - what should be explained?' };
+          if (!plain) return { ok: false, error: 'A plain explanation is required for "' + topic + '".' };
+          const like = String(args.like || '').trim();
+          const tryThis = String(args.try_this || args.try || '').trim();
+          const mine = (currentLearner().instrument || {}).edition || activeInst || '';
+          async function factsOf(kind, value){
+            const r = await fetch('/api/visual?kind=' + encodeURIComponent(kind) +
+              '&value=' + encodeURIComponent(value) +
+              (mine ? '&instrument=' + encodeURIComponent(mine) : '') + '&fmt=json');
+            if (!r.ok) return null;
+            const d = await r.json();
+            const names = (d.notes || []).map(n => n.name);
+            return names.length ? { names: names, label: d.label } : null;
+          }
+          let sound = [], factLabel = '';
+          if (args.chord){
+            const c = await factsOf('arpeggio', String(args.chord));
+            if (c){ sound = c.names; factLabel = c.label + ' - its notes, one at a time'; }
+          } else if (args.scale){
+            const s = await factsOf('scale', String(args.scale));
+            if (s){ sound = s.names; factLabel = s.label + ' - the notes of that scale'; }
+          }
+          const bits = ['<h3>In plain words \u00b7 ' + esc(topic) + '</h3>',
+                        '<p class="eli-plain">' + esc(plain) + '</p>'];
+          if (like) bits.push('<p class="eli-like"><b>Think of it like this:</b> ' + esc(like) + '</p>');
+          if (sound.length){
+            bits.push('<h4>' + esc(factLabel) + '</h4>');
+            bits.push(sound.map(n => '<span class="eli-note">' + esc(n) + '</span>').join(''));
+          }
+          if (tryThis) bits.push('<p class="eli-try"><b>Try this:</b> ' + esc(tryThis) + '</p>');
+          const playHtml = sound.length
+            ? '<button class="vplay" type="button">\u25b6 Hear it</button>'
+            : '';
+          const card = '<div class="eli">' + bits.join('') + playHtml + '<div class="vshow"></div></div>';
+          const openSheetEl = document.querySelector('#sheet');
+          const isOpen = !!(openSheetEl && openSheetEl.classList.contains('open'));
+          if (isOpen){
+            const side = document.querySelector('#sh-side');
+            if (!side) return { ok: false, error: 'The reference pane is not on screen.' };
+            let box = side.querySelector('#sh-eli');
+            if (!box){
+              box = document.createElement('div');
+              box.id = 'sh-eli';
+              box.style.margin = '0 0 12px';
+              side.insertBefore(box, side.firstChild);
+            }
+            box.innerHTML = card;
+            const pb = box.querySelector('.vplay');
+            if (pb) pb.addEventListener('click', () => {
+              const host = box.querySelector('.vshow');
+              if (!window.Notation || !Notation.play(sound, { host: host })) pb.textContent = 'nothing to play';
+              else pb.textContent = '\u25b6 Play again';
+            });
+            side.scrollTop = 0;
+            if (window.CoachSide && CoachSide.toggle) CoachSide.toggle(true);
+            return { ok: true, topic, shown: 'the chart pane',
+                     facts: sound.length ? sound.join(' ') : 'none - no chord or scale was given',
+                     note: 'the plain explanation is on screen; say only the short spoken version' };
+          }
+          AGENT_SOUND = sound;
+          AGENT_VISUAL = card;
+          COACH.view = 'hub';
+          switchTab('coach');
+          renderCoach();
+          return { ok: true, topic, shown: 'the coach tab',
+                   facts: sound.length ? sound.join(' ') : 'none - no chord or scale was given',
+                   note: 'the plain explanation is on screen; say only the short spoken version' };
         }
 
         case 'show_visual': {

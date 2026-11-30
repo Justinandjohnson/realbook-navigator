@@ -749,6 +749,20 @@ TOOLS = [
                      'type': 'string'}},
          'required': ['action'], 'type': 'object'}}},
     {"type": "function", "function": {
+        "name": 'explain',
+        "description": "Explain something in the plainest words and PUT IT ON SCREEN as a card beside the chart, for explain, simpler, ELI15 or 'I don't get it'. The card holds your plain sentences, one comparison, one thing to try, and the app's own notes to hear. Assume no theory.",
+        "parameters": {'properties': {
+            'topic': {'description': "what is being explained, e.g. 'ii-V-I'", 'type': 'string'},
+            'plain': {'description': 'two or three short sentences, no term undefined',
+                      'type': 'string'},
+            'like': {'description': 'one everyday comparison', 'type': 'string'},
+            'try_this': {'description': 'one thing to play now', 'type': 'string'},
+            'chord': {'description': "optional CONCERT chord to name and sound, e.g. 'F#-7'",
+                      'type': 'string'},
+            'scale': {'description': "optional scale to name and sound, e.g. 'Bb major'",
+                      'type': 'string'}},
+         'required': ['topic', 'plain'], 'type': 'object'}}},
+    {"type": "function", "function": {
         "name": 'show_visual',
         "description": "Draw something on the player's screen as a piano keyboard plus a staff, with every note named and, for a chord, each tone's degree. USE THIS EVERY TIME YOU NAME NOTES to practise - a chord, an arpeggio, a scale, an interval, or an explicit line. Naming notes in words alone is a fault. Pass the CONCERT chord symbol; the app draws it in the player's own written key and you read the notes off the picture. Never transpose by hand. value is the chord symbol ('F#-7'), the scale ('Bb major'), the interval ('C P5'), or the written notes ('D4 F#4 A4 C5').",
         "parameters": {'properties': {
