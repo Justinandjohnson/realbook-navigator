@@ -435,6 +435,90 @@ check("the editor's key list carries every spelling the model accepts",
            "G", "G#", "Ab", "A", "A#", "Bb", "B")),
       _kept[:120])
 
+# ------------------------------------------------------------- the settings keys
+# A key is only ever described, never returned, and a pasted key is written into
+# the app's own file with owner-only permissions so the coach can listen without
+# a developer's environment. A key already on the machine is used with nothing
+# pasted at all.
+import json as _json  # noqa: E402
+import os as _os      # noqa: E402
+
+_r = c.get("/api/settings")
+_sd = _r.json() if _r.status_code == 200 else {}
+check("the settings answer with the version and the keys it knows",
+      _r.status_code == 200 and _sd.get("version") == server.APP_VERSION
+      and len(_sd.get("keys") or []) == 3
+      and _sd.get("data_root") and _sd.get("keys_file"),
+      f"{_sd.get('version')} · {len(_sd.get('keys') or [])} keys")
+
+_leak = [k["name"] for k in (_sd.get("keys") or [])
+         if k["present"] and k["length"] > 12
+         and (_os.environ.get(k["name"]) or "")[:12] in _json.dumps(_sd)]
+check("no key value is ever returned by the settings", not _leak, str(_leak))
+
+_short = c.post("/api/settings/keys", json={"realbook_sentry_dsn": "abc"})
+check("a value far too short to be a key is refused, naming the field",
+      _short.status_code == 400
+      and "Sentry DSN" in _short.json().get("detail", "")
+      and "3 characters" in _short.json().get("detail", ""),
+      _short.json().get("detail", "")[:80])
+
+_empty = c.post("/api/settings/keys", json={})
+check("a save with nothing pasted is refused in one sentence",
+      _empty.status_code == 400
+      and "no key was given" in _empty.json().get("detail", ""),
+      _empty.json().get("detail", "")[:80])
+
+# The dummy goes in the Sentry field: the DSN is read once at import, so a value
+# set now cannot reach the network. It is removed again below, so this machine's
+# real keys are the ones in force.
+_DUMMY = "https://dummy" + "0" * 24 + "@example.invalid/1"
+_DSN_FILE = server._keys_file()
+_HAD_FILE = _DSN_FILE.exists()
+_saved = c.post("/api/settings/keys", json={"realbook_sentry_dsn": _DUMMY})
+_saved_d = _saved.json()
+_row = [k for k in (_saved_d.get("keys") or []) if k["name"] == "REALBOOK_SENTRY_DSN"]
+check("a pasted key is saved and used at once",
+      _saved.status_code == 200 and _row and _row[0]["present"]
+      and _row[0]["source"] == "saved in this app"
+      and _os.environ.get("REALBOOK_SENTRY_DSN") == _DUMMY,
+      f"{_saved.status_code} {(_row or [{}])[0].get('source')}")
+check("the saved key file is private to its owner",
+      _DSN_FILE.exists()
+      and (_os.stat(_DSN_FILE).st_mode & 0o777) == 0o600,
+      oct(_os.stat(_DSN_FILE).st_mode & 0o777) if _DSN_FILE.exists() else "no file")
+check("saving one key leaves the others alone",
+      all(k["present"] for k in (_saved_d.get("keys") or [])
+          if k["name"] in ("OPENAI_API_KEY", "OPENROUTER_API_KEY")),
+      str([(k["name"], k["present"]) for k in (_saved_d.get("keys") or [])]))
+
+# put the machine back exactly as it was
+try:
+    _kept_keys = _json.loads(_DSN_FILE.read_text(encoding="utf-8"))
+except Exception:
+    _kept_keys = {}
+_kept_keys.pop("REALBOOK_SENTRY_DSN", None)
+if _kept_keys or _HAD_FILE:
+    _DSN_FILE.write_text(_json.dumps(_kept_keys, indent=2) + "\n", encoding="utf-8")
+    _os.chmod(_DSN_FILE, 0o600)
+else:
+    _DSN_FILE.unlink()
+_os.environ.pop("REALBOOK_SENTRY_DSN", None)
+server.KEY_SOURCES.pop("REALBOOK_SENTRY_DSN", None)
+check("the test's dummy key is gone again",
+      "REALBOOK_SENTRY_DSN" not in (_os.environ)
+      and not any(k["name"] == "REALBOOK_SENTRY_DSN" and k["present"]
+                  for k in (c.get("/api/settings").json().get("keys") or [])),
+      "removed")
+
+_tw = _json.loads((_Path(str(server.__file__)).parent / "src-tauri"
+                   / "tauri.conf.json").read_text(encoding="utf-8"))
+_win = (_tw.get("app", {}).get("windows") or [{}])[0]
+check("the installed window opens full size",
+      _win.get("maximized") is True and _win.get("minWidth", 0) >= 960
+      and _win.get("minHeight", 0) >= 640,
+      f"maximized={_win.get('maximized')} min={_win.get('minWidth')}x{_win.get('minHeight')}")
+
 # ------------------------------------------------------- composers / artists
 r = c.get("/api/creators", params={"inst": "Eb"})
 _cr = r.json()
