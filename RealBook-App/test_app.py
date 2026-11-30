@@ -123,7 +123,7 @@ check("router hard-pins DeepSeek by exclusion", j.get("excluded_families", 0) >=
 
 r = c.get("/api/coach/tools")
 _names = [t.get("name") for t in r.json().get("tools", [])]
-check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 63,
+check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 64,
       f"{len(_names)} tools")
 check("the coach can enumerate scale ids", "list_scales" in _names)
 check("the coach can brief the page that is open", "brief_page" in _names)
@@ -2312,7 +2312,7 @@ for _tool in ("read_chart_grid", "edit_chord", "set_chart_key", "set_chart_feel"
               "separate_stems", "hear_chords", "record_take", "show_visual"):
     check(f"the coach can {_tool}", _tool in _names)
 check("the tool list and the page's actions agree in count",
-      len(_names) == 63, f"{len(_names)} tools")
+      len(_names) == 64, f"{len(_names)} tools")
 
 # ------------------------------------------- one catalog, three doors (tool-surfaces)
 # tools/catalog.py is the ONLY place an action is described: the chat list, the
@@ -2549,6 +2549,35 @@ check("links: the coach's own link actions put the links on screen",
       "Links.show" in _html and _html.count("Links.show") >= 3)
 check("playback: the coach picture asks for its notes, not just the drawing",
       "fmt=json" in _html)
+
+# ------------------------------------------- expanding a page, and the horn
+_r = c.get("/api/exercise/expand?cat=scales&idx=3&page=7&bars=4")
+_ex = _r.json()
+_r2 = c.get("/api/notation/scales/3/7?convert=1")
+_fig = [b for b in (_r2.json().get("measures") or []) if b.get("notes")][:1]
+check("expand: a page's own figure is what the expansion starts from",
+      _r.status_code == 200 and _ex.get("ok") and _fig and _ex["figure"] == _fig[0]["notes"],
+      f"{_ex.get('figure')} vs {_fig[0]['notes'] if _fig else None}")
+check("expand: every bar is built by moving that figure up the key",
+      len(_ex.get("measures") or []) >= 3 and all(m["notes"] for m in _ex["measures"]),
+      _ex.get("reading", "")[:90])
+check("expand: the page's own notes come back, never new material",
+      "comes from the figure printed on page" in (_ex.get("note") or ""))
+_r = c.get("/api/exercise/expand?cat=tone&idx=3&page=15")
+_j = _r.json()
+check("expand: a page that cannot be read offers no expansion",
+      _j.get("ok") is False and "cannot be read" in (_j.get("note") or "") + (_j.get("reason") or ""),
+      _j.get("reason", ""))
+_html = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+check("expand: the page has a button for it, and draws what it plays",
+      'id="ex-expand"' in _html and 'function picture(host, ex, tempo)' in _html and ".nota g.on .nh" in _html)
+check("expand: the coach can build on the page as well",
+      "expand_page" in _names and "case 'expand_page'" in _html)
+check("horn: every take carries the instrument that played it",
+      _html.count("learner_instrument") >= 4,
+      f"{_html.count('learner_instrument')} places")
+check("horn: a take with no horn in its header uses the horn the app is set to",
+      "horn = LEARNER.read().get(\"active_instrument\")" in _Path(str(server.__file__)).read_text())
 
 print()
 if fails:

@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.19"
+APP_VERSION = "0.10.20"
 
 
 def _app_data():
@@ -1676,6 +1676,102 @@ def _plan_steps(root, minor, songs, scales, sections, pages):
     return steps
 
 
+# ------------------------------------------------- expanding what a page gives
+# The player asked for the book's own material to be taken further, not replaced.
+# So an expansion is built ONLY from the figure printed on the page: the same
+# notes, sequenced up the key the page is written in. Nothing new is invented -
+# if the page cannot be read, or does not say its key, the honest answer is no.
+
+def _name_midi(name):
+    """'C4' -> 60."""
+    m = re.match(r"^([A-Ga-g])([#b]{0,2})(-?\d)$", str(name or "").strip())
+    if not m:
+        return None
+    letter = m.group(1).upper()
+    alter = 1 if "#" in m.group(2) else -1 if "b" in m.group(2) else 0
+    return (_NAT[letter] + alter) % 12 + (int(m.group(3)) + 1) * 12
+
+
+def _expand_page(cat, idx, page, key="", bars=4):
+    """The page's own figure, sequenced up its own key: I, II, III, V, home."""
+    row = _exercise_row(cat, idx)
+    if notation_ai is None:
+        raise HTTPException(503, "the pages cannot be read on this build")
+    if page < 1 or page > row["pages"]:
+        raise HTTPException(404, "page out of range")
+    rec = notation_ai.read_page(row["dir"] / row["file"], page)
+    if not rec.get("readable"):
+        return {"ok": False, "category": cat, "idx": idx, "page": page,
+                "book": row["title"], "author": row["author"],
+                "reason": rec.get("reason") or "this page could not be read",
+                "note": "this page cannot be read, so there is nothing here to build on"}
+    figures = [b for b in (rec.get("bars") or []) if (b.get("notes") or [])]
+    if not figures:
+        return {"ok": False, "category": cat, "idx": idx, "page": page,
+                "book": row["title"], "author": row["author"],
+                "reason": "no notes were found on this page",
+                "note": "there are no notes on this page to build on"}
+    figure = list(figures[0]["notes"])
+    said = key or rec.get("key") or ""
+    root, minor = _parse_key(said)
+    if not root:
+        return {"ok": False, "category": cat, "idx": idx, "page": page,
+                "book": row["title"], "author": row["author"],
+                "reason": "the page does not say what key it is in",
+                "note": "without the key this page is in, an expansion would be a guess"}
+    root_l, root_alt = _split_root(root)
+    root = (root_l or "C") + _acc_str(root_alt)
+    scale = _spell_scale(root, minor)
+    tonic = _NAT[scale[0]["letter"]] + (1 if scale[0]["acc"] == "#" else -1 if scale[0]["acc"] == "b" else 0)
+    fifths = _fifths_for(root, minor)
+    order = [0, 1, 2, 4][:max(1, min(int(bars or 4), 4))]
+    deg_pcs = [(_NAT[s["letter"]] +
+                (1 if s["acc"] == "#" else -1 if s["acc"] == "b" else 0)) % 12 for s in scale]
+    measures, steps = [], []
+    for i in order:
+        # DIATONIC transposition: a note that belongs to the key moves by that many
+        # steps of the key's own scale, so the sequence stays in the key instead of
+        # picking up sharps and flats the page never printed.
+        moved = []
+        for n in figure:
+            mid = _name_midi(n)
+            if mid is None:
+                continue
+            nm = re.match(r"^([A-G])([#b]*)(-?\d)$", n.strip())
+            pc = mid % 12
+            j = deg_pcs.index(pc) if pc in deg_pcs else None
+            if j is None:                      # not in the key: move by the interval
+                step_l, alt = _spell_pc(fifths, (pc + (_NAT[scale[i]["letter"]] - tonic)) % 12)
+                moved.append("%s%s%d" % (step_l, _acc_str(alt), (mid + (_NAT[scale[i]["letter"]] - tonic)) // 12 - 1))
+                continue
+            s = scale[(j + i) % 7]
+            old_step = _LETTERS.index(nm.group(1)) + int(nm.group(3)) * 7
+            new_step = old_step + ((j + i) % 7 - j) + 7 * ((j + i) // 7)
+            octv = (new_step - _LETTERS.index(s["letter"])) // 7
+            moved.append("%s%s%d" % (s["letter"], s["acc"], octv))
+        measures.append({"n": i + 1, "key": said, "degree": i + 1,
+                         "notes": moved, "from": "the figure on page %d, moved up %d step%s of %s"
+                         % (page, i, "" if i == 1 else "s", said)})
+        steps.append("bar %d: the same figure starting on %s, %s of %s"
+                     % (i + 1, moved[0] if moved else "?",
+                        "as printed" if i == 0 else "moved up %d step%s of the key" % (i, "" if i == 1 else "s"),
+                        said))
+    return {"ok": True, "category": cat, "idx": idx, "page": page,
+            "book": row["title"], "author": row["author"],
+            "key": said, "root": root, "minor": bool(minor),
+            "figure": figure, "measures": measures,
+            "reading": " · ".join(" | ".join(m["notes"]) for m in measures),
+            "steps": steps,
+            "note": "every note here comes from the figure printed on page %d; "
+                    "it is that figure sequenced up %s, not new material" % (page, said)}
+
+
+@app.get("/api/exercise/expand")
+def api_exercise_expand(cat: str, idx: int, page: int, key: str = "", bars: int = 4):
+    """A page's own figure, sequenced up its key."""
+    return _expand_page(cat, idx, page, key=key, bars=bars)
+
+
 # ------------------------------------------------- practise from the books
 #
 # "What do I practise for THIS tune" is answered with pages, not with invented
@@ -3224,9 +3320,16 @@ def _solo_run(job_id):
         written_root = rec.get("written_key")
         fifths = _fifths_for(written_root, bool(rec.get("minor"))) if written_root else 0
         clef = "bass" if inst == "BassClef" else "treble"
-        profile = LEARNER_INSTRUMENTS.get(rec.get("learner_instrument"))
-        physical_notation = profile is not None and profile[1] == inst
-        if physical_notation:
+        # THE HORN THE TAKE WAS PLAYED ON. When a take arrived without this, the
+        # names were written pitch (concert + a major sixth for an alto) while the
+        # staff was drawn from the concert-pitch notes, so one screen showed two
+        # different horns. The header is preferred; when it is missing the horn the
+        # app is actually set to is used, which is the same store the page reads.
+        horn = rec.get("learner_instrument")
+        if horn not in LEARNER_INSTRUMENTS:
+            horn = LEARNER.read().get("active_instrument")
+        profile = LEARNER_INSTRUMENTS.get(horn)
+        if profile is not None and profile[1] == inst:
             _label, _edition, clef, sounding_offset = profile
             semis = -sounding_offset
 
@@ -3235,9 +3338,9 @@ def _solo_run(job_id):
             step_l, alt = _spell_pc(fifths, n["midi_written"] % 12)
             n["name"] = "%s%s%d" % (step_l, _acc_str(alt), n["midi_written"] // 12 - 1)
 
-        xml_notes = (
-            [{**n, "midi": n["midi_written"]} for n in quant] if physical_notation else quant
-        )
+        # the staff is drawn from the written pitch, the same numbers the names use,
+        # so the notation and the note list cannot disagree
+        xml_notes = [{**n, "midi": n["midi_written"]} for n in quant]
         xml = _musicxml("Your solo \u2014 " + (rec.get("tune") or "untitled"),
                         xml_notes, rec.get("beats") or 4, fifths, clef,
                         rec.get("tempo") or 120, free=(rec.get("mode") == "free"),
@@ -3248,6 +3351,7 @@ def _solo_run(job_id):
             "musicxml": xml, "fifths": fifths, "clef": clef,
             "written_key": (written_root + (" minor" if rec.get("minor") else " major")) if written_root else None,
             "instrument_interval": {"steps": steps, "semitones": semis},
+            "learner_instrument": horn,
             "model": _SOLO_MODEL,
             "align": align, "align_note": note, "align_timing": timing,
             "grid": grid_info, "grid_bars": (grid_info or {}).get("bars"),
