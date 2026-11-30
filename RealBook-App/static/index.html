@@ -585,9 +585,12 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
 /* Nothing to put in the bottom strip (a chart has no exercise links) — do not
    let its empty padding steal height from the page. */
 .links:empty{display:none}
-/* On a wide screen the changes + practice live in the reference panel, so the
-   bottom strip would only steal height from the page. On a phone it stays. */
-@media (min-width:861px){ .sheet.split .links{display:none} }
+/* On a wide screen the changes + practice live in the reference panel, but the
+   listen link is the one thing the player always wants in reach, so the strip
+   stays - compact, not a second pane. */
+@media (min-width:861px){
+  .sheet.split .links{display:block; max-height:20vh; padding-top:10px}
+}
 /* Phones: keep the header to ONE tight row. The title keeps its space and
    ellipsises; turning the page (swipe) and zooming (pinch / double-tap) are
    gestures, so only the three buttons you cannot reach that way stay. */
@@ -637,6 +640,15 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
 }
 .links a:active{transform:scale(.95)}
 .links a:hover{border-color:color-mix(in srgb, var(--amber) 50%, var(--glass-line))}
+/* The listen link comes first and is the one you press, so it is the only
+   filled pill in the strip. */
+.links a.vlink.primary{
+  background:linear-gradient(150deg, var(--amber), color-mix(in srgb, var(--amber) 62%, #7a4a12));
+  color:#22180a; border-color:transparent; font-weight:700;}
+/* The same strip, when the coach puts it on its own tab with no page open. */
+.links.coachlinks{
+  margin:0 0 14px; padding:12px 14px; border:1px solid var(--glass-line);
+  border-radius:16px; background:var(--glass-bg-strong); max-height:none;}
 
 /* ---------- jam essentials ---------- */
 .tier{
@@ -920,6 +932,17 @@ border:1px solid var(--glass-line); box-shadow:0 14px 38px rgba(0,0,0,.5);
   .exrow b{display:block;font-size:15px;line-height:1.3}
   .exrow em{display:block;font-style:normal;font-size:12px;color:var(--dim);margin-top:3px}
   .exrow .exnote{display:block;font-size:12.5px;color:var(--dim);margin-top:7px;line-height:1.45}
+  /* The one row that makes a sound: same shape as the others, marked so it is
+     obvious which one plays and which ones turn the page. */
+  .exrow.vrow{border-color:color-mix(in srgb, var(--amber) 46%, var(--glass-line))}
+  .exrow.vrow b{color:var(--amber)}
+  /* Under a drawing: press it and the note you are looking at sounds. */
+  .vplay{display:inline-block;margin:8px 0 2px;padding:8px 14px;border-radius:999px;
+    border:1px solid color-mix(in srgb, var(--amber) 46%, var(--glass-line));
+    background:var(--glass-bg-strong);color:var(--tx);cursor:pointer;
+    font:650 13px var(--font-round);transition:transform .18s cubic-bezier(.34,1.56,.5,1)}
+  .vplay:active{transform:scale(.95)}
+  .vplay:hover{border-color:var(--amber)}
   .exnote{font-size:13px;color:var(--dim);line-height:1.5}
   .whoq{width:100%;padding:12px 14px;margin:2px 0 10px;border-radius:14px;
     border:1px solid var(--glass-line);background:var(--glass-bg-strong);color:var(--tx);
@@ -1387,6 +1410,7 @@ async function showPage(){
     $('#sh-prev').disabled = r.page <= 1;
     $('#sh-next').disabled = r.page >= r.pages;
     renderExLinks(r);
+    if (window.Links) Links.book(r);
     if (!r.sections){
       api(`/api/exercise/contents/${r.category}/${r.idx}`)
         .then(d => { r.sections = d.sections || []; renderExLinks(r); })
@@ -1403,6 +1427,7 @@ async function showPage(){
   $('#sh-next').disabled = r.pdf_page >= (PAGES[r.book] || 9999);
   const { links } = await api(`/api/tracks?title=${encodeURIComponent(r.title)}`);
   renderSideExtras(r, links);
+  if (window.Links) Links.show({ kind: 'tune', title: r.title, links });
   renderChanges(r);
   // The reference panel is now the changes and the coach's picture only. The
   // practice itself lives beside the tune in its own pane, filled from the books.
@@ -1529,7 +1554,6 @@ function renderExLinks(r){
   // notes sit in the right-hand pane, which is in flow and never covers the page.
   const bookPage = !!cur && !!cur.ex;
   const host = bookPage ? '#sh-side' : '#sh-links';
-  if (bookPage) $('#sh-links').innerHTML = '';
   $(host).innerHTML = html;
   // A wide screen shows the pane beside the page. A narrow one would turn it
   // into a bottom sheet over the music, so there it stays closed and the page
@@ -1565,8 +1589,10 @@ function renderNotes(r){
     return;
   }
   const ms = d.measures || [];
+  const canHear = ms.some(m => (m.notes || []).length);
   box.innerHTML = `<h3>What the music says${d.title_read ? ` <em class="exnote">${esc(d.title_read)}</em>` : ''}</h3>
     <div class="exlist">
+      ${canHear ? `<button class="exrow vrow" id="ex-hear"><b>\u25b6 Hear the first 4 bars</b><em>played from the notes on this page</em></button>` : ''}
       <button class="exrow" data-gobar="0"><b>Whole page</b><em>${d.bars} bars · ${d.systems} lines</em></button>
       ${ms.map(m => `
       <button class="exrow" data-gobar="${m.n}">
@@ -1574,6 +1600,14 @@ function renderNotes(r){
         <em>${esc((m.notes || []).join(' ') || '—')}</em>
       </button>`).join('')}
     </div>`;
+  const hb = $('#ex-hear');
+  if (hb) hb.addEventListener('click', () => {
+    if (window.Notation && Notation.playBars(ms, { bars: 4, tempo: 76 })){
+      hb.querySelector('b').textContent = '\u25b6 Play it again';
+    } else {
+      hb.querySelector('b').textContent = 'Nothing to play on this page';
+    }
+  });
   box.querySelectorAll('[data-gobar]').forEach(b =>
     b.addEventListener('click', () => showBar(r, parseInt(b.dataset.gobar, 10))));
 }
@@ -1978,6 +2012,9 @@ function renderCoach(){
 // render, so a picture written straight into it vanished the moment the tab drew
 // itself - and the coach went on describing something no longer there.
 let AGENT_VISUAL = '';
+// The notes the picture on the coach tab was drawn from, so its button plays
+// exactly what is on screen rather than a second, separate guess.
+let AGENT_SOUND = [];
 
 function fitVisual(box){
   // The picture is a fixed 560px wide drawing; a narrow pane would clip its right
@@ -1990,11 +2027,23 @@ function fitVisual(box){
 }
 
 function mountAgentVisual(el){
-  if (!el || !AGENT_VISUAL) return;
+  if (!el) return;
+  if (window.Links && Links.paint) Links.paint(el);
+  if (!AGENT_VISUAL) return;
   const box = document.createElement('div');
   box.id = 'coach-visual';
   box.innerHTML = AGENT_VISUAL;
   fitVisual(box);
+  // The picture is silent until you press it: the notes it was drawn from come
+  // back with the drawing, so this plays what is on the screen.
+  const b = box.querySelector('.vplay');
+  if (b) b.addEventListener('click', () => {
+    if (window.Notation && Notation.play(AGENT_SOUND)){
+      b.textContent = '\u25b6 Play again';
+    } else {
+      b.textContent = 'nothing to play';
+    }
+  });
   el.insertBefore(box, el.firstChild);
 }
 
@@ -2666,10 +2715,19 @@ window.Coach = {
         }
 
         case 'play_example': {
-          const t = encodeURIComponent(args.q || '');
-          return { ok: true, links: [
-            { label: 'YouTube', url: `https://www.youtube.com/results?search_query=${t}` },
-            { label: 'Backing track', url: `https://www.youtube.com/results?search_query=${t}+backing+track` } ] };
+          const asked = String((args && (args.q || args.title)) || (cur && cur.title) || '').trim();
+          if (!asked) return { ok: false, error: 'no tune given' };
+          const d = await api('/api/tracks?title=' + encodeURIComponent(asked));
+          const links = (d && d.links) || [];
+          if (!links.length) return { ok: false, error: 'no example for ' + asked };
+          const shown = window.Links
+            ? Links.show({ kind: 'tune', title: d.title, links: links })
+            : 'nowhere';
+          return { ok: true, title: d.title, shown: shown,
+                   links: links.map(function(l){ return { what: l.label, url: l.url }; }),
+                   note: shown === 'nowhere'
+                     ? 'the links could not be placed on screen'
+                     : 'the listen link is on screen (' + shown + '); press it to hear the tune' };
         }
 
         case 'list_exercises': {
@@ -2930,9 +2988,17 @@ window.Coach = {
           if (!t2) return { ok: false, error: 'no tune given' };
           const d = await api('/api/tracks?title=' + encodeURIComponent(t2));
           if (!d || !d.links) return { ok: false, error: 'no practice links for ' + t2 };
+          // The links go ON SCREEN: telling the player to "check out the YouTube
+          // link" while showing nothing is the bug this replaced.
+          const shown = window.Links
+            ? Links.show({ kind: 'tune', title: d.title, links: d.links })
+            : 'nowhere';
           return { ok: true, title: d.title,
                    links: d.links.map(function(l){ return { what: l.label, url: l.url }; }),
-                   note: 'put these on screen with the Practice links under the chart' };
+                   shown: shown,
+                   note: shown === 'nowhere'
+                     ? 'the links could not be placed on screen'
+                     : 'they are on screen now (' + shown + '); the player can click the first one' };
         }
 
         case 'list_creators': {
@@ -3350,13 +3416,20 @@ window.Coach = {
           const mine = (currentLearner().instrument || {}).edition || activeInst || '';
           const url = '/api/visual?kind=' + encodeURIComponent(kind) +
             '&value=' + encodeURIComponent(value) +
-            (mine ? '&instrument=' + encodeURIComponent(mine) : '');
+            (mine ? '&instrument=' + encodeURIComponent(mine) : '') + '&fmt=json';
           const vr = await fetch(url);
           if (!vr.ok){
             const vd = await vr.json().catch(() => ({}));
             return { ok: false, error: (vd && vd.detail) || ('HTTP ' + vr.status) };
           }
-          const svg = await vr.text();
+          // The same call that drew the picture hands back the notes in it, so
+          // "Hear it" plays the drawing and not a second, separate idea of it.
+          const vd = await vr.json();
+          const svg = vd.svg;
+          const sound = (vd.notes || []).map(n => n.name);
+          const playHtml = sound.length
+            ? '<button class="vplay" type="button">\u25b6 Hear it</button>'
+            : '';
           const openSheet = document.querySelector('#sheet');
           const isOpen = !!(openSheet && openSheet.classList.contains('open'));
           if (isOpen){
@@ -3373,22 +3446,30 @@ window.Coach = {
                 box.style.margin = '0 0 12px';
                 side.insertBefore(box, side.firstChild);
               }
-              box.innerHTML = svg;
+              box.innerHTML = svg + playHtml;
               fitVisual(box);
+              const pb = box.querySelector('.vplay');
+              if (pb) pb.addEventListener('click', () => {
+                if (!window.Notation || !Notation.play(sound)) pb.textContent = 'nothing to play';
+                else pb.textContent = '\u25b6 Play again';
+              });
               side.scrollTop = 0;
             }
             if (window.CoachSide && CoachSide.toggle) CoachSide.toggle(true);
-            return { ok: true, kind, value, url, shown: 'the chart pane' };
+            return { ok: true, kind, value, url, shown: 'the chart pane',
+                     play: sound.length ? 'a Hear it button under the picture' : 'no notes to play' };
           }
           // Nothing is open: the reference pane lives inside the sheet, so writing
           // there would be invisible and the coach would describe a picture the
           // player cannot see. Keep it in the coach tab and bring that tab up.
+          AGENT_SOUND = sound;
           AGENT_VISUAL = '<h3>' + esc(String(kind)) + ' \u00b7 ' + esc(String(value)) +
-            '</h3>' + svg;
+            '</h3>' + svg + playHtml;
           COACH.view = 'hub';
           switchTab('coach');
           renderCoach();
-          return { ok: true, kind, value, url, shown: 'the coach tab' };
+          return { ok: true, kind, value, url, shown: 'the coach tab',
+                   play: sound.length ? 'a Hear it button under the picture' : 'no notes to play' };
         }
 
         default:
@@ -8606,7 +8687,152 @@ const FirstRun = (() => {
         : null,
       notes: (take.notes || []).map(n => ({ bar: n.measure, beat: n.beat, note: n.name, written: n.midi_written })) };
   }
-  window.Drill = { run, stop, status, lastTake, grade, xmlFor, mount, _norm: norm, isCapturing: () => !!S.capture };
+  window.Drill = { run, stop, status, lastTake, grade, xmlFor, mount, hear,
+                   _norm: norm, isCapturing: () => !!S.capture };
+})();
+
+// ---------- hear what is drawn
+// One sound for every piece of notation the app shows. The drill already had a
+// synth; this is that same synth, given the notes the picture was drawn from.
+// It is deliberately the same code path: if the drawing code says the arpeggio
+// is A4 C#5 E5 G#5, those are the four notes that sound.
+window.Notation = (() => {
+  function play(names, opts){
+    const o = opts || {};
+    if (!window.Drill || !Drill.hear) return false;
+    const list = (names || []).filter(n => n && n !== 'r').map(n => ({
+      n: typeof n === 'string' ? n : n.name,
+      d: o.dur || 'quarter'
+    }));
+    if (!list.length) return false;
+    Drill.hear(list, o.tempo || 84);
+    return true;
+  }
+  // A read page gives notes per bar, not durations, so each bar is played with
+  // its notes spaced evenly across the bar. It is what the page says, at a
+  // listenable pace - not a claim about the printed rhythm.
+  function playBars(measures, opts){
+    const o = opts || {};
+    const tempo = o.tempo || 76;
+    const bars = (measures || []).slice(0, o.bars || 4);
+    const ex = [];
+    bars.forEach((m, i) => {
+      const notes = (m.notes || []).filter(n => n && n !== 'r');
+      const d = notes.length > 4 ? 'eighth' : 'quarter';
+      notes.forEach(n => ex.push({ n: n, d: d }));
+      if (i < bars.length - 1) ex.push({ n: 'r', d: 'quarter' });
+    });
+    if (!ex.length) return false;
+    if (!window.Drill || !Drill.hear) return false;
+    Drill.hear(ex, tempo);
+    return true;
+  }
+  return { play, playBars };
+})();
+
+// ---------- the links for what is on screen
+// Every tune and every page of a practice book has a listen link, and the
+// coach puts them where you can click them instead of saying "check out the
+// YouTube link" with nothing on screen. One place draws them: under the chart
+// while a page is open, and on the coach tab when nothing is.
+window.Links = (() => {
+  const sheetEl = document.querySelector('#sheet');
+  const strip = document.querySelector('#sh-links');
+  const e = s => String(s == null ? '' : s).replace(/[&<>"]/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function row(links){
+    return (links || []).map(l => {
+      const url = String(l.url || '');
+      const name = l.label || l.what || 'Listen';
+      if (!/^https?:\/\//i.test(url)) return '';
+      return '<a class="vlink' + (l.primary ? ' primary' : '') + '" href="' + e(url) +
+        '" target="_blank" rel="noopener">' + e(name) + '</a>';
+    }).join('');
+  }
+
+  function title(p){
+    if (!p) return 'Listen';
+    if (p.kind === 'book') return 'Listen \u2014 ' + (p.book || p.title || '');
+    return 'Listen \u2014 ' + (p.title || '');
+  }
+
+  function show(payload, opts){
+    const p = payload || {};
+    const links = p.links || [];
+    if (!links.length) return 'nowhere';
+    const html = '<h3>' + e(title(p)) + '</h3>' + row(links);
+    if (sheetEl && sheetEl.classList.contains('open') && strip){
+      strip.innerHTML = html;
+      strip.scrollTop = 0;
+      const metric = (p.kind === 'book')
+        ? (p.book || '') + (p.page ? ', page ' + p.page : '')
+        : (p.title || '');
+      strip.dataset.for = metric;
+      return 'the strip under the chart';
+    }
+    return onCoachTab(p, html);
+  }
+
+  // Nothing open: the links belong in the coach tab, where the bubble that
+  // promised them is.
+  function onCoachTab(p, html){
+    const host = document.querySelector('#tab-coach');
+    if (!host) return 'nowhere';
+    let box = document.querySelector('#coach-links');
+    if (!box){
+      box = document.createElement('div');
+      box.id = 'coach-links';
+      box.className = 'links coachlinks';
+      host.insertBefore(box, host.firstChild ? host.firstChild.nextSibling : null);
+    }
+    lastHtml = html;
+    box.innerHTML = html;
+    if (window.switchTab) switchTab('coach');
+    box.scrollIntoView({ block: 'nearest' });
+    return 'the coach tab';
+  }
+
+  function clear(){
+    if (strip) strip.innerHTML = '';
+    lastHtml = '';
+  }
+
+  // The coach tab is redrawn whole (renderCoach sets innerHTML), so a strip put
+  // there by one reply would vanish on the next redraw and the coach would have
+  // promised a link that is no longer on the screen. The last set of links is
+  // therefore kept here and repainted on every render.
+  let lastHtml = '';
+  function paint(host){
+    if (!lastHtml || !host) return;
+    let box = host.querySelector('#coach-links');
+    if (!box){
+      box = document.createElement('div');
+      box.id = 'coach-links';
+      box.className = 'links coachlinks';
+      host.insertBefore(box, host.firstChild);
+    }
+    box.innerHTML = lastHtml;
+  }
+
+  // A page of a practice book: the links are for that book and that page, so
+  // they are looked up from the book's title, never from a tune name.
+  let bookToken = 0;
+  async function book(r){
+    const mine = ++bookToken;
+    const name = (r && (r.title || r.book)) || '';
+    const q = new URLSearchParams({ book: name, page: String((r && r.page) || 0) });
+    if (r && r.author) q.set('author', r.author);
+    try {
+      const d = await api('/api/tracks?' + q);
+      if (mine !== bookToken) return 'stale';
+      return show(d, { kind: 'book' });
+    } catch (e) {
+      return 'nowhere';
+    }
+  }
+
+  return { show, clear, row, title, book, paint };
 })();
 
 // ---------- practise from the books

@@ -317,7 +317,7 @@ TOOLS = [
         "parameters": {'properties': {}, 'required': [], 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'get_tracks',
-        "description": 'The practice links for one tune: a backing track, a play-along, the recording, and reference sites. Use it when the player wants something to play along with. Say what each link is for rather than reading the URLs out.',
+        "description": 'The practice links for one tune: a listen link, a backing track, a play-along, and reference sites. Calling it PUTS THEM ON SCREEN for the player to click, under the chart with a page open or on the coach tab otherwise. Use it whenever the player asks to hear the tune or something to play along with - never just say a link exists.',
         "parameters": {'properties': {'title': {'description': 'the song title, e.g. Autumn Leaves',
                                   'type': 'string'}},
          'required': ['title'],
@@ -343,7 +343,7 @@ TOOLS = [
          'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'play_example',
-        "description": 'Give the user a link to a backing track or an audio example to listen to.',
+        "description": 'Put a listen link on screen for the tune on the stand, or for what the player named. It appears under the chart, or on the coach tab if no page is open, ready to click. Use it when someone wants to hear an example.',
         "parameters": {'properties': {'q': {'description': "e.g. 'C dorian scale' or a tune title",
                               'type': 'string'}},
          'required': ['q'],

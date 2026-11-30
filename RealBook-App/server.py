@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.18"
+APP_VERSION = "0.10.19"
 
 
 def _app_data():
@@ -819,19 +819,45 @@ def api_pdf(inst: str, book: str, page: int):
 
 
 @app.get("/api/tracks")
-def api_tracks(title: str):
-    t = urllib.parse.quote_plus(title)
-    return {
-        "title": title,
-        "links": [
-            {"label": "YouTube — backing track", "url": f"https://www.youtube.com/results?search_query={t}+backing+track"},
-            {"label": "YouTube — play along", "url": f"https://www.youtube.com/results?search_query={t}+play+along+jazz"},
-            {"label": "YouTube — the tune", "url": f"https://www.youtube.com/results?search_query={t}+jazz"},
-            {"label": "Learn Jazz Standards", "url": f"https://www.learnjazzstandards.com/?s={t}"},
-            {"label": "Spotify", "url": f"https://open.spotify.com/search/{t}"},
-            {"label": "iReal Pro", "url": "https://www.irealpro.com/"},
-        ],
-    }
+def api_tracks(title: str = "", q: str = "", book: str = "",
+               author: str = "", page: int = 0):
+    """The links for whatever is on screen: a tune, or a page of a method book.
+
+    A tune always has a listen link first, so no song is ever shown without one.
+    A practice-book page gets links named for that book and page instead of
+    pretending the book is a tune.
+    """
+    name = (title or q or "").strip()
+    if book:
+        where = book + (", page %d" % page if page else "")
+        t = urllib.parse.quote_plus(where)
+        links = [
+            {"label": "YouTube \u2014 this page", "primary": True,
+             "url": "https://www.youtube.com/results?search_query=" + t},
+            {"label": "YouTube \u2014 this book", "primary": False,
+             "url": "https://www.youtube.com/results?search_query="
+                    + urllib.parse.quote_plus(book)},
+            {"label": "Spotify", "primary": False,
+             "url": "https://open.spotify.com/search/" + urllib.parse.quote_plus(book)},
+        ]
+        return {"title": where, "kind": "book", "book": book, "page": page,
+                "author": author or "", "links": links}
+    t = urllib.parse.quote_plus(name)
+    links = [
+        {"label": "YouTube \u2014 listen", "primary": True,
+         "url": "https://www.youtube.com/results?search_query=" + t + "+jazz"},
+        {"label": "YouTube \u2014 backing track", "primary": False,
+         "url": "https://www.youtube.com/results?search_query=" + t + "+backing+track"},
+        {"label": "YouTube \u2014 play along", "primary": False,
+         "url": "https://www.youtube.com/results?search_query=" + t + "+play+along+jazz"},
+        {"label": "Spotify", "primary": False,
+         "url": "https://open.spotify.com/search/" + t},
+        {"label": "Learn Jazz Standards", "primary": False,
+         "url": "https://www.learnjazzstandards.com/?s=" + t},
+        {"label": "iReal Pro", "primary": False, "url": "https://www.irealpro.com/"},
+    ]
+    return {"title": name, "kind": "tune", "links": links}
+
 
 
 @app.get("/api/jam")
@@ -1307,8 +1333,13 @@ _VISUAL_LOCK = threading.Lock()
 
 
 @app.get("/api/visual")
-def api_visual(kind: str, value: str, instrument: str = "C", minor: bool = False):
-    """A chord, a scale or an interval as a piano-and-staff SVG."""
+def api_visual(kind: str, value: str, instrument: str = "C", minor: bool = False,
+               fmt: str = "svg"):
+    """A chord, a scale or an interval as a piano-and-staff SVG.
+
+    With ``fmt=json`` it also returns the notes it drew, so the page can play
+    them: the sound comes from the same call that made the picture.
+    """
     kind_l = (kind or "").strip().lower()
     if kind_l not in visual.KINDS:
         raise HTTPException(
@@ -1325,6 +1356,13 @@ def api_visual(kind: str, value: str, instrument: str = "C", minor: bool = False
             raise HTTPException(400, str(e))
         with _VISUAL_LOCK:
             _VISUAL_CACHE[key] = svg
+    if (fmt or "").lower() == "json":
+        try:
+            sound = visual.notes_for(kind_l, value, instrument=instrument, minor=bool(minor))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True, "kind": kind_l, "value": str(value), "instrument": instrument,
+                "label": sound["label"], "notes": sound["notes"], "svg": svg}
     return Response(content=svg, media_type="image/svg+xml",
                     headers={"Cache-Control": "public, max-age=86400"})
 

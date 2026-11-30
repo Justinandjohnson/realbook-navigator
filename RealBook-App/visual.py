@@ -412,8 +412,23 @@ def svg(kind, value, instrument="C", minor=False):
         raise ValueError(
             "I can draw a %s - %r is none of those. Try chord, scale or interval."
             % (", ".join(KINDS[:-1]) + " or " + KINDS[-1], kind))
+    notes, label, degrees, caption = _build(kind, value, instrument, minor)
+    return _draw(kind, label, notes, instrument, degrees, caption)
+
+
+def _build(kind, value, instrument, minor=False):
+    """The notes and the words for one drawing.
+
+    `svg()` and `notes_for()` both come through here, so the picture and the
+    sound can never disagree: whatever is drawn is exactly what is played.
+    Returns ``(notes, label, degrees, caption)``.
+    """
     instrument = str(instrument or "C")
     move = theory.INSTRUMENT_INTERVAL.get(instrument, (0, 0))
+    if kind not in KINDS:
+        raise ValueError(
+            "I can draw a %s - %r is none of those. Try chord, scale or interval."
+            % (", ".join(KINDS[:-1]) + " or " + KINDS[-1], kind))
     if not str(value or "").strip():
         raise ValueError("Give me something to draw, like 'F#-7', 'Bb major' or 'C P5'.")
     degrees, caption = None, None
@@ -437,4 +452,17 @@ def svg(kind, value, instrument="C", minor=False):
         notes, label = _interval(value, move)
     else:
         notes, label = _notes(value)
-    return _draw(kind, label, notes, instrument, degrees, caption)
+    return notes, label, degrees, caption
+
+
+def notes_for(kind, value, instrument="C", minor=False):
+    """What the drawing sounds like: the written notes, in order.
+
+    The client moves these to concert pitch with the player's own interval, so
+    an E flat horn hears the pitch its written notes actually make.
+    """
+    notes, label, _degrees, _caption = _build(
+        str(kind or "").strip().lower(), value, instrument, minor)
+    return {"label": label,
+            "notes": [{"name": n["name"], "midi": n["midi"]} for n in notes]}
+

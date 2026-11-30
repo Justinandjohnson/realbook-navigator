@@ -1,0 +1,24 @@
+# Tasks
+
+- [x] 1.1 Pass `openspec validate song-links-and-playback --strict` before any implementation code
+  - Evidence: `Change 'song-links-and-playback' is valid`, with only the change files present.
+- [x] 2.1 `visual.py` exposes the notes it draws, from the same code path as the picture
+  - Evidence: `_build(kind, value, instrument, minor)` now holds the whole branch that used to be inline in `svg()`, and both `svg()` and the new `notes_for()` call it, so the drawing and the sound are the same computation. `/api/visual?kind=arpeggio&value=C^7&instrument=Eb&fmt=json` returns `['A4','C#5','E5','G#5']` — the same four notes written in the picture — plus the `svg` string.
+- [x] 2.2 `/api/visual` answers in JSON with the picture and its notes
+  - Evidence: `GET /api/visual?...&fmt=json` → `{ok, kind, value, instrument, label, notes:[{name,midi}], svg}`; every note carries a `midi` above 0. Without `fmt` it still answers `image/svg+xml` exactly as before (cached).
+- [x] 2.3 Every drawn picture carries a Hear it control that plays its notes
+  - Evidence: `Coach.act('show_visual',{kind:'arpeggio',value:'C^7'})` with BLUE BOSSA open → `shown: 'the chart pane'` and a `.vplay` button reading `▶ Hear it` inside `#sh-visual`; pressing it changes the label to `▶ Play again`, i.e. `Notation.play` handed the notes to `Drill.hear`. The coach-tab copy does the same through `AGENT_SOUND` and `mountAgentVisual`.
+- [x] 2.4 A read page carries a Hear it control for its first bars, and an unreadable page offers none
+  - Evidence: on `The Complete Saxophone Scales Collection` page 7, `Read the notes on this page` adds `#ex-hear` reading `▶ Hear the first 4 bars · played from the notes on this page`; pressing it reads `▶ Play it again`. When the reader returns no notes the row is not built at all (`canHear` false), so there is nothing to press; the button also says `Nothing to play on this page` if a page turns out empty.
+- [x] 3.1 `/api/tracks` answers for a tune and for a practice-book page, with a listen link first
+  - Evidence: a tune → `kind: 'tune'`, primed by `YouTube — listen`, then backing track, play along, Spotify, Learn Jazz Standards, iReal Pro (6 links). A book page → `/api/tracks?book=25 Daily Exercises for Saxophone&page=12` → `kind: 'book'`, title `25 Daily Exercises for Saxophone, page 12`, links `YouTube — this page` (primary), `YouTube — this book`, `Spotify`.
+- [x] 3.2 The link strip is present under a chart and under a book page, and survives the side panes
+  - Evidence: BLUE BOSSA → `#sh-links` reads `LISTEN — BLUE BOSSA` with 6 links, primary `YouTube — listen`. The Klosé page 12 → `LISTEN — 25 DAILY EXERCISES FOR SAXOPHONE` with 3 links (this page / this book / Spotify). With `#sh-side-btn` pressed the strip is still `display: block` (188 px, 6 links) because the old `@media (min-width:861px){ .sheet.split .links{display:none} }` rule was replaced; at 402x874 it is `display: block`, 255 px.
+- [x] 3.3 `get_tracks` and `play_example` render clickable links in the app and say they were shown
+  - Evidence: `Coach.act('get_tracks',{title:'Autumn Leaves'})` → `shown: 'the coach tab'`, `#coach-links` holds 6 `<a>` reading `LISTEN — AUTUMN LEAVES YouTube — listen …`, and the note says *"they are on screen now (the coach tab); the player can click the first one"*. The strip survives `COACH.view='hub'; renderCoach()` — 6 links still there — because `mountAgentVisual` repaints it from `Links.paint`. With AUTUMN LEAVES on the stand, `play_example` → `shown: 'the strip under the chart'`, note *"the listen link is on screen (the strip under the chart)…"*.
+- [x] 4.1 Proved in a browser against the running app: a link is clickable and a picture is audible
+  - Evidence: every row above was measured at 1440x900 on `:8900` with 0 console errors, plus one 402x874 run; screenshot `/tmp/rb-links.png`. Two defects were found this way and fixed: `Links.show` was handed a bare link array (empty strip on every tune), and the coach-tab strip was destroyed by the redraw that followed `switchTab('coach')`.
+- [x] 4.2 `test_app.py` ALL PASS at the expected coach tool count
+  - Evidence: nine new guards (see list below) plus the whole existing suite: `ALL PASS`, 0 failures, 63 coach tools.
+- [x] 5.1 `openspec validate song-links-and-playback --strict` passes and `VERIFICATION.md` names what was NOT proved
+  - Evidence: `VERIFICATION.md`.
