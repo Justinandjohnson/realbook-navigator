@@ -2642,6 +2642,19 @@ check("memory: the practice read merges takes, drills, logged days and the ladde
 check("ladder: the page records what a card taught",
       "'/api/terms'" in _pl and "eli-rung" in _pl)
 
+# ------------------------------------------------ the bottom rail (floating UI)
+_html = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+check("bottom rail: the listen strip floats instead of taking a row",
+      "#sh-links{position:absolute" in _html and "#sh-links:empty{display:none}" in _html)
+check("bottom rail: the dock steps above the strip so record is never on a link",
+      "body.rails .vdock{padding-bottom" in _html and "classList.add('rails')" in _html)
+check("bottom rail: the player bar stacks above the strip",
+      ".ply{position:absolute" in _html and "body.rails #ply{bottom:51px}" in _html)
+check("bottom rail: the chart keeps room to scroll clear of both",
+      "padding:8px 10px 210px" in _html)
+check("bottom rail: closing the chart takes the rail away",
+      "if (window.Links) window.Links.clear();" in _html and "classList.remove('rails')" in _html)
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")
