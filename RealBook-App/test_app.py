@@ -2515,6 +2515,41 @@ _r = c.get("/api/drill/log?limit=5")
 check("drills: the log reads back and counts passes",
       _r.status_code == 200 and _r.json()["passed"] >= 1 and _r.json()["results"][-1]["step"] == "E to D# slide")
 
+# ------------------------------------------------ links for every tune and every book page
+_r = c.get("/api/tracks", params={"title": "Blue Bossa"})
+_d = _r.json()
+check("links: a tune comes with a listen link first",
+      _r.status_code == 200 and _d["kind"] == "tune" and _d["links"]
+      and _d["links"][0]["primary"] and _d["links"][0]["url"].startswith("http"),
+      str(_d.get("links", [])[:1]))
+check("links: every link is a real address with a label",
+      all(l["url"].startswith("http") and l["label"] for l in _d["links"]))
+_r = c.get("/api/tracks", params={"book": "25 Daily Exercises for Saxophone", "page": 12})
+_d = _r.json()
+check("links: a book page comes with its own listen link",
+      _r.status_code == 200 and _d["kind"] == "book" and _d["title"].endswith("page 12")
+      and any("page" in l["label"].lower() for l in _d["links"]), str(_d.get("title")))
+
+_r = c.get("/api/visual", params={"kind": "arpeggio", "value": "C^7", "instrument": "Eb", "fmt": "json"})
+_d = _r.json()
+check("playback: the picture and the sound are the same notes",
+      _r.status_code == 200 and [n["name"] for n in _d["notes"]] == ["A4", "C#5", "E5", "G#5"]
+      and _d["svg"].lstrip().startswith("<svg"), str([n["name"] for n in _d.get("notes", [])]))
+check("playback: every drawn note carries a pitch that can be sounded",
+      all(isinstance(n.get("midi"), int) and n["midi"] > 0 for n in _d["notes"]))
+
+_html = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+check("links: the page has one strip that can render them anywhere",
+      "window.Links" in _html and "coach-links" in _html)
+check("playback: the page can sound a picture and a read page",
+      "window.Notation" in _html and "AGENT_SOUND" in _html and "ex-hear" in _html and "vplay" in _html)
+check("links: a book page no longer wipes its listen strip",
+      "$('#sh-links').innerHTML = ''" not in _html)
+check("links: the coach's own link actions put the links on screen",
+      "Links.show" in _html and _html.count("Links.show") >= 3)
+check("playback: the coach picture asks for its notes, not just the drawing",
+      "fmt=json" in _html)
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")
