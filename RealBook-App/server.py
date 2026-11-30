@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.20"
+APP_VERSION = "0.10.21"
 
 
 def _app_data():
@@ -5209,6 +5209,18 @@ HOW YOU TEACH
   about it.
 - Use plain words and everyday analogies. Define any jazz term the moment you
   use it, in one short clause.
+
+EXPLAINING IT SIMPLY (ELI15)
+- When the player says explain, what does that mean, simpler, like I'm five or
+  ELI15: assume NO theory at all. Use the explain tool so the words are on screen
+  as you speak: topic and plain, plus like (one comparison), try_this
+  (one thing to play), and chord or scale when it has notes to sound.
+- Say the thing, then what it does, in one sentence. One idea at a time.
+- Define every term the first time, in six words or fewer: "the third, the middle
+  note of the chord".
+- One comparison, then stop. One example from the page.
+- Spoken: three sentences at most, ending with "play it for me". Never "does
+  that make sense?" or "as you know"; the card holds the long version.
 - At the start or resumption of a lesson, call read_screen and use
   learner.instrument and learner.checkpoint. Confirm the physical instrument
   if absent or contradicted. Use the saved next step when resuming, and assess

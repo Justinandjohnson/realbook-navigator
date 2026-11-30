@@ -123,7 +123,7 @@ check("router hard-pins DeepSeek by exclusion", j.get("excluded_families", 0) >=
 
 r = c.get("/api/coach/tools")
 _names = [t.get("name") for t in r.json().get("tools", [])]
-check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 64,
+check("GET /api/coach/tools", r.status_code == 200 and len(_names) == 65,
       f"{len(_names)} tools")
 check("the coach can enumerate scale ids", "list_scales" in _names)
 check("the coach can brief the page that is open", "brief_page" in _names)
@@ -2312,7 +2312,7 @@ for _tool in ("read_chart_grid", "edit_chord", "set_chart_key", "set_chart_feel"
               "separate_stems", "hear_chords", "record_take", "show_visual"):
     check(f"the coach can {_tool}", _tool in _names)
 check("the tool list and the page's actions agree in count",
-      len(_names) == 64, f"{len(_names)} tools")
+      len(_names) == 65, f"{len(_names)} tools")
 
 # ------------------------------------------- one catalog, three doors (tool-surfaces)
 # tools/catalog.py is the ONLY place an action is described: the chat list, the
@@ -2514,6 +2514,29 @@ check("drills: a result is saved with a time", _r.status_code == 200 and "at" in
 _r = c.get("/api/drill/log?limit=5")
 check("drills: the log reads back and counts passes",
       _r.status_code == 200 and _r.json()["passed"] >= 1 and _r.json()["results"][-1]["step"] == "E to D# slide")
+
+# ------------------------------------------------ explaining it simply (ELI15)
+_html = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+_ci = server.COACH_INSTRUCTIONS
+check("explain: the coach has an action that puts plain words on screen",
+      "explain" in _names, f"{len(_names)} tools")
+check("explain: the action asks for a topic and a plain explanation",
+      "'topic': 'A plain explanation is required" not in _html
+      and "A plain explanation is required for" in _html and "A topic is required" in _html, "")
+check("explain: the instructions teach the plain-words rules",
+      "EXPLAINING IT SIMPLY (ELI15)" in _ci
+      and "six words or fewer" in _ci
+      and "that make sense" in _ci
+      and "assume NO theory at all" in _ci,
+      "ELI15 block missing")
+check("explain: it refuses to explain without a plain sentence",
+      'A plain explanation is required' in _html)
+check("explain: the card is drawn beside the chart, not only spoken",
+      "case 'explain':" in _html and "#sh-eli" in _html and 'class="eli"' in _html)
+check("explain: the matters of fact on the card come from the app's own notes",
+      "eli-note" in _html and _html.index("case 'explain':") < _html.index("case 'show_visual':"))
+check("explain: the card's notes can be heard and seen sounding",
+      ".eli .eli-note" in _html and ".nota g.on .nh" in _html)
 
 # ------------------------------------------------ links for every tune and every book page
 _r = c.get("/api/tracks", params={"title": "Blue Bossa"})
