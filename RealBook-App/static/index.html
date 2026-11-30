@@ -265,7 +265,7 @@ input[type=search]::placeholder{color:var(--dim)}
 }
 .sheet .title{flex:1; min-width:0}
 .sheet .title b{display:block; font-weight:680; font-size:15.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; letter-spacing:-.01em}
-.sheet .title i{color:var(--dim); font-size:12px; font-style:normal}
+.sheet .title i{display:block; color:var(--dim); font-size:12px; font-style:normal; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .iconbtn{
   flex:none; width:42px; height:42px; border-radius:14px; font-size:15px; display:grid; place-items:center;
   background:var(--glass-bg-strong);border:1px solid var(--glass-line);
@@ -328,6 +328,40 @@ input[type=search]::placeholder{color:var(--dim)}
 box-shadow:0 -16px 48px rgba(0,0,0,.55);
     padding:14px 14px calc(22px + env(safe-area-inset-bottom));
   }
+}
+/* ---------- practise from the books: the main view, beside the song ----------
+   The player asked for the practice to be big and next to the tune, not a card
+   in a corner. This pane is half the window and is filled from the shelf: real
+   pages of real books, never a drill the app made up. */
+.practicepane{display:none; width:50%; max-width:760px; overflow:auto; -webkit-overflow-scrolling:touch;
+  border-left:1px solid var(--glass-line); background:var(--glass-bg); padding:12px 14px 84px}
+.sheet.practicing .practicepane{display:block}
+.practicepane h3{margin:0 0 6px; font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.09em; font-weight:650}
+.practicepane .cap{color:var(--dim); font-size:12px; line-height:1.5; margin:6px 0 0}
+#pp-list{margin:12px 0 0}
+.ppcard{border:1px solid var(--glass-line); background:var(--glass-bg-strong); border-radius:14px; padding:12px 13px; margin:0 0 10px}
+.ppcard .ppk{font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--amber); font-weight:700}
+.ppcard b{display:block; font:600 15px var(--font-round); margin:4px 0 2px}
+.ppcard em{display:block; font-style:normal; font-size:12px; color:var(--dim)}
+.ppcard p{margin:7px 0 0; font-size:13px; line-height:1.45}
+.ppcard .pprow{display:flex; gap:8px; flex-wrap:wrap; margin:10px 0 0}
+.practicepane button{border:1px solid var(--glass-line); background:var(--glass-bg-strong); color:var(--tx);
+  padding:9px 12px; border-radius:11px; font:600 13px var(--font-round); cursor:pointer}
+.practicepane button:active{transform:scale(.97)}
+.practicepane button.go{background:var(--amber); color:#2a1d08; border-color:transparent}
+#pp-page img{display:block; width:100%; height:auto; border-radius:12px; background:#fff; margin:8px 0 0}
+#pp-note{margin:10px 0 0}
+/* A drill running beside the tune sits inside the pane, at full width. Only when
+   no practice pane is open does it stay the corner card. */
+#drill.docked{position:static; right:auto; bottom:auto; width:auto; max-height:none; margin:12px 0 0;
+  border-radius:16px; box-shadow:none}
+@media (max-width:860px){
+  /* Sits above the voice dock rather than under it: the dock keeps Record and
+     the practice stays readable. */
+  .practicepane{position:absolute; left:0; right:0; bottom:152px; top:auto; z-index:7; width:auto; max-width:none;
+    max-height:78%; border-left:0; border-top:1px solid var(--glass-line); border-radius:20px 20px 0 0;
+    background:var(--glass-bg-strong); box-shadow:0 -16px 48px rgba(0,0,0,.55);
+    padding:14px 14px calc(22px + env(safe-area-inset-bottom))}
 }
 /* ---------- the chart editor: a pane beside the page ----------
    Same furniture as .side and .solopane: an aside that the sheet shows when
@@ -562,6 +596,10 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
   .sheet .title b{font-size:14.5px}
   .iconbtn{width:36px; height:36px; border-radius:12px; font-size:14px}
   #sh-zout, #sh-zin, #sh-prev, #sh-next{display:none}
+  /* Eleven 36px buttons and a title do not fit a phone. The rest stay one tap
+     away behind the coach; what is left is the six you reach for while playing
+     and the close. */
+  #sh-map, #sh-band-btn, #sh-isolate-btn, #sh-listen-btn, #sh-edit-btn{display:none}
 }
 #side-extras{margin-top:16px; border-top:1px solid var(--glass-line); padding-top:14px}
 #side-extras a{display:inline-block; padding:9px 14px; margin:0 7px 7px 0; font-size:13.5px; border-radius:999px;
@@ -835,6 +873,7 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
   align-items:center; gap:7px; padding:10px 12px calc(14px + env(safe-area-inset-bottom));
   pointer-events:none; transition:opacity .25s, transform .25s}
 .vdock.gone{opacity:0; transform:translateY(14px); pointer-events:none}
+@media (min-width:861px){ body.practicing .vdock{right:50%} }
 /* The record button is the one control that is always red: it is the button you
    reach for with a horn in your hands, so it must never look like the others. */
 .vdock #vrec{background:linear-gradient(150deg,#e0483c,#b3261c); color:#fff;
@@ -1019,6 +1058,7 @@ border-top:1px solid var(--glass-line)}
     <button class="iconbtn" id="sh-isolate-btn" title="separate the instruments" aria-label="separate the instruments">✂️</button>
     <button class="iconbtn" id="sh-listen-btn" title="hear the changes" aria-label="hear the changes">🎧</button>
     <button class="iconbtn" id="sh-side-btn" title="reference panel" aria-label="reference panel">🎼</button>
+    <button class="iconbtn" id="sh-practice-btn" title="practice from the books" aria-label="practice from the books" aria-pressed="false">🎯</button>
     <button class="iconbtn" id="sh-edit-btn" title="edit the chart" aria-label="edit the chart">✎</button>
     <button class="iconbtn" id="sh-zout" title="zoom out" aria-label="zoom out">−</button>
     <button class="iconbtn" id="sh-zin" title="zoom in" aria-label="zoom in">+</button>
@@ -1029,6 +1069,18 @@ border-top:1px solid var(--glass-line)}
   </header>
   <div class="panes">
     <div class="body"><div class="chartwrap"><img id="sh-img" alt="lead sheet"><div class="syncbox" id="sh-syncbox"></div><div class="annlayer" id="sh-annlayer"></div></div></div>
+    <aside class="practicepane" id="sh-practice">
+      <h3 id="pp-h">Practice this</h3>
+      <p class="cap" id="pp-sub"></p>
+      <div id="pp-list"></div>
+      <div id="pp-page" hidden>
+        <button id="pp-back">‹ back to the picks</button>
+        <img id="pp-img" alt="practice page">
+        <p class="cap" id="pp-cap"></p>
+      </div>
+      <div id="pp-note"></div>
+      <div id="pp-drill"></div>
+    </aside>
     <aside class="gridpane" id="sh-grid"></aside>
     <aside class="side" id="sh-side"></aside>
     <aside class="solopane" id="sh-solo"></aside>
@@ -1263,7 +1315,7 @@ function notice(msg){
 }
 
 // ---------- sheet viewer
-const _SHEET_PANES = ['split', 'grid', 'gridmiss', 'solo', 'band', 'isolate', 'listen', 'editing'];
+const _SHEET_PANES = ['split', 'grid', 'gridmiss', 'solo', 'band', 'isolate', 'listen', 'practicing', 'editing'];
 function closeOtherPanes(keep){
   const s = $('#sheet');
   if (!s) return;
@@ -1279,6 +1331,9 @@ function closeOtherPanes(keep){
     const eb = $('#sh-edit-btn');
     if (eb) eb.classList.remove('accent');
   }
+  // A drill that was running inside the practice pane must not disappear with
+  // it: it goes back to the corner card when the pane closes.
+  if (window.Drill && window.Drill.mount) window.Drill.mount();
 }
 
 // What the player is practising. Kept after the sheet closes, because the record
@@ -1317,6 +1372,10 @@ async function showPage(){
   if (r.ex){
     // A page of a practice book, not a chart.
     if (window.Grid) Grid.off();
+    // A shelf page has no changes of its own, so the plan that is built from a
+    // tune's changes has nothing to say here. The pane steps aside rather than
+    // putting a guess beside the page.
+    if (window.BookPractice) BookPractice.idle();
     const vbtn = $('#sh-view'); if (vbtn) vbtn.style.display = 'none';
     if (r._noted !== r.page){ r.notation = null; r.bar = 0; r._noted = r.page; }
     $('#sh-meta').textContent =
@@ -1345,7 +1404,9 @@ async function showPage(){
   const { links } = await api(`/api/tracks?title=${encodeURIComponent(r.title)}`);
   renderSideExtras(r, links);
   renderChanges(r);
-  autoKeyDrill(r);
+  // The reference panel is now the changes and the coach's picture only. The
+  // practice itself lives beside the tune in its own pane, filled from the books.
+  if (window.BookPractice) BookPractice.openFor(r);
   $('#sheet').classList.add('can-play');
   if (window.Player) Player.open(r);
   if (window.Anno) Anno.open(r);
@@ -1360,18 +1421,6 @@ async function readChartChanges(book, page, title){
   if (title) query.set('title', title);
   const result = await api(`/api/changes/${encodeURIComponent(book)}/${page}?${query}`);
   return result?.chords?.length ? result : null;
-}
-
-async function autoKeyDrill(r){
-  if (!r || !r.book) return;
-  const page = r.pdf_page;
-  try {
-    const changes = await readChartChanges(r.book, page, r.title);
-    if (!changes?.written_key || cur !== r || cur.pdf_page !== page) return;
-    const drill = await api('/api/keydrill?key=' + encodeURIComponent(changes.written_key));
-    if (cur === r && cur.pdf_page === page && drill?.notes && !$('#side-songplan'))
-      CoachSide.showKeyDrill(drill, 'Detected from machine-read changes');
-  } catch (error) {}
 }
 
 // The changes and the practice links belong in the reference panel, not in a
@@ -8218,6 +8267,18 @@ const FirstRun = (() => {
   const S = { running: false, stop: false, lesson: null, steps: [], i: -1, attempt: 0, streak: 0,
               last: null, results: [], status: '', take: null, takeId: null, livePractice: null, capture: null, capturePhase: null, waiting: null };
   let panel = null;
+  // Where the drill lives. Beside the tune, inside the practice pane, whenever
+  // that pane is open - the practice belongs in the main view, not a corner.
+  // Anywhere else it stays the corner card it has always been.
+  function mount(){
+    if (!panel) return;
+    const host = document.querySelector('#sheet.practicing #pp-drill');
+    if (host){
+      host.appendChild(panel); panel.classList.add('docked');
+      try { panel.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+    }
+    else { document.body.appendChild(panel); panel.classList.remove('docked'); }
+  }
   function ensurePanel(){
     if (panel) return panel;
     const st = document.createElement('style');
@@ -8249,7 +8310,7 @@ const FirstRun = (() => {
       '<div class="st" id="dr-st"></div><p class="cap" id="dr-live"></p><p class="cap" id="dr-affirm" role="status"></p>' +
       '<ul id="dr-checks"></ul><div id="dr-ear"></div>' +
       '<div id="dr-recording"></div><div class="tk" id="dr-take" style="display:none"></div>';
-    document.body.appendChild(panel);
+    mount();
     panel.querySelector('#dr-hear').onclick = () => { const d = S.steps[S.i]; if (d) hear(d.example, d.tempo); };
     panel.querySelector('#dr-go').onclick = () => { if (S.waiting) { const w = S.waiting; S.waiting = null; w(); } };
     panel.querySelector('#dr-skip').onclick = () => {
@@ -8337,6 +8398,10 @@ const FirstRun = (() => {
     ex.style.display = d.example.length ? '' : 'none';
     panel.querySelector('#dr-hear').style.display = d.example.length ? '' : 'none';
     if (d.example.length) await drawXml(ex, xmlFor(d.example, d.beats, currentLearner().instrument?.clef));
+    // A docked drill is at the foot of the practice pane, so bring it into sight
+    // the moment it has something in it - the player should not have to hunt.
+    const hosted = panel.closest('.practicepane');
+    if (hosted) hosted.scrollTop = hosted.scrollHeight;
     if (d.type === 'explain'){
       show({ status: 'Read it, hear it, then press Next.' });
       if (d.example.length && d.autoplay !== false) hear(d.example, d.tempo);
@@ -8497,10 +8562,176 @@ const FirstRun = (() => {
         : null,
       notes: (take.notes || []).map(n => ({ bar: n.measure, beat: n.beat, note: n.name, written: n.midi_written })) };
   }
-  window.Drill = { run, stop, status, lastTake, grade, xmlFor, _norm: norm, isCapturing: () => !!S.capture };
+  window.Drill = { run, stop, status, lastTake, grade, xmlFor, mount, _norm: norm, isCapturing: () => !!S.capture };
+})();
+
+// ---------- practise from the books
+// The drills are the books, not the model. The server picks real pages of real
+// books on the shelf from the tune's own changes; this pane shows them big,
+// beside the chart, and a drill runs here rather than in a floating card.
+(function(){
+  const sheetEl = document.querySelector('#sheet');
+  const pane = document.querySelector('#sh-practice');
+  const btn = document.querySelector('#sh-practice-btn');
+  if (!sheetEl || !pane || !btn) return;
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const headEl = document.querySelector('#pp-h');
+  const subEl = document.querySelector('#pp-sub');
+  const listEl = document.querySelector('#pp-list');
+  const pageEl = document.querySelector('#pp-page');
+  const imgEl = document.querySelector('#pp-img');
+  const capEl = document.querySelector('#pp-cap');
+  const noteEl = document.querySelector('#pp-note');
+  const backEl = document.querySelector('#pp-back');
+
+  let plan = null, tune = null, token = 0;
+
+  const edition = () => (currentLearner().instrument || {}).edition || activeInst || '';
+  const pdfPage = r => (r.pdf_page != null ? r.pdf_page : r.page) || 0;
+  const showing = () => sheetEl.classList.contains('practicing');
+
+  function setShown(on){
+    sheetEl.classList.toggle('practicing', !!on);
+    // The voice dock moves to the chart's half while the practice pane is open,
+    // so it never sits on top of the page the player is reading.
+    document.body.classList.toggle('practicing', !!on);
+    btn.classList.toggle('on', !!on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (on && tune && !plan) load(tune);
+    if (window.Drill && window.Drill.mount) window.Drill.mount();
+  }
+
+  // The chart branch of showPage calls this: the pane opens by itself on a wide
+  // window so the practice is there beside the tune, and stays shut if the
+  // player has closed it.
+  function openFor(r){
+    if (!r || !r.book) return;
+    tune = r;
+    plan = null;
+    if (!showing() && window.innerWidth >= 1100 &&
+        localStorage.getItem('rb.practice.pane') !== 'off') setShown(true);
+    else if (showing()) load(r);
+  }
+  // A shelf page has no changes to build a plan from.
+  function idle(){ if (showing()) setShown(false); }
+
+  async function load(r){
+    const t = ++token;
+    headEl.textContent = 'Practice ' + (r.title || 'this page');
+    subEl.textContent = 'Reading the changes and the shelf…';
+    listEl.innerHTML = '';
+    listEl.hidden = false;
+    pageEl.hidden = true;
+    noteEl.innerHTML = '';
+    let d;
+    try {
+      d = await api('/api/practice/plan?book=' + encodeURIComponent(r.book || '') +
+        '&page=' + pdfPage(r) + '&instrument=' + encodeURIComponent(edition()) +
+        '&title=' + encodeURIComponent(r.title || ''));
+    } catch (e){
+      if (t !== token) return;
+      subEl.textContent = 'The shelf could not be read just now.';
+      return;
+    }
+    if (t !== token) return;
+    plan = d;
+    render();
+  }
+
+  function render(){
+    const d = plan; if (!d) return;
+    const tt = d.tune || {};
+    const quals = Object.keys(tt.qualities || {}).sort((a, b) => tt.qualities[b] - tt.qualities[a]);
+    const picks = d.picks || [];
+    subEl.textContent = (tt.key ? 'In ' + tt.key + '. ' : '') +
+      (d.changes_read
+        ? 'Its changes are ' + quals.slice(0, 4).join(', ') + '.'
+        : 'The changes on this page could not be read, so this is a warm-up plan.') +
+      ' ' + picks.length + ' page' + (picks.length === 1 ? '' : 's') +
+      ' from ' + ((d.coverage || {}).books || 0) + ' books.';
+    listEl.innerHTML = (d.note ? '<p class="cap" style="margin:0 0 10px">' + esc(d.note) + '</p>' : '') +
+      picks.map((p, i) =>
+        '<div class="ppcard"><div class="ppk">' + esc(p.kind || 'practice') + '</div>' +
+        '<b>' + esc(p.label) + '</b>' +
+        '<em>' + esc(p.book) + ' · page ' + esc(p.page) + '</em>' +
+        '<p>' + esc(p.why) + '</p>' +
+        '<div class="pprow"><button data-show="' + i + '">Show the page</button>' +
+        '<button class="go" data-drill="' + i + '">Drill it</button></div></div>').join('');
+  }
+
+  function showPage(i){
+    const p = (plan.picks || [])[i]; if (!p) return;
+    imgEl.src = '/api/exercise/chart/' + p.category + '/' + p.idx + '/' + p.page + '?dpi=170';
+    imgEl.alt = p.book + ', page ' + p.page;
+    capEl.textContent = p.book + ' — page ' + p.page + ' · ' + p.label;
+    listEl.hidden = true;
+    pageEl.hidden = false;
+    noteEl.innerHTML = '';
+    pane.scrollTop = 0;
+  }
+
+  // A drill is the notes actually printed on that page. When the page cannot be
+  // read, it says so and offers no drill - it never invents one to fill the gap.
+  async function drill(i){
+    const p = (plan.picks || [])[i]; if (!p) return;
+    if (!window.Drill) return;
+    if (window.Drill.status().running){ notice('A drill is already running - stop it first.'); return; }
+    noteEl.innerHTML = '<p class="cap">Reading the notes on ' + esc(p.book) + ', page ' + esc(p.page) + '…</p>';
+    let d = null;
+    try { d = await api('/api/notation/' + p.category + '/' + p.idx + '/' + p.page + '?convert=1'); }
+    catch (e){ d = null; }
+    if (!d || !d.ok || !d.readable){
+      const why = String((d && d.reason) || '').trim();
+      noteEl.innerHTML = '<p class="cap">' +
+        esc(why.split(/\s+/).length >= 3 ? why : 'This page has no music the machine can read.') +
+        ' Play it from the picture above - a drill here has to come from the notes on the page, so it will not make one up.</p>';
+      return;
+    }
+    const clean = ns => (ns || []).filter(n => n && n !== 'rest' && n !== 'r');
+    const bars = (d.measures || []).filter(m => m && clean(m.notes).length);
+    if (!bars.length){
+      noteEl.innerHTML = '<p class="cap">Nothing on that page could be read as notes, so there is nothing to drill from it.</p>';
+      return;
+    }
+    const bar = bars[0];
+    const notes = clean(bar.notes).slice(0, 4);
+    noteEl.innerHTML = '';
+    const step = {
+      type: 'drill',
+      title: p.label,
+      tune: (cur && cur.title) || (PRACTICE && PRACTICE.title) || null,
+      explain: 'Bar ' + (bar.n || 1) + ' of ' + p.book + ', page ' + p.page + ' - ' +
+        notes.join(' ') + '. One note to the beat; the app listens and checks each one.',
+      example: notes.map(n => ({ n: n, d: 'quarter' })),
+      beats: Math.max(2, notes.length),
+      bars: 1, tempo: 72, count_in: 1, pass_streak: 2, max_tries: 6,
+      targets: notes.map((n, k) => ({ note: n, bar: 1, beat: k + 1, tol: 0.75 })),
+    };
+    try { await Drill.run(p.label + ' · ' + p.book.replace(/\s*—.*$/, ''), [step]); }
+    catch (e){ noteEl.innerHTML = '<p class="cap">' + esc(e && e.message) + '</p>'; }
+  }
+
+  listEl.addEventListener('click', e => {
+    const s = e.target.closest('[data-show]');
+    const d = e.target.closest('[data-drill]');
+    if (s) showPage(Number(s.dataset.show));
+    else if (d) drill(Number(d.dataset.drill));
+  });
+  backEl.addEventListener('click', () => { pageEl.hidden = true; listEl.hidden = false; });
+
+  btn.addEventListener('click', () => {
+    const on = !showing();
+    if (on){ tune = cur; plan = null; }
+    localStorage.setItem('rb.practice.pane', on ? 'on' : 'off');
+    setShown(on);
+  });
+
+  window.BookPractice = { openFor, idle, setShown, showing: () => showing(), plan: () => plan };
 })();
 
 // ---------- remote control
+
+
 // Lets Claude (through the RealBook bridge on this Mac) use the very same menu
 // of actions as the voice coach - Coach.act - while this window is open. The
 // server sends each command to one window only: the one used last. Every action
