@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.21"
+APP_VERSION = "0.10.22"
 
 
 def _app_data():
@@ -175,12 +175,14 @@ def _load_keys() -> None:
 _load_keys()
 
 import fitz
+from datetime import datetime
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from importer import BookImport
 from learner import INSTRUMENTS as LEARNER_INSTRUMENTS, LearnerStore
+from terms import TermStore
 from songbook import grid as songbook_grid
 from songbook import irealcodec as songbook_codec
 from songbook import store as chart_store
@@ -5027,6 +5029,10 @@ def api_songplan(title: str = "", book: str = "", page: int = 0,
 
 COACH = APP / "coach"
 LEARNER = LearnerStore(BASE)
+# The terminology ladder: which words the player has met, and which they have shown
+# they understand. Kept on the server so every surface - voice, chat, Claude, Codex -
+# reads the same rungs.
+TERMS = TermStore(BASE)
 
 COACH_STATE = ["instrument", "instrument_label", "tab", "view",
                "scale_id", "scale_root", "scale_family", "song", "book", "page",
@@ -5210,17 +5216,19 @@ HOW YOU TEACH
 - Use plain words and everyday analogies. Define any jazz term the moment you
   use it, in one short clause.
 
-EXPLAINING IT SIMPLY (ELI15)
+EXPLAINING IT SIMPLY, AND CLIMBING (ELI15)
 - When the player says explain, what does that mean, simpler, like I'm five or
-  ELI15: assume NO theory at all. Use the explain tool so the words are on screen
-  as you speak: topic and plain, plus like (one comparison), try_this
-  (one thing to play), and chord or scale when it has notes to sound.
-- Say the thing, then what it does, in one sentence. One idea at a time.
-- Define every term the first time, in six words or fewer: "the third, the middle
-  note of the chord".
-- One comparison, then stop. One example from the page.
-- Spoken: three sentences at most, ending with "play it for me". Never "does
-  that make sense?" or "as you know"; the card holds the long version.
+  ELI15: assume NO theory. Put the words on screen with the explain tool: topic,
+  plain, like (one comparison), try_this, and chord or scale when it has notes.
+- A term has three rungs. Never explained: do not say the word, compare first.
+  Introduced (name it in terms): say it, define it in six words as you go.
+  Demonstrated (pass understood when they play it back): use it plainly. Only
+  playing it back climbs a rung, so when unsure stay one lower.
+- Say the thing, then what it does, in one sentence. One comparison, then stop.
+  One example from the page. Spoken: three sentences at most, ending "play it for
+  me". Never "does that make sense?".
+- practice_log is the memory: takes, drills, logged days, what is unplayed, and
+  each term's rung. Read it before saying what they have or have not practised.
 - At the start or resumption of a lesson, call read_screen and use
   learner.instrument and learner.checkpoint. Confirm the physical instrument
   if absent or contradicted. Use the saved next step when resuming, and assess
@@ -5303,6 +5311,106 @@ def api_coach_learner_update(payload: dict):
             raise HTTPException(422, "Enter a next practice step of 1 to 500 characters.")
         checkpoint = {"level": level, "next_step": step.strip()}
     return LEARNER.update(instrument, checkpoint)
+
+
+def _term_list(value):
+    """A comma list, a list, or one name - always a clean list of names."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = value.replace(";", ",").split(",")
+    if isinstance(value, (list, tuple, set)):
+        return [" ".join(str(x).split()) for x in value if str(x).strip()]
+    return []
+
+
+@app.get("/api/terms")
+def api_terms():
+    """How far up the ladder each word has climbed, for the coach to read."""
+    return TERMS.all()
+
+
+@app.post("/api/terms")
+def api_terms_record(payload: dict):
+    """Record what a card explained, and what the player demonstrated.
+
+    `understood` is the only thing that lifts a term to stage 3: it is passed when
+    the player played the thing back, never because they said ok.
+    """
+    if not isinstance(payload, dict):
+        raise HTTPException(422, "Send a topic or terms to record.")
+    topic = " ".join(str(payload.get("topic") or "").split()) or None
+    terms = _term_list(payload.get("terms"))
+    understood = _term_list(payload.get("understood"))
+    if not topic and not terms and not understood:
+        raise HTTPException(422, "Nothing to record - name a topic or a term.")
+    return TERMS.record(topic=topic, terms=terms, understood=understood)
+
+
+@app.get("/api/memory/takes")
+def api_memory_takes(limit: int = 20):
+    """Every take this app has recorded, newest first, so the coach can say what
+    the player has actually played rather than what they remember saying."""
+    limit = max(1, min(int(limit), 200))
+    folder = _SOLO
+    rows = []
+    if folder.exists():
+        for entry in folder.glob("*.json"):
+            try:
+                stamp = entry.stat().st_mtime
+            except OSError:
+                continue
+            rows.append((stamp, entry))
+    rows.sort(key=lambda pair: pair[0], reverse=True)
+    played, seen = [], 0
+    tunes = {}
+    for stamp, entry in rows:
+        if seen >= limit * 4 or len(played) >= limit:
+            break
+        try:
+            with entry.open(encoding="utf-8") as stream:
+                rec = json.load(stream)
+        except (OSError, ValueError):
+            continue
+        seen += 1
+        tune = " ".join(str(rec.get("tune") or "").split())
+        if not tune or tune.upper() in {"SOLO SELFTEST", "SELFTEST"}:
+            continue
+        created = rec.get("created") or stamp
+        try:
+            when = datetime.fromtimestamp(float(created)).strftime("%Y-%m-%d %H:%M")
+        except (TypeError, ValueError, OSError):
+            when = ""
+        verdict = rec.get("verdict") if isinstance(rec.get("verdict"), dict) else {}
+        row = {"id": rec.get("id") or entry.stem, "tune": tune,
+               "book": rec.get("book") or "", "when": when,
+               "notes": int(rec.get("count") or 0), "judged": bool(verdict),
+               "verdict": " ".join(str(verdict.get("summary") or "").split())[:160]}
+        played.append(row)
+        key = tune.upper()
+        agg = tunes.get(key) or {"tune": tune, "plays": 0, "last": "", "notes": 0}
+        agg["plays"] += 1
+        agg["notes"] += row["notes"]
+        agg["last"] = agg["last"] or when
+        tunes[key] = agg
+    return {"ok": True, "count": len(played), "played": played,
+            "tunes": sorted(tunes.values(), key=lambda t: t["last"], reverse=True)}
+
+
+@app.get("/api/terms/level")
+def api_terms_level(term: str = "", topic: str = ""):
+    """The rung to teach at: 1 plain words only, 2 name it and define it, 3 use it."""
+    stage = TERMS.stage(term) if term else 0
+    facts = TERMS.all()
+    concept = next((row for row in facts["concepts"]
+                    if row["key"] == " ".join(topic.lower().split())), None)
+    if concept:
+        stage = max(stage, int(concept.get("stage") or 0))
+    stage = stage or 1
+    say = {1: "assume they have never heard it: no jargon, a comparison first",
+           2: "they have met it: use the word, define it in six words as you do",
+           3: "they have shown they know it: use it plainly, do not define it"}[stage]
+    return {"ok": True, "term": term, "topic": topic, "stage": stage, "say": say}
 
 
 @app.get("/api/coach/tools")

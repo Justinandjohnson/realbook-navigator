@@ -2524,10 +2524,11 @@ check("explain: the action asks for a topic and a plain explanation",
       "'topic': 'A plain explanation is required" not in _html
       and "A plain explanation is required for" in _html and "A topic is required" in _html, "")
 check("explain: the instructions teach the plain-words rules",
-      "EXPLAINING IT SIMPLY (ELI15)" in _ci
-      and "six words or fewer" in _ci
+      "EXPLAINING IT SIMPLY, AND CLIMBING (ELI15)" in _ci
+      and "three rungs" in _ci
+      and "six words" in _ci
       and "that make sense" in _ci
-      and "assume NO theory at all" in _ci,
+      and "assume NO theory" in _ci,
       "ELI15 block missing")
 check("explain: it refuses to explain without a plain sentence",
       'A plain explanation is required' in _html)
@@ -2601,6 +2602,37 @@ check("horn: every take carries the instrument that played it",
       f"{_html.count('learner_instrument')} places")
 check("horn: a take with no horn in its header uses the horn the app is set to",
       "horn = LEARNER.read().get(\"active_instrument\")" in _Path(str(server.__file__)).read_text())
+
+# ------------------------------------------------ the ladder, and what has been played
+_r = c.get("/api/terms")
+check("ladder: the ladder is readable and every rung is a rung",
+      _r.status_code == 200 and all(1 <= t["stage"] <= 3 for t in _r.json()["terms"]))
+_w = "rungcheck%d" % int(time.time())
+_r = c.post("/api/terms", json={"topic": _w + " topic", "terms": _w + "a, " + _w + "b"})
+_stage = {t["term"].lower(): t["stage"] for t in _r.json()["terms"]}
+check("ladder: explaining a word records it as introduced",
+      _stage.get(_w + "a") == 2 and _stage.get(_w + "b") == 2, str(_stage))
+_r = c.post("/api/terms", json={"topic": _w + " topic", "understood": _w + "a"})
+_stage2 = {t["term"].lower(): t["stage"] for t in _r.json()["terms"]}
+check("ladder: playing it back is the only thing that lifts a word",
+      _stage2.get(_w + "a") == 3 and _stage2.get(_w + "b") == 2
+      and (_w + "a") in _r.json()["now_known"], str(_stage2))
+_r = c.post("/api/terms", json={})
+check("ladder: an empty record is refused", _r.status_code == 422)
+_lv = c.get("/api/terms/level", params={"term": _w + "a"})
+check("ladder: the coach can ask which rung to teach at",
+      _lv.status_code == 200 and _lv.json()["stage"] == 3 and "plainly" in _lv.json()["say"])
+_m = c.get("/api/memory/takes", params={"limit": 5})
+check("memory: every take on disk is readable as something played",
+      _m.status_code == 200 and _m.json()["ok"] and
+      all("tune" in x and "notes" in x for x in _m.json()["played"]))
+check("memory: the selftest takes are not counted as playing",
+      all(x["tune"].upper() != "SOLO SELFTEST" for x in _m.json()["played"]))
+_pl = _html
+check("memory: the practice read merges takes, drills, logged days and the ladder",
+      "/api/memory/takes" in _pl and "/api/drill/log" in _pl and "not_yet" in _pl)
+check("ladder: the page records what a card taught",
+      "'/api/terms'" in _pl and "eli-rung" in _pl)
 
 print()
 if fails:

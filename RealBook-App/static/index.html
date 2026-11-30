@@ -962,6 +962,7 @@ border:1px solid var(--glass-line); box-shadow:0 14px 38px rgba(0,0,0,.5);
   .eli p.eli-like{margin:0 0 10px; padding:10px 12px; border-left:3px solid var(--amber); border-radius:0 10px 10px 0; background:var(--glass-bg-strong)}
   .eli p.eli-try{margin:0; padding:10px 12px; border-radius:12px; border:1px dashed color-mix(in srgb, var(--amber) 40%, var(--glass-line))}
   .eli .eli-note{display:inline-block; margin:0 4px 4px 0; padding:3px 9px; border-radius:999px; border:1px solid var(--glass-line); background:var(--glass-bg); font:650 13px var(--font-round)}
+  .eli p.eli-rung{margin:6px 0 0; font:600 12px var(--font-round); letter-spacing:.02em; color:var(--amber)}
   .exnote{font-size:13px;color:var(--dim);line-height:1.5}
   .whoq{width:100%;padding:12px 14px;margin:2px 0 10px;border-radius:14px;
     border:1px solid var(--glass-line);background:var(--glass-bg-strong);color:var(--tx);
@@ -3262,10 +3263,47 @@ window.Coach = {
         }
 
         case 'practice_log': {
-          if (!window.Practice) return { ok: false, error: 'The practice log is not available.' };
-          const s = await Practice.summary();
-          return { ok: true, streak: s.streak, practised_today: s.today, days_on_file: s.days, tunes: s.tunes,
-                   recent: s.recent.slice(0, 8).map(x => ({ tune: x.title, when: Practice.ago(x.day) })) };
+          // ONE read of everything the app knows the player has done: the takes on
+          // disk, the drill log, the days they logged, and the words on the ladder.
+          // Assembled from records, never from what the conversation remembers.
+          const s = window.Practice ? await Practice.summary()
+            : { streak: 0, today: false, days: 0, tunes: 0, recent: [] };
+          let takes = null, drillsD = null, jam = null, ladder = null;
+          try { takes = await api('/api/memory/takes?limit=20'); } catch (e) { takes = null; }
+          try { drillsD = await api('/api/drill/log?limit=12'); } catch (e) { drillsD = null; }
+          try { jam = await api('/api/jam'); } catch (e) { jam = null; }
+          try { ladder = await api('/api/terms'); } catch (e) { ladder = null; }
+          const played = ((takes && takes.played) || []).map(x => ({
+            tune: x.tune, when: x.when, notes: x.notes, judged: !!x.judged }));
+          const drilled = ((drillsD && drillsD.results) || []).slice(-8).reverse().map(x => ({
+            step: x.step, lesson: x.lesson || '', passed: !!x.passed, at: x.at }));
+          // What has NOT been touched: a jam essential with no take, no drill and no
+          // logged day. Named, so the coach can offer it instead of guessing.
+          const done = new Set();
+          ((takes && takes.tunes) || []).forEach(t => done.add(String(t.tune).toUpperCase()));
+          ((s.recent) || []).forEach(x => done.add(String(x.title).toUpperCase()));
+          ((drillsD && drillsD.results) || []).forEach(x => { if (x.tune) done.add(String(x.tune).toUpperCase()); });
+          const notYet = [];
+          ((jam && jam.tiers) || []).forEach(t => (t.tunes || []).forEach(x => {
+            const k = String(x.title).toUpperCase();
+            if (!done.has(k) && !notYet.some(y => y.tune === String(x.title).toUpperCase())) {
+              notYet.push({ tune: x.title, key: x.key || '', tier: t.name });
+            }
+          }));
+          const page = (cur && cur.title) ? {
+            tune: cur.title, book: cur.book || '',
+            page: (cur.pdf_page != null ? cur.pdf_page : cur.page), key: cur.key || '' } : null;
+          return { ok: true,
+            played: played.slice(0, 8), played_count: played.length,
+            drilled: drilled,
+            practised: { days: s.days || 0, streak: s.streak || 0, today: !!s.today, tunes: s.tunes || 0,
+              recent: ((s.recent) || []).slice(0, 8).map(x => ({ tune: x.title, when: x.day })) },
+            not_yet: notYet.slice(0, 12), not_yet_count: notYet.length,
+            terms_known: (ladder && ladder.known ? ladder.known.slice(0, 20) : []),
+            terms_learning: ((ladder && ladder.terms) || []).filter(t => t.stage === 2)
+              .slice(0, 12).map(t => t.term),
+            page,
+            note: 'read from the app own records: takes on disk, the drill log, the logged days and the ladder' };
         }
 
         case 'what_to_play': {
@@ -3510,6 +3548,21 @@ window.Coach = {
             bits.push(sound.map(n => '<span class="eli-note">' + esc(n) + '</span>').join(''));
           }
           if (tryThis) bits.push('<p class="eli-try"><b>Try this:</b> ' + esc(tryThis) + '</p>');
+          // The ladder. A term climbs only when the player plays it back, so the
+          // rung this card earns is decided by what the coach reports, not by a nod.
+          const termsUsed = String(args.terms || '').trim();
+          const understood = String(args.understood || '').trim();
+          let rung = null;
+          if (termsUsed || understood){
+            try {
+              rung = await (await fetch('/api/terms', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ topic, terms: termsUsed, understood })
+              })).json();
+            } catch (e) { rung = null; }
+          }
+          if (understood) bits.push('<p class="eli-rung">\u2713 You showed you know ' + esc(understood) + ' - it will not be explained again.</p>');
+          else if (termsUsed) bits.push('<p class="eli-rung">New word' + (termsUsed.indexOf(',') < 0 ? '' : 's') + ': ' + esc(termsUsed) + ' - defined here, and again next time.</p>');
           const playHtml = sound.length
             ? '<button class="vplay" type="button">\u25b6 Hear it</button>'
             : '';
@@ -3537,6 +3590,8 @@ window.Coach = {
             if (window.CoachSide && CoachSide.toggle) CoachSide.toggle(true);
             return { ok: true, topic, shown: 'the chart pane',
                      facts: sound.length ? sound.join(' ') : 'none - no chord or scale was given',
+                     now_known: (rung && rung.now_known) || [],
+                     terms_known: (rung && rung.known ? rung.known.slice(0, 12) : []),
                      note: 'the plain explanation is on screen; say only the short spoken version' };
           }
           AGENT_SOUND = sound;
@@ -3546,6 +3601,8 @@ window.Coach = {
           renderCoach();
           return { ok: true, topic, shown: 'the coach tab',
                    facts: sound.length ? sound.join(' ') : 'none - no chord or scale was given',
+                   now_known: (rung && rung.now_known) || [],
+                   terms_known: (rung && rung.known ? rung.known.slice(0, 12) : []),
                    note: 'the plain explanation is on screen; say only the short spoken version' };
         }
 

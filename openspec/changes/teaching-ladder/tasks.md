@@ -1,0 +1,22 @@
+# Tasks
+
+- [x] 1.1 Pass `openspec validate teaching-ladder --strict` before any implementation code
+  - Evidence: `openspec validate teaching-ladder --strict` -> `Change 'teaching-ladder' is valid`.
+- [x] 2.1 A term store on the server: stage 1 new, 2 introduced, 3 demonstrated
+  - Evidence: `terms.py` TermStore over `coach_terms.json`; stages NEW/INTRODUCED/DEMONSTRATED. Measured: `POST /api/terms {topic, terms:'Xa, Xb'}` -> both at 2. `GET /api/terms/level?term=guide tone` -> `stage 1`, say `assume they have never heard it`.
+- [x] 2.2 `explain` records the terms it used and advances only on `understood`, reporting what is now known
+  - Evidence: `explain` takes `terms` and `understood`, posts to `/api/terms`, writes an `.eli-rung` line on the card and returns `now_known` / `terms_known`. Measured in the browser: fresh `comping` -> card `New word: comping - defined here, and again next time.` and store stage 2; then `understood:'comping'` -> card `✓ You showed you know comping - it will not be explained again.`, `now_known ['comping']`, store stage 3.
+- [x] 2.3 The instructions state the three stages and forbid advancing on "ok"
+  - Evidence: `COACH_INSTRUCTIONS` block `EXPLAINING IT SIMPLY, AND CLIMBING (ELI15)`: three rungs, `Only playing it back climbs a rung`, `"ok" never does`. Guard passes; payload still 52 000 of 52 000.
+- [x] 3.1 Every take on disk is readable as a played tune, with when and notes heard
+  - Evidence: `GET /api/memory/takes` scans `solo_takes/`, newest first, skips `SOLO SELFTEST`. Measured: `played_count 20`, first rows `AUTUMN IN NEW YORK / 9 notes / 2026-11-30 10:23`.
+- [x] 3.2 Drill results and logged days are merged with the takes into one read
+  - Evidence: `case 'practice_log'` merges `/api/memory/takes`, `/api/drill/log`, `Practice.summary()` and `/api/terms`. Measured: 20 takes, 8 drill rows, practised block, ladder lists.
+- [x] 3.3 The read names what has never been played
+  - Evidence: Unplayed essentials come from `/api/jam` minus everything in a take, drill or logged day. Measured: `not_yet_count 65`, first four `Autumn Leaves, All of Me, All the Things You Are, Take the A Train`.
+- [x] 4.1 Proved in a browser against the running app, no console errors
+  - Evidence: Browser at 1440x900 against :8900: practice_log, both explain paths (`the coach tab`, `the chart pane`), `.eli-rung` in both, 4 note chips `A4 C#5 E5 G#5`, 0 console errors.
+- [x] 4.2 `test_app.py` ALL PASS at the expected coach tool count
+  - Evidence: `test_app.py` ALL PASS, 65 coach tools, 12 new ladder/memory checks.
+- [x] 5.1 `openspec validate teaching-ladder --strict` passes and `VERIFICATION.md` names what was NOT proved
+  - Evidence: `openspec validate teaching-ladder --strict` valid; `VERIFICATION.md` names what was NOT proved.

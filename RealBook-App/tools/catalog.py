@@ -454,11 +454,11 @@ TOOLS = [
          'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'practice_log',
-        "description": "Read the player's practice log: how many days in a row they have practised and which tunes they logged most recently. Use for 'how is my streak', 'what have I been practising'.",
+        "description": "Read the player's own record: every take recorded, every drill, the logged days and streak, what is still unplayed, and each term's rung. Use for 'what have I played' or 'how is my streak'.",
         "parameters": {'properties': {}, 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'what_to_play',
-        "description": "Suggest what to practise today, from the player's own practice log together with the jam-essential standards and the learning path. Every suggestion carries the reason for it. Use for 'what should I play', 'what should I practise today'.",
+        "description": "Suggest what to practise today from the player's log, the jam-essential standards and the learning path. Every suggestion carries its reason. Use for 'what should I play'.",
         "parameters": {'properties': {}, 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'read_annotations',
@@ -741,7 +741,7 @@ TOOLS = [
          'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'record_take',
-        "description": "Record a free take of whatever the player plays and transcribe it. action 'start' opens the recorder and begins listening; action 'stop' ends it and returns the finished take's id, its note count and its notes. Use it when the player says 'record me' - start, let them play, then stop. A drill or a lesson records itself already, so do not use this for one of those.",
+        "description": "Record a free take of whatever the player plays and transcribe it. action 'start' opens the recorder; 'stop' ends it and returns the take's id, note count and notes. Use it when they say 'record me'. A drill records itself, so do not use it for one.",
         "parameters": {'properties': {
             'action': {'description': "'start' begins recording, 'stop' ends it and transcribes",
                        'enum': ['start', 'stop'], 'type': 'string'},
@@ -750,7 +750,7 @@ TOOLS = [
          'required': ['action'], 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'explain',
-        "description": "Explain something in the plainest words and PUT IT ON SCREEN as a card beside the chart, for explain, simpler, ELI15 or 'I don't get it'. The card holds your plain sentences, one comparison, one thing to try, and the app's own notes to hear. Assume no theory.",
+        "description": "Explain in plain words and PUT IT ON SCREEN as a card beside the chart - for explain, simpler, ELI15. It holds your sentences, a comparison, one thing to try and the app's notes. Assume no theory.",
         "parameters": {'properties': {
             'topic': {'description': "what is being explained, e.g. 'ii-V-I'", 'type': 'string'},
             'plain': {'description': 'two or three short sentences, no term undefined',
@@ -760,11 +760,15 @@ TOOLS = [
             'chord': {'description': "optional CONCERT chord to name and sound, e.g. 'F#-7'",
                       'type': 'string'},
             'scale': {'description': "optional scale to name and sound, e.g. 'Bb major'",
-                      'type': 'string'}},
+                      'type': 'string'},
+            'terms': {'description': 'the jargon words this card used, comma separated',
+                      'type': 'string'},
+            'understood': {'description': 'a term the player just played back, which climbs a rung',
+                           'type': 'string'}},
          'required': ['topic', 'plain'], 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'show_visual',
-        "description": "Draw something on the player's screen as a piano keyboard plus a staff, with every note named and, for a chord, each tone's degree. USE THIS EVERY TIME YOU NAME NOTES to practise - a chord, an arpeggio, a scale, an interval, or an explicit line. Naming notes in words alone is a fault. Pass the CONCERT chord symbol; the app draws it in the player's own written key and you read the notes off the picture. Never transpose by hand. value is the chord symbol ('F#-7'), the scale ('Bb major'), the interval ('C P5'), or the written notes ('D4 F#4 A4 C5').",
+        "description": "Draw something on the player's screen as a piano keyboard plus a staff, every note named, each chord tone's degree labelled. USE THIS EVERY TIME YOU NAME NOTES to practise - chord, arpeggio, scale, interval or written line. Naming notes in words alone is a fault. Pass the CONCERT symbol; the app draws it in their written key - never transpose by hand.",
         "parameters": {'properties': {
             'kind': {'description': 'chord (a stack), arpeggio (a chord played one note at '
                                     'a time, with root/3rd/5th/7th labelled), scale, '
