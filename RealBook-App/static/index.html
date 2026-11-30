@@ -835,6 +835,11 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
   align-items:center; gap:7px; padding:10px 12px calc(14px + env(safe-area-inset-bottom));
   pointer-events:none; transition:opacity .25s, transform .25s}
 .vdock.gone{opacity:0; transform:translateY(14px); pointer-events:none}
+/* The record button is the one control that is always red: it is the button you
+   reach for with a horn in your hands, so it must never look like the others. */
+.vdock #vrec{background:linear-gradient(150deg,#e0483c,#b3261c); color:#fff;
+  border-color:transparent; font-weight:650}
+.vdock #vrec.on{background:linear-gradient(150deg,#ff5a45,#d8281c)}
 .vtalk{pointer-events:auto; display:flex; align-items:center; gap:10px; padding:13px 22px;
   border-radius:999px; border:1px solid var(--glass-line); background:var(--glass-bg-strong);
 box-shadow:var(--glass-shadow); color:var(--tx); font:600 15px var(--font-round);
@@ -1276,8 +1281,17 @@ function closeOtherPanes(keep){
   }
 }
 
+// What the player is practising. Kept after the sheet closes, because the record
+// button and the coach must always know which tune is on the stand - the app is
+// the authority on it, never a guess.
+let PRACTICE = null;
+
 async function openSheet(r){
   cur = { ...r };
+  PRACTICE = { title: cur.title || '', book: cur.book || '',
+               page: (cur.pdf_page != null ? cur.pdf_page : cur.page) || null,
+               key: cur.key || '' };
+  try { localStorage.setItem('rb.practice', JSON.stringify(PRACTICE)); } catch (e) {}
   txKey = '';
   txSrc = '';
   closeOtherPanes('');
@@ -3346,6 +3360,7 @@ window.Coach = {
     '<button class="vtalk" id="vtalk" aria-label="Start listening">' +
       '<span class="vdot"></span><span class="vlabel">Start listening</span>' +
     '</button>' +
+    '<button class="vbrief" id="vrec" aria-label="Record this take">\u25cf Record</button>' +
     '<button class="vbrief" id="vbrief" aria-label="Read me this page">Read me this page</button>' +
     '<div class="vheard" id="vheard" role="status"></div>' +
     '<div class="vnote" id="vnote" role="status"></div>';
@@ -6892,6 +6907,86 @@ const FirstRun = (() => {
 
   // The loop region checkbox appears as soon as a loop is set while the pane is up.
   document.addEventListener('click', () => { if (document.querySelector('#sheet').classList.contains('solo')) refreshLoopOption(); });
+})();
+
+/* ---------- one red button: record, then judged against the tune ----------
+   The player asked for one control. It records a free take, and the take knows
+   the song because the app knows it: PRACTICE is what is on the stand, kept
+   after the sheet closes. On stop the take goes through the EXISTING pipeline -
+   transcribe, then the ear, whose prompt carries the tune, its written key and
+   its changes - so the verdict is about this tune, not music in general. */
+(function(){
+  const btn = document.querySelector('#vrec');
+  if (!btn) return;
+  const note = document.querySelector('#vnote');
+  let recording = false, busy = false;
+
+  function say(text){
+    if (note) note.textContent = text;
+  }
+
+  function standing(){
+    if (PRACTICE && PRACTICE.title) return PRACTICE;
+    try {
+      const saved = JSON.parse(localStorage.getItem('rb.practice') || 'null');
+      if (saved && saved.title) return saved;
+    } catch (e) {}
+    return null;
+  }
+
+  async function start(){
+    const tune = standing();
+    const r = await window.Solo.startTake({ tune: tune ? tune.title : '' });
+    if (!r || !r.ok){ say((r && r.error) || 'The microphone could not be opened.'); return; }
+    recording = true;
+    btn.classList.add('on');
+    btn.textContent = '\u25a0 Stop';
+    say(tune ? 'Recording ' + tune.title + ' - press Stop when you finish.'
+             : 'Recording - press Stop when you finish.');
+  }
+
+  async function stop(){
+    busy = true;
+    btn.disabled = true;
+    btn.textContent = '\u2026';
+    try {
+      const done = await window.Solo.stopTake();
+      if (!done || !done.ok){ say((done && done.error) || 'That take could not be finished.'); return; }
+      const tune = standing();
+      say(tune ? 'Heard ' + done.count + ' notes of ' + tune.title + ' - judging it now.'
+               : 'Heard ' + done.count + ' notes - judging it now.');
+      try {
+        const jr = await fetch('/api/audition/judge', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: done.id, tune: tune ? tune.title : '' }) });
+        const jd = await jr.json().catch(() => ({}));
+        if (jr.ok && jd && jd.ok){
+          if (window.Solo && Solo.showVerdict) Solo.showVerdict(jd);
+          say((tune ? 'Judged against ' + tune.title +
+                 (tune.book ? ', ' + String(tune.book).toUpperCase() + ' page ' + tune.page : '') + '. '
+                : 'Judged on what was played - no tune was open, so it was not compared with a tune. ')
+              + (jd.verdict && jd.verdict.fix ? 'Work on: ' + jd.verdict.fix : ''));
+        } else {
+          say('The ear could not judge this take: ' +
+              ((jd && (jd.detail || jd.error)) || ('HTTP ' + jr.status)) + '.');
+        }
+      } catch (e){
+        say('The ear could not judge this take: ' + ((e && e.message) || e) + '.');
+      }
+    } finally {
+      busy = false;
+      recording = false;
+      btn.disabled = false;
+      btn.classList.remove('on');
+      btn.textContent = '\u25cf Record';
+    }
+  }
+
+  btn.addEventListener('click', () => {
+    if (busy) return;
+    if (recording) stop(); else start();
+  });
+  window.TakeRec = { get recording(){ return recording; }, standing };
 })();
 
 /* ---------- separate the instruments ----------
