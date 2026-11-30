@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.12"
+APP_VERSION = "0.10.13"
 
 
 def _app_data():
@@ -3218,6 +3218,12 @@ def api_audition_judge(payload: dict):
     chords = rec.get("chords")
     if isinstance(chords, list):
         meta["chords"] = [c.get("chord") if isinstance(c, dict) else c for c in chords][:64]
+    # The drill's own note checker sends the targets it saw missed, so the ear's
+    # single piece of advice can be about those bars instead of the tune in
+    # general. It is optional: the Solo pane judges a take without it.
+    focus = payload.get("focus")
+    if isinstance(focus, list):
+        meta["focus"] = [str(x)[:160] for x in focus][:8]
     try:
         got = judge(wav.read_bytes(), meta, rec.get("notes") or [])
     except AuditionError as e:
