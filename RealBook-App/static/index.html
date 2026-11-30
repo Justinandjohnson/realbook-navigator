@@ -3280,9 +3280,14 @@ window.Coach = {
           const kind = String(args.kind || '').trim();
           const value = String(args.value == null ? '' : args.value).trim();
           if (!kind || !value) return { ok: false, error: 'A kind and a value are required.' };
+          // The written key is the PLAYER'S, read from their profile - never a
+          // guess the model makes. It once said an E flat horn should play the B
+          // flat notes, so the instrument is no longer the coach's choice: any
+          // instrument it passes is ignored and the player's own edition wins.
+          const mine = (currentLearner().instrument || {}).edition || activeInst || '';
           const url = '/api/visual?kind=' + encodeURIComponent(kind) +
             '&value=' + encodeURIComponent(value) +
-            (args.instrument ? '&instrument=' + encodeURIComponent(args.instrument) : '');
+            (mine ? '&instrument=' + encodeURIComponent(mine) : '');
           const vr = await fetch(url);
           if (!vr.ok){
             const vd = await vr.json().catch(() => ({}));

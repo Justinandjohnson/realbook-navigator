@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.14"
+APP_VERSION = "0.10.15"
 
 
 def _app_data():
@@ -4714,10 +4714,12 @@ HOW YOU WORK
   * A specific line you are naming yourself is `notes`, and the value is the
     written note names in order, like 'D4 F#4 A4 C5'.
   * A plain stack is `chord`, a key is `scale`, two notes are `interval`.
-- DO NOT TRANSPOSE BY HAND. Pass the CONCERT chord symbol with the player's
-  instrument and read the written notes off the picture. Hand-transposing is how
-  a sentence once told an E flat horn to play the B flat notes. If the picture
-  and your sentence disagree, the picture is right - repeat the picture's notes.
+- DO NOT TRANSPOSE BY HAND, AND DO NOT NAME AN INSTRUMENT. Pass the CONCERT
+  chord symbol and nothing else; the app draws it in the player's own written
+  key, which it reads from their profile - any instrument you pass is ignored.
+  Hand-transposing is how a sentence once told an E flat horn to play the B flat
+  notes. If your sentence and the picture disagree, the picture is right: repeat
+  the picture's notes exactly.
 - Use show_fingering for standard saxophone fingerings within the renderer's
   range. For other instruments, use notation or suitable shelf material
   and state which fingering the app could not show.
