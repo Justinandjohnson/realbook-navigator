@@ -233,6 +233,57 @@ r = c.get(f"/api/exercise/pdf/{_cat}/{_idx}/1")
 check("an exercise page downloads", r.status_code == 200 and r.content[:4] == b"%PDF",
       f"{len(r.content)} bytes")
 
+# ------------------------------------------------- practise from the books
+# The drills are the books. The plan for a tune is built from that tune's own
+# changes by fixed rules, so it is the same every time and every page it names
+# exists on the shelf.
+r = c.get("/api/practice/plan", params={"book": "rb1", "page": 56,
+                                        "instrument": "Eb", "title": "BLUE BOSSA"})
+_pl = r.json()
+check("a tune gets a practice plan from the books",
+      r.status_code == 200 and _pl.get("changes_read") and len(_pl.get("picks", [])) >= 3,
+      f"{len(_pl.get('picks', []))} picks, key {(_pl.get('tune') or {}).get('key')}")
+_picks = _pl.get("picks", [])
+check("every pick is a real page of a real book",
+      bool(_picks) and all(p.get("category") and p.get("book") and p.get("page") >= 1
+                           for p in _picks),
+      ", ".join(f"{x['category']}/{x['idx']}/{x['page']}" for x in _picks[:3]))
+check("every pick says why it is there, naming its own page",
+      all(p.get("why") and f"page {p['page']}" in p["why"] for p in _picks),
+      (_picks[0].get("why", "")[:70] if _picks else ""))
+r2 = c.get("/api/practice/plan", params={"book": "rb1", "page": 56,
+                                         "instrument": "Eb", "title": "BLUE BOSSA"})
+check("the same tune gives the same plan twice - no model, no randomness",
+      [(p["category"], p["idx"], p["page"]) for p in r2.json().get("picks", [])] ==
+      [(p["category"], p["idx"], p["page"]) for p in _picks])
+if _picks:
+    _p0 = _picks[0]
+    r = c.get(f"/api/exercise/chart/{_p0['category']}/{_p0['idx']}/{_p0['page']}")
+    check("the page a pick names can be shown",
+          r.status_code == 200 and r.content[:4] == b"\x89PNG",
+          f"{len(r.content)} bytes")
+r = c.get("/api/practice/plan", params={"book": "rb1", "page": 0, "instrument": "Eb",
+                                        "title": "Nothing Here"})
+_pl2 = r.json()
+check("changes that cannot be read still yield a plan that says so",
+      r.status_code == 200 and _pl2.get("changes_read") is False
+      and bool(_pl2.get("note")) and len(_pl2.get("picks", [])) >= 1,
+      (_pl2.get("note") or "")[:60])
+_html = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+check("the practice pane is in the main view, beside the chart",
+      'id="sh-practice"' in _html and ".sheet.practicing .practicepane{display:block}" in _html
+      and 'class="practicepane"' in _html,
+      "a pane in .panes, not a floating card")
+check("a drill that is running docks inside that pane",
+      "#drill.docked{position:static" in _html and "host.appendChild(panel)" in _html,
+      "Drill.mount()")
+check("the reference panel no longer injects a drill of its own",
+      "autoKeyDrill" not in _html and "showKeyDrill(drill, 'Detected" not in _html,
+      "autoKeyDrill removed")
+check("the practice pane is filled from the shelf endpoint, not invented here",
+      "/api/practice/plan?book=" in _html and "/api/notation/" in _html,
+      "reads the plan, then the page")
+
 r = c.get(f"/api/exercise/chart/{_cat}/{_idx}/99999")
 check("exercise page out of range", r.status_code == 404)
 

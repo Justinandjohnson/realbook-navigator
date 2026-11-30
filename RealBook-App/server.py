@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.16"
+APP_VERSION = "0.10.17"
 
 
 def _app_data():
@@ -1636,6 +1636,247 @@ def _plan_steps(root, minor, songs, scales, sections, pages):
     for p in (pages or [])[:1]:
         steps.append(f"Read: what {p['book']} says, page {p['page']}.")
     return steps
+
+
+# ------------------------------------------------- practise from the books
+#
+# "What do I practise for THIS tune" is answered with pages, not with invented
+# drills. The tune's written key and the qualities its changes actually use are
+# read off the chart, and the shelf of practice books is searched for the pages
+# that teach exactly that. Every pick carries the sentence saying why it is
+# there, and the same tune always produces the same plan: the rules are fixed
+# and the tie-break is by category, then book, then page - never by a model.
+
+_QUALITY_WORDS = {
+    "maj7": ("major 7th", "major seventh", "maj7", "ionian"),
+    "dom7": ("dominant 7th", "dominant seventh", "dominant"),
+    "min7": ("minor 7th", "minor seventh", "dorian", "minor"),
+    "min": ("minor scale", "minor", "dorian"),
+    "half-dim": ("half diminished", "half-diminished", "diminished"),
+    "dim": ("diminished", "whole tone"),
+    "sus": ("sus", "suspended"),
+    "aug": ("augmented", "whole tone"),
+    "maj": ("major scale", "major"),
+}
+_QUALITY_NAME = {
+    "maj7": "major 7th chords", "dom7": "dominant 7th chords",
+    "min7": "minor 7th chords", "min": "minor chords",
+    "half-dim": "half-diminished chords", "dim": "diminished chords",
+    "sus": "suspended chords", "aug": "augmented chords",
+    "maj": "major triads",
+}
+_CAT_ORDER = {k: i for i, (k, _l, _b) in enumerate(EXERCISE_CATEGORIES)}
+_SHELF_CACHE = []
+
+
+def _chord_quality(sym):
+    """'E-7' -> 'min7'; 'Bb^7' -> 'maj7'; 'G7b9' -> 'dom7'; 'F#h7' -> 'half-dim'."""
+    m = _CHORD_ROOT.match(sym or "")
+    if not m:
+        return None
+    q = (sym or "")[m.end():].strip().lower()
+    if q.startswith("^") or "maj" in q:
+        return "maj7"
+    if q.startswith("h") or "\u00f8" in q or "half" in q:
+        return "half-dim"
+    if q.startswith("o") or "\u00b0" in q or "dim" in q:
+        return "dim"
+    if q.startswith("sus"):
+        return "sus"
+    if q.startswith("+") or "aug" in q:
+        return "aug"
+    if q.startswith("-") or q.startswith("min") or q == "m" or q.startswith("m"):
+        if "b5" in q:
+            return "half-dim"
+        return "min7" if re.search(r"7|9|11|13", q) else "min"
+    if q.startswith("6") or not q:
+        return "maj"
+    return "dom7"
+
+
+def _shelf_sections():
+    """Every section of every practice book, normalised once."""
+    if _SHELF_CACHE:
+        return _SHELF_CACHE
+    for r in EXERCISES:
+        for sec in (r.get("sections") or []):
+            label = sec.get("label") or ""
+            _SHELF_CACHE.append({
+                "category": r["category"], "idx": r["idx"],
+                "book": r.get("title", ""), "author": r.get("author", ""),
+                "page": sec.get("page"), "label": label,
+                "_n": _norm(label),
+                "_pcs": {pc for pc in (_root_pc(x) for x, _m in _label_roots(label))
+                         if pc is not None} if label else set(),
+            })
+    return _SHELF_CACHE
+
+
+def _shelf_pick(words, root=None, require_root=False):
+    """The most specific section whose label says one of `words`. Deterministic:
+    score first, then category order, book title, page."""
+    want = _root_pc(root) if root else None
+    best = None
+    for s in _shelf_sections():
+        n = s["_n"]
+        if not any(w in n for w in words):
+            continue
+        if require_root and (want is None or want not in s["_pcs"]):
+            continue
+        score = 0
+        if want is not None and want in s["_pcs"]:
+            score += 10
+        score += max(0, 6 - (len(n) // 40))
+        key = (-score, _CAT_ORDER.get(s["category"], 99),
+               s["book"].lower(), s["page"] or 0, s["label"])
+        if best is None or key < best[0]:
+            best = (key, s)
+    return best[1] if best else None
+
+
+def _root_pc(root):
+    letter, alter = _split_root(root)
+    if letter is None or letter not in _NAT:
+        return None
+    return _tone(letter, alter)
+
+
+def _is_blues(chords, key_root, key_minor):
+    """A dominant tonic and a dominant IV and V is a blues, whatever the form."""
+    if key_minor or not key_root:
+        return False
+    pcs = []
+    for c in chords:
+        m = _CHORD_ROOT.match(c or "")
+        if m and _chord_quality(c) in ("dom7", "dom"):
+            letter, alter = _split_root(m.group(1) + (m.group(2) or ""))
+            pcs.append((_tone(letter, alter), _chord_quality(c)))
+    tonic = _root_pc(key_root)
+    if tonic is None:
+        return False
+    got = {pc for pc, _q in pcs}
+    return tonic in got and (tonic + 5) % 12 in got and (tonic + 7) % 12 in got
+
+
+def _has_ii_v(chords):
+    """A minor-ish chord resolving down a fifth to a dominant - the tune's engine."""
+    seq = []
+    for c in chords:
+        m = _CHORD_ROOT.match(c or "")
+        if not m:
+            continue
+        letter, alter = _split_root(m.group(1) + (m.group(2) or ""))
+        seq.append((_tone(letter, alter), _chord_quality(c)))
+    for (pa, qa), (pb, qb) in zip(seq, seq[1:]):
+        if qa in ("min7", "min", "half-dim", "dim") and qb == "dom7" \
+                and (pa + 5) % 12 == pb:
+            return True
+    return False
+
+
+def _practice_pick(s, why, kind):
+    return {"category": s["category"], "idx": s["idx"], "book": s["book"],
+            "author": s["author"], "page": s["page"], "label": s["label"],
+            "why": why, "kind": kind}
+
+
+def _practice_plan(book, page, instrument, title):
+    """Real pages for one tune, derived from its written key and its changes."""
+    tune = {"title": title or None, "book": book or None, "page": page or None,
+            "key": None, "chords": [], "qualities": {}, "blues": False}
+    changes_read, note = False, ""
+    chords, key_root, key_minor = [], None, False
+    try:
+        ch = api_changes(book, page, instrument=instrument or "Eb", title=title)
+        chords = ch.get("chords") or []
+        changes_read = bool(chords)
+        key = ch.get("written_key") or ch.get("key_detected") or ""
+        key_root, key_minor = _key_root(key)
+        tune.update({"title": ch.get("title") or title, "key": key,
+                     "chords": chords, "qualities": {}})
+    except HTTPException as e:
+        note = ("The changes on this page could not be read"
+                + (f" ({e.detail})" if e.detail else "")
+                + ", so this is a warm-up plan rather than one built from the tune's chords.")
+    except Exception as e:  # a broken chart must not break the practice pane
+        note = f"The changes on this page could not be read ({e}), so this is a warm-up plan."
+
+    counts = {}
+    for c in chords:
+        q = _chord_quality(c)
+        if q:
+            counts[q] = counts.get(q, 0) + 1
+    tune["qualities"] = counts
+    blues = _is_blues(chords, key_root, key_minor)
+    tune["blues"] = blues if changes_read else False
+
+    picks, used = [], set()
+
+    def add(s, why, kind):
+        if not s or (s["category"], s["idx"], s["page"]) in used:
+            return
+        used.add((s["category"], s["idx"], s["page"]))
+        picks.append(_practice_pick(s, why, kind))
+
+    # 1. Sound. A horn is a horn: the long-tone page comes first every time.
+    s = _shelf_pick(("long tone", "long tones", "overtone"))
+    add(s, f"Nothing in {tune['title'] or 'this tune'} sounds right until the horn does - "
+           f"start here: {s['book'] if s else ''}, page {s['page'] if s else ''}.",
+        "sound")
+
+    if changes_read:
+        # 2. The key the tune is written in.
+        if key_root:
+            words = ("minor scale", "dorian", "minor") if key_minor else ("major scale", "modes", "scale")
+            s = _shelf_pick(words, root=key_root, require_root=True)
+            add(s, f"{tune['title']} is written in {tune['key']} on your part, and "
+                   f"{s['book'] if s else ''} page {s['page'] if s else ''} is the scale under it.",
+                "key")
+
+        # 3. The quality the changes lean on most.
+        ranked = [q for q in sorted(counts, key=lambda q: (-counts[q], _CAT_ORDER.get("tone", 0), q))
+                  if q in _QUALITY_WORDS]
+        if ranked:
+            q = ranked[0]
+            s = _shelf_pick(_QUALITY_WORDS[q])
+            add(s, f"{counts[q]} of the {len(chords)} chords on this page are "
+                   f"{_QUALITY_NAME.get(q, q)} - {s['book'] if s else ''} page "
+                   f"{s['page'] if s else ''} works that sound.", "quality")
+
+        # 4. The shape of the tune: a blues gets the blues, a ii-V tune gets ii-V.
+        if blues:
+            s = _shelf_pick(("blues",))
+            add(s, "The changes are a blues (dominant tonic, dominant IV and V), "
+                   f"and {s['book'] if s else ''} page {s['page'] if s else ''} teaches that language.",
+                "blues")
+        elif _has_ii_v(chords):
+            s = _shelf_pick(("ii v", "two five", "turnaround"))
+            add(s, "The changes move by ii-V, which is the engine of the tune - "
+                   f"{s['book'] if s else ''} page {s['page'] if s else ''} drills the move.",
+                "ii-v")
+
+        # 5. The chord that is not the everyday one, if the tune has one.
+        odd = [q for q in ("half-dim", "dim", "sus", "aug") if counts.get(q)]
+        if odd and len(picks) < 5:
+            q = odd[0]
+            s = _shelf_pick(_QUALITY_WORDS[q])
+            add(s, f"This tune uses {_QUALITY_NAME.get(q, q)} ({counts[q]} of them), "
+                   f"which the changes do not otherwise prepare - {s['book'] if s else ''} "
+                   f"page {s['page'] if s else ''}.", "colour")
+    else:
+        s = _shelf_pick(("chromatic", "scales"))
+        add(s, "With no changes read, the honest work is the fundamentals - "
+               f"{s['book'] if s else ''} page {s['page'] if s else ''}.", "fundamentals")
+
+    return {
+        "tune": tune,
+        "picks": picks,
+        "changes_read": changes_read,
+        "note": note,
+        "coverage": {"books": len(EXERCISES),
+                     "sections": len(_shelf_sections()),
+                     "books_with_sections": sum(1 for r in EXERCISES if r.get("sections"))},
+    }
 
 
 # ------------------------------------------------------ changes & transpose
@@ -4183,6 +4424,18 @@ def api_plan(topic: str = "", key: str = "", level: str = "", instrument: str = 
     }
 
 
+@app.get("/api/practice/plan")
+def api_practice_plan(book: str = "", page: int = 0, instrument: str = "",
+                      title: str = ""):
+    """What to practise for the tune that is open, as real pages of real books.
+
+    Everything is derived from the chart itself - the written key on the player's
+    part and the chord qualities its changes use - and chosen by fixed rules, so
+    the same tune always returns the same plan. Nothing here is generated.
+    """
+    return _practice_plan(book, page, instrument, title)
+
+
 # ------------------------------------------------- creators (composer / artist)
 #
 # Browse the whole library by who made it. The New Real Book volumes credit each
@@ -4831,6 +5084,12 @@ HOW YOU TEACH
 - If they are stuck, break it smaller. If they are bored, move up a level.
 
 DRILLS - LET THE APP LISTEN
+The drills are the books. The practice pane beside a tune is filled from the
+pages on the shelf (tone, scales, modes, triads, intervals, rhythm, theory), not
+from notes you write. When the player wants something to work on, name the page
+of the book - or open it - and let the page itself be the drill. Only pass notes
+to run_drill when those notes ARE what is printed on the page you just opened.
+Never invent an exercise to fill the panel.
 Use run_drill or run_lesson when the app can represent and assess the exercise
 for the selected instrument. The drill uses treble notation, a fixed written
 grading range (MIDI 52 through 92), and the selected instrument's sounding

@@ -1,0 +1,30 @@
+# Tasks
+
+- [x] 1.1 Pass `openspec validate practice-from-books --strict` before any implementation code
+  - Evidence: `Change 'practice-from-books' is valid`, with only the change's own files present.
+- [x] 2.1 A shelf section index over every practice book, built once at startup
+  - Evidence: `_shelf_sections()` builds `_SHELF_CACHE` from the 1 585 contents-list sections over 107 books, each entry carrying `category, idx, book, author, page, label` plus its normalised label and the pitch classes its label names.
+- [x] 2.2 `GET /api/practice/plan` picks real pages from the open tune's key and chord qualities, with a stated reason for each
+  - Evidence: `BLUE BOSSA` (rb1 p56, E♭) → key `A minor`, qualities `{min7:6, dom7:4, half-dim:3}`, five picks: sound `tone/3/15 "Overtones"`, key `scales/3/7 "02 Natural Minor Scales - A, E, B, F#, C#, G#"`, quality `tone/13/9 "Chapter I - the Dorian mode"`, ii-V `tone/5/12`, colour `tone/11/61`; each `why` names its own book and page.
+- [x] 2.3 The same tune returns the same plan every time
+  - Evidence: `test_app.py` calls the endpoint twice and compares `(category, idx, page)`; passes. The ordering is `(-score, category order, book title, page, label)`, so no model and no randomness is involved.
+- [x] 3.1 A practice pane in the chart view, beside the chart, at least 35% wide
+  - Evidence: at 1440×900 the pane measured **760 px** and the chart body **840 px**; the pane is an `aside.practicepane` inside `.panes`, shown by `.sheet.practicing`.
+- [x] 3.2 The pane opens on the tune, its key and its chord qualities, then lists the shelf pages
+  - Evidence: the header read `PRACTICE BLUE BOSSA` and the line read `In A minor. Its changes are min7, dom7, half-dim. 5 pages from 107 books.`
+- [x] 3.3 A chosen page opens in the pane at reading size, with page navigation
+  - Evidence: "Show the page" loaded `/api/exercise/chart/tone/3/15?dpi=170` at full pane width with the caption `Joe Allard Pedagogy (Saxophone & Clarinet) — page 15 · Overtones`, and `‹ back to the picks` returned to the list.
+- [x] 3.4 A page drill reads the page's bars and grades a take against them
+  - Evidence: "Drill it" on `scales/3/7` read `/api/notation/scales/3/7?convert=1` (readable, 6 bars) and ran a drill whose text was `Bar 1 of The Complete Saxophone Scales Collection: Saxophone Scales in All 12 Keys, page 7 - A4 B4 C5 D5. One note to the beat; the app listens and checks each one.` with the notation A B C D drawn in the pane.
+- [x] 3.5 A page that cannot be read says so and offers no drill
+  - Evidence: `tone/3/15` (Joe Allard p15, a text page) → the pane said `This page has no music the machine can read. Play it from the picture above - a drill here has to come from the notes on the page, so it will not make one up.` and no drill was created.
+- [x] 4.1 The reference panel no longer injects a drill
+  - Evidence: `autoKeyDrill()` and its call are deleted from `static/index.html`; with BLUE BOSSA open the reference panel contains the changes and the coach's picture only (`sideHasDrill: false`), and `test_app.py` asserts the function is gone.
+- [x] 4.2 A running drill renders inside the practice pane, never as a fixed corner card
+  - Evidence: with the pane open the panel measured `position: static`, `class="docked"`, 731 px wide inside `#pp-drill`, and it scrolled itself into view (`top 602, bottom 941` in a 900 px window). With the pane closed it returns to the corner card; `Drill.mount()` moves it in `closeOtherPanes`, `close()` and on every mount.
+- [x] 5.1 `test_app.py` ALL PASS at the expected coach tool count
+  - Evidence: `ALL PASS`, 0 failures, **434** checks, 63 coach tools.
+- [x] 5.2 Proven in a browser against the running app, no console errors
+  - Evidence: 1440×900 and 402×874 against `http://127.0.0.1:8900`; 0 console errors. On a phone the pane is a bottom sheet above the voice dock, and the header stays one 55 px row (the extra icon had pushed eleven 36 px buttons into a wrap, which is fixed by hiding the five the coach still reaches).
+- [x] 5.3 `VERIFICATION.md` names what was NOT proved
+  - Evidence: `openspec/changes/practice-from-books/VERIFICATION.md`.
