@@ -316,6 +316,18 @@ TOOLS = [
         "description": 'The curated jam-essentials list: the tiers and the tunes in each, in the order they are meant to be learned. Use it when someone asks what to learn first, what the essential tunes are, or what is in the beginner list. It returns the tier names, each tune and its key. Pair it with open_tune to put a tune up.',
         "parameters": {'properties': {}, 'required': [], 'type': 'object'}}},
     {"type": "function", "function": {
+        "name": 'expand_page',
+        "description": "Build on the figure printed on a practice-book page: the same notes sequenced up the key the page is written in, drawn on a staff and played. Every note comes from the page - nothing is invented. Use it when the player asks to expand, extend or build on an exercise they are looking at, and name the book and page when you speak.",
+        "parameters": {'properties': {'bars': {'description': 'how many bars of the sequence, 1-4',
+                                                'type': 'integer'},
+                        'category': {'description': 'shelf category if not the page on screen, e.g. scales',
+                                     'type': 'string'},
+                        'idx': {'description': 'book number within that category',
+                                'type': 'integer'},
+                        'page': {'description': 'page of the book', 'type': 'integer'}},
+         'required': [],
+         'type': 'object'}}},
+    {"type": "function", "function": {
         "name": 'get_tracks',
         "description": 'The practice links for one tune: a listen link, a backing track, a play-along, and reference sites. Calling it PUTS THEM ON SCREEN for the player to click, under the chart with a page open or on the coach tab otherwise. Use it whenever the player asks to hear the tune or something to play along with - never just say a link exists.',
         "parameters": {'properties': {'title': {'description': 'the song title, e.g. Autumn Leaves',
