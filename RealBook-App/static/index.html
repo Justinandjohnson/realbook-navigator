@@ -275,7 +275,7 @@ input[type=search]::placeholder{color:var(--dim)}
 .iconbtn:active{transform:scale(.9)}
 .iconbtn:disabled{opacity:.3; cursor:default}
 .iconbtn.accent{background:linear-gradient(150deg, var(--amber), var(--amber-deep)); border-color:transparent; color:#2a1c05; box-shadow:0 1px 0 rgba(255,255,255,.55) inset, 0 6px 18px rgba(217,155,69,.4)}
-.sheet .body{flex:1; overflow:auto; padding:8px 10px 84px; -webkit-overflow-scrolling:touch;
+.sheet .body{flex:1; overflow:auto; padding:8px 10px 152px; -webkit-overflow-scrolling:touch;
   display:flex; flex-direction:column; align-items:center; justify-content:center}
 /* ---------- split view: chart on the left, reference on the right ---------- */
 .panes{flex:1; min-height:0; display:flex}
@@ -410,7 +410,10 @@ box-shadow:0 -16px 48px rgba(0,0,0,.55);
 /* The whole page, in view: fit to the height left between the header and the
    talk dock rather than filling the width and scrolling off the bottom. */
 .sheet .body img{
-  width:auto; max-width:100%; max-height:calc(100dvh - 176px); height:auto; display:block;
+  /* 232px = the header plus the fixed talk dock (132px) plus breathing room:
+     the page must never slide under the dock, which is what "not a covering
+     panel" means. 176px only cleared the header. */
+  width:auto; max-width:100%; max-height:calc(100dvh - 232px); height:auto; display:block;
   border-radius:var(--r-sm); background:#fff;
   box-shadow:0 1px 0 rgba(255,255,255,.5) inset, 0 14px 40px rgba(0,0,0,.45);
   animation:rise .45s cubic-bezier(.22,1,.36,1) both;
@@ -1458,8 +1461,19 @@ function renderExLinks(r){
       </button>`).join('')}</div>`;
   }
   html += `<div id="ex-notes"></div>`;
-  $('#sh-links').innerHTML = html;
-  $('#sh-links').querySelectorAll('[data-gopage]').forEach(b =>
+  // A book or exercise page keeps its supporting text BESIDE the music, not in a
+  // band underneath it: the page gets the full height and the drill list and the
+  // notes sit in the right-hand pane, which is in flow and never covers the page.
+  const bookPage = !!cur && !!cur.ex;
+  const host = bookPage ? '#sh-side' : '#sh-links';
+  if (bookPage) $('#sh-links').innerHTML = '';
+  $(host).innerHTML = html;
+  // A wide screen shows the pane beside the page. A narrow one would turn it
+  // into a bottom sheet over the music, so there it stays closed and the page
+  // keeps the whole width; the pane button still opens it on demand.
+  if (bookPage && window.innerWidth > 860 && window.CoachSide && CoachSide.toggle)
+    CoachSide.toggle(true);
+  $(host).querySelectorAll('[data-gopage]').forEach(b =>
     b.addEventListener('click', () => {
       goPage(parseInt(b.dataset.gopage, 10));
       // Bring the page you just jumped to back into view — otherwise you stay
@@ -3427,6 +3441,12 @@ window.Coach = {
   }
 
   function createResponse(active){
+    // ONE reply at a time per connection. Two response.create calls for the same
+    // utterance - a held turn and a VAD turn both firing - is exactly what a
+    // player hears as two voices answering at once. The flag clears when the
+    // response finishes, so a tool continuation can still ask again.
+    if (active.asking) return;
+    active.asking = true;
     sayAccum = '';
     send(active, { type: 'response.create' });
     speaking = true;
@@ -3520,6 +3540,7 @@ window.Coach = {
       }
     }
     if (type === 'response.done'){
+      active.asking = false;          // that reply is over; the next one may ask
       if (message.response?.status !== 'completed'){
         active.outputs = [];
         say(message.response?.status_details?.error?.message || 'The coach could not finish the turn.');
@@ -3585,19 +3606,12 @@ window.Coach = {
   }
 
   async function decideTurn(active, input, transcript){
-    try {
-      const response = await fetch('/api/coach/turn', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transcript: transcript || '', state: Coach.state() }),
-      });
-      const decision = await response.json();
-      if (!response.ok) throw new Error(decision.detail || 'The turn detector is unavailable.');
-      const refusal = decision.addressed_to_agent === true ? '' : 'I didn’t catch a question for the coach - tap to listen again.';
-      finishInput(active, input, refusal);
-    } catch (error) {
-      finishInput(active, input, error.message || 'The turn detector is unavailable.');
-    }
+    // A HELD turn is the player pressing talk and speaking, so it is already
+    // addressed to the coach. Asking the turn gate would add a whole HTTP round
+    // trip to every reply - that is the lag the player feels. Answer at once.
+    if ((transcript || '').trim()){ finishInput(active, input, ''); return; }
+    // No words were caught. That is worth one plain sentence, not a request.
+    finishInput(active, input, 'I didn’t catch that - tap to listen again.');
   }
 
   async function press(){
