@@ -18,7 +18,13 @@ from __future__ import annotations
 
 from chartexport import theory
 
-KINDS = ("chord", "scale", "interval")
+KINDS = ("chord", "arpeggio", "scale", "interval", "notes")
+
+# The plain word for each chord tone, keyed by how many LETTERS it sits above
+# the root. This is the ELI15 layer: a player who does not read "C^7" still
+# understands "root, 3rd, 5th, 7th".
+_DEGREE_NAME = {0: "root", 1: "9th", 2: "3rd", 3: "11th", 4: "5th",
+                5: "13th", 6: "7th", 7: "octave", 8: "9th"}
 
 _LETTERS = ("C", "D", "E", "F", "G", "A", "B")
 _LETTER_PC = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -139,7 +145,53 @@ def _chord(value, move):
             notes.append(_note(*sp))
     if not notes:
         raise ValueError("%r is not a chord I can draw." % (value,))
-    return notes, sym
+    return notes, sym, offsets
+
+
+def _degree(offset):
+    """The plain word for a chord tone: root, 3rd, 5th, 7th, 9th."""
+    steps = _CHORD_STEPS.get(offset)
+    if steps is None:
+        steps = int(round(offset * 7 / 12.0))
+    return _DEGREE_NAME.get(steps, "%d semitones up" % offset)
+
+
+def _arpeggio(value, move):
+    """A chord's tones in order - the shape a player actually practises."""
+    notes, sym, offsets = _chord(value, move)
+    degrees = [_degree(off) for off in offsets[:len(notes)]]
+    return notes, sym, degrees
+
+
+def _notes(value):
+    """An explicit list of written notes, kept exactly as the coach named them.
+
+    No transposition here on purpose: these are already the player's written
+    notes, so moving them again would show the wrong ones.
+    """
+    text = (str(value or "").replace(",", " ").replace("\u266f", "#")
+            .replace("\u266d", "b"))
+    toks = text.split()
+    if not toks:
+        raise ValueError("Give me notes to draw, like 'D4 F#4 A4 C5'.")
+    out = []
+    for tok in toks:
+        root = tok[:2] if len(tok) > 1 and tok[1] in "#b" else tok[:1]
+        if theory.pitch_class(root) is None:
+            raise ValueError(
+                "%r is not a note - give written notes like D4 F#4 A4 C5." % (tok,))
+        rest = tok[len(root):]
+        if rest == "":
+            octave = 4
+        else:
+            try:
+                octave = int(rest)
+            except ValueError:
+                raise ValueError(
+                    "%r is not a note - give written notes like D4 F#4 A4 C5." % (tok,))
+        letter, alter = theory.split_root(root)
+        out.append(_note(letter, alter, octave))
+    return out, " ".join(n["name"] for n in out)
 
 
 def _scale(value, move, minor):
@@ -216,7 +268,21 @@ def _staff_y(diatonic):
     return _LINE0_Y - (diatonic - _E4_DIATONIC) * (_LINE_GAP // 2)
 
 
-def _draw(kind, label, notes, instrument):
+def _wrap(text, width=92):
+    """A caption broken into lines that fit the 560px picture."""
+    words, lines, line = str(text).split(), [], ""
+    for w in words:
+        if line and len(line) + 1 + len(w) > width:
+            lines.append(line)
+            line = w
+        else:
+            line = (line + " " + w).strip()
+    if line:
+        lines.append(line)
+    return lines or [""]
+
+
+def _draw(kind, label, notes, instrument, degrees=None, caption=None):
     white_fill, white_name = {}, {}
     black_fill, black_name = {}, {}
     for j, n in enumerate(notes):
@@ -232,11 +298,13 @@ def _draw(kind, label, notes, instrument):
             black_fill[i] = colour
             black_name[i] = n["name"]
 
+    cap_lines = _wrap(caption) if caption else []
+    height = 344 + (20 + 16 * (len(cap_lines) - 1) if cap_lines else 0)
     parts = []
     parts.append(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="560" height="344" '
-        'viewBox="0 0 560 344" font-family="Georgia, serif">')
-    parts.append('<rect x="0" y="0" width="560" height="344" fill="#ffffff"/>')
+        '<svg xmlns="http://www.w3.org/2000/svg" width="560" height="%d" '
+        'viewBox="0 0 560 %d" font-family="Georgia, serif">' % (height, height))
+    parts.append('<rect x="0" y="0" width="560" height="%d" fill="#ffffff"/>' % height)
     parts.append('<text x="28" y="34" font-size="19" fill="%s">%s</text>'
                  % (_INK, _esc(label)))
     parts.append('<text x="28" y="55" font-size="12" fill="#666666">%s for %s</text>'
@@ -311,11 +379,22 @@ def _draw(kind, label, notes, instrument):
         parts.append('<text x="%d" y="310" font-size="12" text-anchor="middle" '
                      'fill="%s">%s</text>'
                      % (x, colour, _esc(note["name"].replace("#", "\u266f").replace("b", "\u266d"))))
+        if degrees and i < len(degrees):
+            parts.append('<text x="%d" y="324" font-size="10" text-anchor="middle" '
+                         'fill="#666666">%s</text>' % (x, _esc(degrees[i])))
 
-    legend = " \u00b7 ".join(n["name"].replace("#", "\u266f").replace("b", "\u266d")
-                             for n in notes)
-    parts.append('<text x="28" y="336" font-size="12" fill="#444444">Notes: %s</text>'
-                 % _esc(legend))
+    # The names are already under the notes when the degrees are drawn, so the
+    # legend line is only needed for the pictuues that do not carry degrees.
+    if not degrees:
+        legend = " \u00b7 ".join(n["name"].replace("#", "\u266f").replace("b", "\u266d")
+                                 for n in notes)
+        parts.append('<text x="28" y="336" font-size="12" fill="#444444">Notes: %s</text>'
+                     % _esc(legend))
+
+    for i, line in enumerate(cap_lines):
+        y = (344 if degrees else 356) + i * 16
+        parts.append('<text x="28" y="%d" font-size="11.5" fill="#333333">%s</text>'
+                     % (y, _esc(line)))
     parts.append('</svg>')
     return "\n".join(parts)
 
@@ -337,10 +416,25 @@ def svg(kind, value, instrument="C", minor=False):
     move = theory.INSTRUMENT_INTERVAL.get(instrument, (0, 0))
     if not str(value or "").strip():
         raise ValueError("Give me something to draw, like 'F#-7', 'Bb major' or 'C P5'.")
+    degrees, caption = None, None
     if kind == "chord":
-        notes, label = _chord(value, move)
+        notes, label, offsets = _chord(value, move)
+        names = [(n["name"].replace("#", "\u266f").replace("b", "\u266d"),
+                  _degree(o)) for n, o in zip(notes, offsets)]
+        caption = ("%s is %d notes stacked: %s. An arpeggio plays them one at a time."
+                   % (label, len(names),
+                      ", ".join("%s (%s)" % pair for pair in names)))
+    elif kind == "arpeggio":
+        notes, label, degrees = _arpeggio(value, move)
+        names = [(n["name"].replace("#", "\u266f").replace("b", "\u266d"), d)
+                 for n, d in zip(notes, degrees)]
+        caption = ("Play these one at a time: %s \u2014 that is the %s arpeggio (%s)."
+                   % (" \u00b7 ".join(n for n, _d in names), label,
+                      ", ".join(d for _n, d in names)))
     elif kind == "scale":
         notes, label = _scale(value, move, bool(minor))
-    else:
+    elif kind == "interval":
         notes, label = _interval(value, move)
-    return _draw(kind, label, notes, instrument)
+    else:
+        notes, label = _notes(value)
+    return _draw(kind, label, notes, instrument, degrees, caption)

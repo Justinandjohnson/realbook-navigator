@@ -1916,11 +1916,22 @@ function renderCoach(){
 // itself - and the coach went on describing something no longer there.
 let AGENT_VISUAL = '';
 
+function fitVisual(box){
+  // The picture is a fixed 560px wide drawing; a narrow pane would clip its right
+  // edge, which is where the last notes live. Scale it to whatever holds it.
+  const sv = box && box.querySelector('svg');
+  if (!sv) return;
+  sv.style.width = '100%';
+  sv.style.height = 'auto';
+  sv.style.display = 'block';
+}
+
 function mountAgentVisual(el){
   if (!el || !AGENT_VISUAL) return;
   const box = document.createElement('div');
   box.id = 'coach-visual';
   box.innerHTML = AGENT_VISUAL;
+  fitVisual(box);
   el.insertBefore(box, el.firstChild);
 }
 
@@ -3282,8 +3293,22 @@ window.Coach = {
           const isOpen = !!(openSheet && openSheet.classList.contains('open'));
           if (isOpen){
             // A chart or a page is open, so the reference pane is the visible home.
+            // The picture is PREPENDED into a block of its own: replacing the pane
+            // used to wipe the book page's own "what it drills" text, and the
+            // player lost the reading they had just been given.
             const side = document.querySelector('#sh-side');
-            if (side){ side.dataset.note = ''; side.innerHTML = svg; }
+            if (side){
+              let box = side.querySelector('#sh-visual');
+              if (!box){
+                box = document.createElement('div');
+                box.id = 'sh-visual';
+                box.style.margin = '0 0 12px';
+                side.insertBefore(box, side.firstChild);
+              }
+              box.innerHTML = svg;
+              fitVisual(box);
+              side.scrollTop = 0;
+            }
             if (window.CoachSide && CoachSide.toggle) CoachSide.toggle(true);
             return { ok: true, kind, value, url, shown: 'the chart pane' };
           }

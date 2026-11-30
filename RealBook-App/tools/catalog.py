@@ -738,12 +738,16 @@ TOOLS = [
          'required': ['action'], 'type': 'object'}}},
     {"type": "function", "function": {
         "name": 'show_visual',
-        "description": "Draw a chord, a scale or an interval on the player's screen as a piano keyboard plus a staff, with every note named. Use it whenever you explain a chord, a scale or an interval, so the player always SEES a piano and a staff - never describe the shape in words alone. value is the chord symbol ('F#-7'), the scale ('Bb major') or the interval ('C P5').",
+        "description": "Draw something on the player's screen as a piano keyboard plus a staff, with every note named and, for a chord, each tone's degree. USE THIS EVERY TIME YOU NAME NOTES to practise - a chord, an arpeggio, a scale, an interval, or an explicit line. Naming notes in words alone is a fault. Pass the CONCERT chord symbol with the player's instrument and read the written notes off the picture; never transpose by hand. value is the chord symbol ('F#-7'), the scale ('Bb major'), the interval ('C P5'), or the written notes ('D4 F#4 A4 C5').",
         "parameters": {'properties': {
-            'kind': {'description': 'chord, scale or interval',
-                     'enum': ['chord', 'scale', 'interval'], 'type': 'string'},
+            'kind': {'description': 'chord (a stack), arpeggio (a chord played one note at '
+                                    'a time, with root/3rd/5th/7th labelled), scale, '
+                                    'interval, or notes (written note names in order)',
+                     'enum': ['chord', 'arpeggio', 'scale', 'interval', 'notes'],
+                     'type': 'string'},
             'value': {'description': "what to draw: a chord symbol like F#-7, a scale like "
-                                     "'Bb major', or an interval like 'C P5'",
+                                     "'Bb major', an interval like 'C P5', or written notes "
+                                     "like 'D4 F#4 A4 C5'",
                       'type': 'string'},
             'instrument': {'description': 'optional written key to draw in: C, Bb, Eb, F or '
                                           'BassClef; defaults to C',

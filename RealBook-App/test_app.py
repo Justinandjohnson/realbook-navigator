@@ -408,10 +408,42 @@ check("a scale draws as a piano-and-staff SVG with middle C marked",
       r.status_code == 200
       and r.headers.get("content-type", "").startswith("image/svg+xml")
       and b"middle C" in r.content, f"{len(r.content)} bytes")
+r = c.get("/api/visual", params={"kind": "arpeggio", "value": "C^7",
+                                  "instrument": "C"})
+check("an arpeggio draws the chord's tones in order, each named by degree",
+      r.status_code == 200
+      and all(_d.encode() in r.content for _d in ("root", "3rd", "5th", "7th"))
+      and b"one at a time" in r.content, f"{len(r.content)} bytes")
+r = c.get("/api/visual", params={"kind": "arpeggio", "value": "C^7",
+                                  "instrument": "Eb"})
+# concert C^7 read by an E flat horn is written A^7: A C# E G#, so the drawing
+# must name those, not the concert C E G B (and not the B flat D F# A C#).
+check("an E flat horn reads its own written arpeggio, not the concert one",
+      r.status_code == 200 and b"arpeggio for Eb" in r.content
+      and b"A^7" in r.content
+      and "\u266f".encode() in r.content
+      and b"A4" in r.content and b"E5" in r.content,
+      "transposed by the instrument's own interval")
+r = c.get("/api/visual", params={"kind": "notes", "value": "D4 F#4 A4 C5",
+                                  "instrument": "Eb"})
+check("named notes are drawn exactly as given, never transposed",
+      r.status_code == 200 and b"D4" in r.content and b"A4" in r.content
+      and b"C5" in r.content and b"middle C" in r.content,
+      f"{len(r.content)} bytes")
+r = c.get("/api/visual", params={"kind": "notes", "value": "D4 Q4"})
+check("a token that is not a note is refused in a plain sentence",
+      r.status_code == 400 and "Q4" in r.json().get("detail", "")
+      and "D4 F#4 A4 C5" in r.json().get("detail", ""),
+      r.json().get("detail", "")[:80])
+r = c.get("/api/visual", params={"kind": "arpeggio", "value": "zzz"})
+check("an arpeggio of something that is not a chord is refused plainly",
+      r.status_code == 400 and "not a chord" in r.json().get("detail", ""),
+      r.json().get("detail", "")[:80])
 r = c.get("/api/visual", params={"kind": "blob", "value": "x"})
 _vd = r.json().get("detail", "")
 check("a kind the generator does not draw names the kinds it knows",
-      r.status_code == 400 and all(_k in _vd for _k in ("chord", "scale", "interval")),
+      r.status_code == 400
+      and all(_k in _vd for _k in ("chord", "arpeggio", "scale", "interval", "notes")),
       _vd[:80])
 r = c.get("/api/visual", params={"kind": "scale", "value": "Zz"})
 check("a value that is not a scale is refused in a plain sentence",
