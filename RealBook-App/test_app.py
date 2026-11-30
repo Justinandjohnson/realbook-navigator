@@ -2530,6 +2530,14 @@ check("explain: the instructions teach the plain-words rules",
       and "that make sense" in _ci
       and "assume NO theory" in _ci,
       "ELI15 block missing")
+check("explain: the card leads with a picture of the thing, not a paragraph",
+      '<div class="eli-pic">' in _html
+      and "picture = c.svg" in _html
+      and "picture = s.svg" in _html
+      and "THE PICTURE IS THE EXPLANATION" in _ci,
+      "the card does not draw the keyboard")
+check("explain: the picture is the app's own drawing, keyboard and all",
+      "&fmt=json" in _html and "d.svg" in _html, "")
 check("explain: it refuses to explain without a plain sentence",
       'A plain explanation is required' in _html)
 check("explain: the card is drawn beside the chart, not only spoken",
