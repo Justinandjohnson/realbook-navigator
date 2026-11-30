@@ -203,6 +203,31 @@ if r.status_code == 200:
 else:
     check("POST /api/realtime/session", r.status_code == 503, f"status {r.status_code}")
 
+# The voice turn has to feel instant. Two things decide that: how long the
+# detector waits before it believes the player stopped, and whether a reply
+# waits for speech-to-text. Both are pinned here so they cannot drift back.
+_vb = server._realtime_session_body("gpt-realtime")["session"]
+_vin = _vb["audio"]["input"]
+_vtd = _vin["turn_detection"]
+check("the voice session transcribes with the fast model, not whisper-1",
+      _vin["transcription"]["model"] == "gpt-4o-mini-transcribe"
+      and _vin["transcription"].get("language") == "en",
+      f"{_vin['transcription']}")
+check("the turn detector keeps a whole sentence in one turn",
+      _vtd["silence_duration_ms"] == 400 and _vtd["prefix_padding_ms"] == 200,
+      f"silence {_vtd['silence_duration_ms']} ms, prefix {_vtd['prefix_padding_ms']} ms")
+check("the page asks for the reply, not the server, so no transcript is waited on",
+      _vtd["create_response"] is False and _vtd["interrupt_response"] is True)
+_html = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+check("the page answers the moment the turn is committed, not when the words arrive",
+      "if (pending || lastSpeechMs >= 600){" in _html
+      and "createResponse(active);" in _html)
+check("a turn answered at commit is not answered twice by its transcript",
+      "active.answeredItem && active.answeredItem === message.item_id" in _html
+      and "active.answeredItem = null;" in _html)
+check("a turn spoken over the coach waits for the interrupted reply to finish",
+      "if (active.deferred){" in _html)
+
 # ------------------------------------------------- practice shelf (exercise books)
 r = c.get("/api/exercises")
 j = r.json()

@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.17"
+APP_VERSION = "0.10.18"
 
 
 def _app_data():
@@ -5504,18 +5504,13 @@ def _learner_brief():
     return "\n".join(lines)
 
 
-@app.post("/api/realtime/session")
-def api_realtime_session():
-    """Mint a short-lived ephemeral Realtime credential.
+def _realtime_session_body(model):
+    """The one session configuration the voice coach runs on.
 
-    The long-lived OPENAI_API_KEY stays on this machine; the browser only ever
-    receives the ephemeral token returned here.
+    Kept here as a plain dict so the test suite can assert the settings that
+    make a turn fast instead of trusting a string in the page.
     """
-    key = (os.environ.get("OPENAI_API_KEY") or "").strip()
-    if not key:
-        raise HTTPException(503, "OPENAI_API_KEY is not configured on the server")
-    model = (os.environ.get("OPENAI_REALTIME_MODEL") or "gpt-realtime").strip()
-    payload = json.dumps({
+    return {
         # Current GA shape. The old beta body (model at the top level, plus
         # voice / modalities / input_audio_transcription) is now rejected with
         # 400 "Unknown parameter: 'model'".
@@ -5527,25 +5522,31 @@ def api_realtime_session():
             "tool_choice": "auto",
             "audio": {
                 "input": {
-                    # Transcript of what the player said, so the layer-2 turn
-                    # gate (/api/coach/turn) can judge whether it was speech.
+                    # Transcript of what the player said - shown in the dock,
+                    # and the fallback gate for a turn nobody asked for.
                     # Pinned to English so a noisy/musical input is not
                     # transcribed (or answered) as another language.
-                    "transcription": {"model": "whisper-1", "language": "en"},
+                    # Measured on a 4.0 s spoken phrase: whisper-1 1997 ms and
+                    # it dropped the start of the sentence ("in Blue Bossa."),
+                    # gpt-4o-mini-transcribe 1403 ms and the whole sentence.
+                    # Faster and more accurate, so this is the one.
+                    "transcription": {"model": "gpt-4o-mini-transcribe", "language": "en"},
                     # Server VAD: the player speaks, the server notices they have
                     # stopped, and the turn ends by itself - so nobody holds a
                     # button while playing. create_response stays FALSE on
-                    # purpose: the transcript still passes through the layer-2
-                    # turn gate below, so a cough, a horn note or a remark to
-                    # the room is not answered as if it were a question.
+                    # purpose: the page asks for the reply itself, the instant the
+                    # turn is committed, so a reply never waits for the
+                    # transcript to come back.
                     "turn_detection": {
                         "type": "server_vad",
                         "threshold": 0.5,
-                        "prefix_padding_ms": 300,
-                        # 400 ms, not 700: the reply can only start once the detector
-                        # agrees the player has stopped, so this is pure added delay on
-                        # every turn. A horn note or a cough still ends up as a turn,
-                        # which the page then filters in microseconds.
+                        "prefix_padding_ms": 200,
+                        # How long a pause has to last before the turn ends. The
+                        # reply can only start once the detector agrees the player
+                        # has stopped, so this is pure added delay - but 300 ms
+                        # measured a sentence splitting at its first comma into
+                        # two turns ("Coach," then the question). 400 keeps the
+                        # whole sentence in one turn.
                         "silence_duration_ms": 400,
                         "create_response": False,
                         "interrupt_response": True,
@@ -5554,7 +5555,21 @@ def api_realtime_session():
                 "output": {"voice": "alloy"},
             },
         },
-    }).encode()
+    }
+
+
+@app.post("/api/realtime/session")
+def api_realtime_session():
+    """Mint a short-lived ephemeral Realtime credential.
+
+    The long-lived OPENAI_API_KEY stays on this machine; the browser only ever
+    receives the ephemeral token returned here.
+    """
+    key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    if not key:
+        raise HTTPException(503, "OPENAI_API_KEY is not configured on the server")
+    model = (os.environ.get("OPENAI_REALTIME_MODEL") or "gpt-realtime").strip()
+    payload = json.dumps(_realtime_session_body(model)).encode()
     req = urllib.request.Request(
         "https://api.openai.com/v1/realtime/client_secrets",
         data=payload,

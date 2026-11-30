@@ -3427,6 +3427,11 @@ window.Coach = {
   // Nothing may leave the dock waiting on a toggle: a turn that never reports
   // back is cleared by the watchdog below, and a tap is never silently ignored.
   let pendingAt = 0, committedAt = 0, watch = null;
+  // How long the last thing the detector heard lasted. A real sentence is
+  // several hundred milliseconds; a click, a chair or a single horn note is
+  // not. This is what lets a spoken turn be answered from the audio itself
+  // instead of waiting for the transcript.
+  let speechFrom = 0, lastSpeechMs = 0;
 
   function say(message){
     note.textContent = message;
@@ -3658,12 +3663,44 @@ window.Coach = {
       say(message.transcript || message.text || sayAccum);
       sayAccum = '';
     }
+    if (type === 'input_audio_buffer.speech_started') speechFrom = Date.now();
+    if (type === 'input_audio_buffer.speech_stopped'){
+      if (speechFrom) lastSpeechMs = Date.now() - speechFrom;
+      speechFrom = 0;
+    }
     if (type === 'input_audio_buffer.committed'){
       committedAt = Date.now();
       if (pending) pending.itemId = message.item_id;
+      // THE SPEED FIX. The model does not need a transcript to answer speech -
+      // it hears the audio. Waiting for speech-to-text before asking for a
+      // reply measured about 1.4 s of the 2.2 s between the player finishing a
+      // sentence and hearing anything. So a turn the player ended by tapping,
+      // or a stretch of speech long enough to be words rather than a bump, is
+      // answered right here; the transcript that follows only fills in the
+      // "I heard" line. Short unaddressed noises still go through the gate.
+      if (pending || lastSpeechMs >= 600){
+        active.answeredItem = message.item_id;
+        lastSpeechMs = 0;
+        clearPending();
+        if (active.asking){
+          // The player talked over the coach. The server interrupts that reply
+          // by itself; this turn is answered as soon as it is done, instead of
+          // asking for a second reply on top of one still in flight.
+          active.deferred = true;
+        } else {
+          createResponse(active);
+          label.textContent = 'Coach is replying…';
+        }
+      }
     }
     if (type === 'conversation.item.input_audio_transcription.completed'){
       heardSay(message.transcript || '');
+      // This turn was already being answered when its audio was committed, so
+      // the transcript must not start a second reply to the same words.
+      if (active.answeredItem && active.answeredItem === message.item_id){
+        active.answeredItem = null;
+        return;
+      }
       // A held turn is the one this dock committed, so its item id identifies it;
       // a turn the server detected on its own has no pending record either way.
       if (pending && (!pending.itemId || pending.itemId === message.item_id)) await decideTurn(active, pending, message.transcript);
@@ -3699,6 +3736,13 @@ window.Coach = {
         const outputs = await Promise.all(active.outputs.splice(0));
         if (active !== session) return;
         outputs.forEach(item => send(active, { type: 'conversation.item.create', item }));
+        createResponse(active);
+        return;
+      }
+      // A turn that arrived while the coach was speaking is answered now that
+      // the interrupted reply is over.
+      if (active.deferred){
+        active.deferred = false;
         createResponse(active);
         return;
       }

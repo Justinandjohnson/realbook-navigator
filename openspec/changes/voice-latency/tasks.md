@@ -1,0 +1,22 @@
+# Tasks
+
+- [x] 1.1 Pass `openspec validate voice-latency --strict` before any implementation code
+  - Evidence: `Change 'voice-latency' is valid`.
+- [x] 2.1 Measure where the delay actually is, before changing anything
+  - Evidence: transcribing the same 4.0 s phrase cost `whisper-1` 1997 ms and `gpt-4o-mini-transcribe` 1403 ms; a typed turn's first token was 334-388 ms with all 63 tools and 13 692 chars of instructions, and 245-269 ms with one sentence and no tools - so the 12 330-token payload costs about 90 ms and the transcript was the delay.
+- [x] 2.2 Stop the page waiting for the transcript before asking for a reply
+  - Evidence: `input_audio_buffer.committed` now calls `createResponse(active)` at once for a tapped turn or a stretch of speech of 600 ms or more; measured `output_audio_buffer.started` **360 ms** after commit, versus 1.4-2.2 s before.
+- [x] 2.3 A transcript can no longer answer the same turn twice
+  - Evidence: the commit handler records `active.answeredItem`; the transcription branch returns early when it matches, after filling the "I heard" line.
+- [x] 2.4 Talking over the coach is answered when the interrupted reply ends
+  - Evidence: `active.deferred` set at commit, and honoured in `response.done` after the tool-output branch.
+- [x] 3.1 Use the faster, more accurate transcription model
+  - Evidence: session body now `{"model": "gpt-4o-mini-transcribe", "language": "en"}`; the same phrase transcribed whole (`Coach, what should I practice first?`) where `whisper-1` returned `in Blue Bossa.`
+- [x] 3.2 Trim the detector's pre-roll without splitting sentences
+  - Evidence: prefix padding 300 -> 200 ms. Silence window tried at 300 ms and rejected: it split the sentence at its first comma into two turns (`Coach` then `What should I practice first?`); 400 ms kept one turn. 400 kept.
+- [x] 4.1 The session configuration is readable by the suite and guarded
+  - Evidence: `server._realtime_session_body(model)`; six new checks PASS (`the voice session transcribes with the fast model, not whisper-1`, `the turn detector keeps a whole sentence in one turn`, `the page asks for the reply, not the server, so no transcript is waited on`, `the page answers the moment the turn is committed, not when the words arrive`, `a turn answered at commit is not answered twice by its transcript`, `a turn spoken over the coach waits for the interrupted reply to finish`).
+- [x] 4.2 Whole suite still ALL PASS at the expected coach tool count
+  - Evidence: `ALL PASS`, 0 FAIL, 63 coach tools.
+- [x] 5.1 `openspec validate voice-latency --strict` passes and `VERIFICATION.md` names what was NOT proved
+  - Evidence: `VERIFICATION.md`.
