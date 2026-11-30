@@ -10,7 +10,7 @@
 
 fastapi>=0.115
 uvicorn>=0.30
-pymupdf>=1.24
+pymupdf>=2.2
 
 # Optional. Only imported at runtime when REALBOOK_SENTRY_DSN is set; see the
 # "crash reporting" block in server.py. Leave installed so the packaged sidecar
