@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.11"
+APP_VERSION = "0.10.12"
 
 
 def _app_data():
@@ -5264,7 +5264,11 @@ def api_realtime_session():
                         "type": "server_vad",
                         "threshold": 0.5,
                         "prefix_padding_ms": 300,
-                        "silence_duration_ms": 700,
+                        # 400 ms, not 700: the reply can only start once the detector
+                        # agrees the player has stopped, so this is pure added delay on
+                        # every turn. A horn note or a cough still ends up as a turn,
+                        # which the page then filters in microseconds.
+                        "silence_duration_ms": 400,
                         "create_response": False,
                         "interrupt_response": True,
                     },

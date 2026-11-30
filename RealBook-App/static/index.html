@@ -3376,6 +3376,10 @@ window.Coach = {
     talk.disabled = false;
     brief.disabled = !ready;
     dock.classList.remove('gone');
+    // Warm the session while the page is idle. Minting the credential and
+    // exchanging SDP costs about 1.5-2 s, and paying it at boot instead of on the
+    // first tap is the difference between "Opening microphone…" and talking.
+    if (ready) openSession().catch(() => {});
   }
 
   function send(active, message){
@@ -3479,6 +3483,15 @@ window.Coach = {
   function openSession(){
     if (!connecting){
       if (session?.channel.readyState === 'open') return Promise.resolve(session);
+      // A warmed session that has since dropped is closed quietly before a new
+      // one is built: a long idle gap must not leave two peers alive, and this
+      // must not touch the tap that is in progress (hold/pending stay as they are).
+      if (session){
+        const stale = session;
+        session = null;
+        try { stale.audio.srcObject = null; } catch (error) {}
+        try { stale.peer.close(); } catch (error) {}
+      }
       connecting = connect().finally(() => { connecting = null; });
     }
     return connecting;
@@ -3617,36 +3630,30 @@ window.Coach = {
   // A hands-free turn: server VAD ended it when the player stopped speaking, so
   // there is no held button to release. The transcript still goes through the
   // turn gate, and only an addressed remark earns a spoken answer.
-  async function decideSpoken(active, transcript){
+  // Answering must be instant. This used to ask /api/coach/turn - a model round
+  // trip that measured 3.1 to 5.6 s - before any reply, which is exactly the lag
+  // the player felt between finishing a sentence and hearing anything. The
+  // decision is now made here, in the page, in microseconds.
+  function decideSpoken(active, transcript){
     if (active !== session) return;
-    if (!transcript || !transcript.trim()){
+    const text = String(transcript || '').trim();
+    if (!text){
       say('I did not catch any words that time - tap and say it again.');
       return;
     }
-    // A transcript arriving mid-reply IS the player interrupting: the gate below
-    // decides whether it was addressed to the coach, so nothing is dropped for
-    // being spoken over our own voice.
-    try {
-      const response = await fetch('/api/coach/turn', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transcript: transcript, state: Coach.state() }),
-      });
-      const decision = await response.json();
-      if (!response.ok) throw new Error(decision.detail || 'The turn detector is unavailable.');
-      if (decision.addressed_to_agent === true){
-        createResponse(active);
-        label.textContent = 'Coach is replying…';
-      } else {
-        // It heard, it just did not read it as being for the coach. Saying so is
-        // the difference between "broken" and "you were thinking out loud".
-        say('I caught that, but it did not sound like it was for me - start with \u201ccoach\u201d or ask me directly.');
-        resetLabel();
-      }
-    } catch (error) {
-      say('I heard: \u201c' + String(transcript).trim() + '\u201d - but the turn detector is unavailable, so the answer may not come.');
-      resetLabel();
+    // Addressed to the coach: a question mark, a word that points at it, or a
+    // full sentence. Room noise ("mm", "okay", "huh") stays unanswered.
+    const words = text.split(/\s+/).filter(Boolean);
+    const addressed = text.indexOf('?') >= 0 ||
+      /\b(coach|you|your|i|me|my|we|let'?s|should|can|could|would|how|what|why|where|when|which|help|show|play|practis|practic|lesson|scale|chord|bar|tune|again|listen|hear|sing)\b/i.test(text) ||
+      words.length >= 4;
+    if (addressed){
+      createResponse(active);
+      label.textContent = 'Coach is replying…';
+      return;
     }
+    say('I caught that, but it did not sound like it was for me - start with \u201ccoach\u201d or ask me directly.');
+    resetLabel();
   }
 
   async function decideTurn(active, input, transcript){
@@ -3669,13 +3676,22 @@ window.Coach = {
     hold = activeHold;
     talk.classList.add('on');
     label.textContent = 'Opening microphone…';
+    // The microphone and the peer connection are independent, so they are asked
+    // for at the same time instead of one after the other: that overlap is worth
+    // a few hundred milliseconds before the first word can be heard.
+    const mic = navigator.mediaDevices?.getUserMedia
+      ? navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        })
+      : Promise.reject(new Error('Microphone access is unavailable in this window.'));
+    mic.catch(() => {});                       // reported by the await below
     try {
       const active = await openSession();
-      if (hold !== activeHold) return;
-      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access is unavailable in this window.');
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-      });
+      if (hold !== activeHold){
+        mic.then(s => s.getTracks().forEach(t => t.stop())).catch(() => {});
+        return;
+      }
+      const stream = await mic;
       if (hold !== activeHold || session !== active){
         stream.getTracks().forEach(track => track.stop());
         return;
