@@ -962,6 +962,8 @@ border:1px solid var(--glass-line); box-shadow:0 14px 38px rgba(0,0,0,.5);
   .eli p.eli-like{margin:0 0 10px; padding:10px 12px; border-left:3px solid var(--amber); border-radius:0 10px 10px 0; background:var(--glass-bg-strong)}
   .eli p.eli-try{margin:0; padding:10px 12px; border-radius:12px; border:1px dashed color-mix(in srgb, var(--amber) 40%, var(--glass-line))}
   .eli .eli-note{display:inline-block; margin:0 4px 4px 0; padding:3px 9px; border-radius:999px; border:1px solid var(--glass-line); background:var(--glass-bg); font:650 13px var(--font-round)}
+  .eli .eli-pic{margin:2px 0 10px; border-radius:12px; overflow:hidden; border:1px solid var(--glass-line); background:#fff}
+  .eli .eli-pic svg{display:block; width:100%; height:auto}
   .eli p.eli-rung{margin:6px 0 0; font:600 12px var(--font-round); letter-spacing:.02em; color:var(--amber)}
   .exnote{font-size:13px;color:var(--dim);line-height:1.5}
   .whoq{width:100%;padding:12px 14px;margin:2px 0 10px;border-radius:14px;
@@ -3530,18 +3532,22 @@ window.Coach = {
             if (!r.ok) return null;
             const d = await r.json();
             const names = (d.notes || []).map(n => n.name);
-            return names.length ? { names: names, label: d.label } : null;
+            return names.length ? { names: names, label: d.label, svg: d.svg || '' } : null;
           }
-          let sound = [], factLabel = '';
+          let sound = [], factLabel = '', picture = '';
           if (args.chord){
             const c = await factsOf('arpeggio', String(args.chord));
-            if (c){ sound = c.names; factLabel = c.label + ' - its notes, one at a time'; }
+            if (c){ sound = c.names; factLabel = c.label + ' - its notes, one at a time'; picture = c.svg; }
           } else if (args.scale){
             const s = await factsOf('scale', String(args.scale));
-            if (s){ sound = s.names; factLabel = s.label + ' - the notes of that scale'; }
+            if (s){ sound = s.names; factLabel = s.label + ' - the notes of that scale'; picture = s.svg; }
           }
-          const bits = ['<h3>In plain words \u00b7 ' + esc(topic) + '</h3>',
-                        '<p class="eli-plain">' + esc(plain) + '</p>'];
+          const bits = ['<h3>In plain words \u00b7 ' + esc(topic) + '</h3>'];
+          // THE PICTURE LEADS. The keyboard and the staff already carry the note
+          // names and the degree of every tone, so the words only have to say the
+          // one thing a picture cannot: what it is for.
+          if (picture) bits.push('<div class="eli-pic">' + picture + '</div>');
+          bits.push('<p class="eli-plain">' + esc(plain) + '</p>');
           if (like) bits.push('<p class="eli-like"><b>Think of it like this:</b> ' + esc(like) + '</p>');
           if (sound.length){
             bits.push('<h4>' + esc(factLabel) + '</h4>');
