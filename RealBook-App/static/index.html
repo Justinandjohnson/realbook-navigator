@@ -7836,16 +7836,34 @@ const FirstRun = (() => {
     const pos = n => (Number(n.measure) - 1) * beats + (Number(n.beat) - 1);
     const name = n => n.name || (NAMES[n.midi_written % 12] + (Math.floor(n.midi_written / 12) - 1));
     const checks = [];
+    const misses = [];
+    let targets = 0, landed = 0;
     for (const t of d.targets){
       const want = parseNote(t.note);
       if (!want) continue;
+      targets++;
       const at = (Number(t.bar || 1) - 1) * beats + (Number(t.beat || 1) - 1);
       const tol = t.tol != null ? Number(t.tol) : 0.75;
       const near = notes.filter(n => Math.abs(pos(n) - at) <= tol).sort((a, b) => Math.abs(pos(a) - at) - Math.abs(pos(b) - at));
       const hit = near.find(n => want.midi != null ? n.midi_written === want.midi : (n.midi_written % 12) === want.pc);
-      checks.push({ label: t.label || (t.note + ' on bar ' + (t.bar || 1) + ', beat ' + (t.beat || 1)), ok: !!hit,
-        got: hit ? (String(t.note).replace(/-?\d$/, '') + (Math.floor(hit.midi_written / 12) - 1)) + ' at bar ' + hit.measure + ', beat ' + Number(hit.beat).toFixed(1)
-                 : (near.length ? 'heard ' + name(near[0]) + ' there' : 'nothing there') });
+      // A miss must still say what the player DID play. Searching only the
+      // tolerance window made every miss read "nothing there", which tells the
+      // player nothing they can act on - so the closest note in that bar is
+      // named instead, and the wanted note is stated beside it.
+      const inBar = notes.filter(n => Number(n.measure) === Number(t.bar || 1))
+        .sort((a, b) => Math.abs(pos(a) - at) - Math.abs(pos(b) - at));
+      const closest = hit ? null : (inBar[0] || null);
+      const got = hit
+        ? name(hit) + ' at bar ' + hit.measure + ', beat ' + Number(hit.beat).toFixed(1)
+        : closest
+          ? 'wanted ' + String(t.note) + ', you played ' + name(closest) +
+            ' at bar ' + closest.measure + ', beat ' + Number(closest.beat).toFixed(1)
+          : 'nothing was heard in that bar';
+      if (hit) landed++; else misses.push('bar ' + (t.bar || 1) + ' beat ' + (t.beat || 1) +
+        ' wants ' + String(t.note) + ', you played ' +
+        (closest ? name(closest) : 'nothing') + (t.label ? ' (' + t.label + ')' : ''));
+      checks.push({ label: t.label || (t.note + ' on bar ' + (t.bar || 1) + ', beat ' + (t.beat || 1)),
+        ok: !!hit, got });
     }
     if (Array.isArray(d.end_on) && d.end_on.length){
       const ok = new Set(d.end_on.map(parseNote).filter(Boolean).map(p => p.pc));
@@ -7868,7 +7886,17 @@ const FirstRun = (() => {
       checks.push({ label: 'At least ' + d.min_notes + ' notes', ok: notes.length >= d.min_notes, got: notes.length + ' heard' });
     }
     if (!checks.length) checks.push({ label: 'You played something', ok: notes.length > 0, got: notes.length + ' notes heard' });
-    return { passed: checks.every(c => c.ok), checks, count: notes.length };
+    // One plain sentence the player can read at a glance: how many of the
+    // drill's own targets actually landed, and on which bars the others fell
+    // short - that is the "did I accomplish it" answer, in numbers.
+    const summary = targets
+      ? (landed === targets ? 'Every target landed (' + landed + ' of ' + targets + ').'
+        : landed === 0 ? 'None of the ' + targets + ' targets landed this time.'
+        : landed + ' of ' + targets + ' targets landed' +
+          (misses.length ? ' - the rest are on ' + misses.slice(0, 4).map(m => 'bar ' + m.split(' ')[1]).join(', ') + '.' : '.'))
+      : (notes.length ? notes.length + ' notes heard.' : 'No notes were heard.');
+    return { passed: checks.every(c => c.ok), checks, count: notes.length,
+             targets, landed, summary, misses };
   }
 
   // Live credit is a provisional pitch-and-timing observation for an explicit,
@@ -7942,8 +7970,9 @@ const FirstRun = (() => {
         elapsed_ms: Math.round(sample.started), correct: true,
       };
       S.livePractice = snapshot();
-      creditLine.textContent = 'Matched ' + matching.label + ' at bar ' + matching.bar + ', beat ' + matching.beat +
-        ' · ' + S.livePractice.matched_count + ' of ' + S.livePractice.target_count + ' provisional pitch matches';
+      creditLine.textContent = 'Live mic: ' + matching.label + ' at bar ' + matching.bar + ', beat ' + matching.beat +
+        ' · ' + S.livePractice.matched_count + ' of ' + S.livePractice.target_count +
+        ' target notes touched so far (the finished take decides)';
     }
     return { detect, snapshot };
   }
@@ -8082,6 +8111,7 @@ const FirstRun = (() => {
       'background:rgba(255,255,255,.06);border:1px solid var(--glass-line)}' +
       '#drill .earcard.ok{border-color:rgba(111,208,140,.55)}#drill .earcard.no{border-color:rgba(240,120,120,.45)}' +
       '#drill .earcard p{margin:4px 0;font-size:13px;line-height:1.45}' +
+      '#drill li.sum{list-style:none;margin:0 0 6px -18px;font:600 13.5px var(--font-round);color:var(--tx)}' +
       '#drill .er-head{margin:0 0 4px;font:600 14px var(--font-round)}' +
       '#drill .er-go{margin:8px 0 0!important;font:600 13.5px var(--font-round);color:var(--amber)}';
     document.head.appendChild(st);
@@ -8113,7 +8143,9 @@ const FirstRun = (() => {
   function show(o){
     ensurePanel();
     if (o.status != null){ S.status = o.status; panel.querySelector('#dr-st').textContent = o.status; }
-    if (o.checks){ panel.querySelector('#dr-checks').innerHTML = o.checks.map(c =>
+    if (o.checks){ panel.querySelector('#dr-checks').innerHTML =
+      (o.summary ? '<li class="sum"><b>' + esc(o.summary) + '</b></li>' : '') +
+      o.checks.map(c =>
       '<li class="' + (c.ok ? 'ok' : 'no') + '">' + esc(c.label) + ' <span class="cap">(' + esc(c.got) + ')</span></li>').join(''); }
   }
   // A player with a horn in both hands should not have to press Start. Recording
@@ -8238,7 +8270,11 @@ const FirstRun = (() => {
         try {
           const er = await fetch('/api/audition/judge', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: take.id || take.job_id || '' }) });
+            // The note checker's own misses travel with the take, so the ear's
+            // one piece of advice can name the bar the player actually missed
+            // instead of offering generic advice.
+            body: JSON.stringify({ id: take.id || take.job_id || '',
+                                   focus: (g && g.misses) || [] }) });
           const ed = await er.json().catch(() => ({}));
           if (er.ok && ed && ed.ok) { ear = ed; }
           else {
@@ -8261,8 +8297,9 @@ const FirstRun = (() => {
       if (g){
         S.streak = g.passed ? S.streak + 1 : 0;
         S.last = { attempt: S.attempt, passed: g.passed, checks: g.checks,
+                   summary: g.summary, landed: g.landed, targets: g.targets, misses: g.misses,
                    notes: g.count, ear: ear, take_id: S.takeId, live_practice: S.take?.live_practice || null };
-        show({ checks: g.checks, status: (g.passed ? 'Yes! ' : 'Not yet. ') + S.streak + ' of ' + d.pass_streak + ' in a row' +
+        show({ checks: g.checks, summary: g.summary, status: (g.passed ? 'Yes! ' : 'Not yet. ') + S.streak + ' of ' + d.pass_streak + ' in a row' +
           (S.streak >= d.pass_streak ? ' - passed.' : S.attempt < d.max_tries ? ' - again in ' + d.rest + ' s.' : '.') });
         showEarCard(panel.querySelector('#dr-ear'), g, ear, d, S.streak, earErr);
       }
@@ -8326,6 +8363,13 @@ const FirstRun = (() => {
       tune: take.tune, tempo: take.tempo, beats: take.beats, count: take.count,
       learner_instrument: take.learner_instrument, written_key: take.written_key,
       audio_url: take.audio_url, live_practice: take.live_practice || null,
+      // The drill's own grade of this take, so the agent can say whether it was
+      // accomplished and which bars fell short, instead of guessing from notes.
+      graded: S.last && S.last.take_id && S.last.take_id === take.id
+        ? { passed: S.last.passed, landed: S.last.landed, targets: S.last.targets,
+            summary: S.last.summary, misses: S.last.misses || [],
+            checks: (S.last.checks || []).map(c => ({ check: c.label, ok: c.ok, got: c.got })) }
+        : null,
       notes: (take.notes || []).map(n => ({ bar: n.measure, beat: n.beat, note: n.name, written: n.midi_written })) };
   }
   window.Drill = { run, stop, status, lastTake, grade, xmlFor, _norm: norm, isCapturing: () => !!S.capture };

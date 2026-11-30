@@ -81,6 +81,14 @@ def _prompt(meta, notes):
         "The app has already measured the notes of this take; do not name pitches "
         "or invent notes. Judge time, tone, phrasing, articulation, dynamics and how "
         "the line sits on the changes. If words are audible, report them.")
+    focus = (meta or {}).get("focus")
+    if isinstance(focus, list) and focus:
+        lines.append(
+            "The app's own note checker compared the take with this drill and found "
+            "these targets missed, bar by bar: " + "; ".join(str(x) for x in focus[:8]) + ".")
+        lines.append(
+            "Your \"fix\" must be about one of those bars and say what to do there - "
+            "which note to reach for and when. Never give advice that would fit any take.")
     lines.append(
         "Listen to the recording and fill exactly this JSON shape, no markdown:\n" + _SHAPE)
     return "\n".join(lines)
