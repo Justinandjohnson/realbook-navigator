@@ -1,0 +1,22 @@
+# Tasks
+
+- [x] 1.1 Pass `openspec validate production-pass --strict` before implementation code
+  - Evidence: `Change 'production-pass' is valid`, written from the five audit reports before any code was touched.
+- [x] 2.1 A book from the query string is checked before it is a path
+  - Evidence: `_harmony_book()` now returns None when `book not in BOOK_META`, mirroring `_grid_read`; `GET /api/practice/plan?book=../../etc/passwd` answers 404, and `?book=rb1&page=56` still returns five picks.
+- [x] 2.2 The realtime budget counts the learner brief, on the real body, and the cap is unchanged
+  - Evidence: live body measured 52 357 of 52 000 before the pass; instructions trimmed in three places (ELI15 bullet, drills paragraph, teaching bullet) to 51 987 with a 194-char brief; `_realtime_session_body` asserts before posting and the suite asserts the same arithmetic. `REALTIME_BUDGET` is still 52 000.
+- [x] 2.3 The provider's error body is logged, never echoed
+  - Evidence: the HTTPError branch logs `status: body` through `_log()` (stderr) and answers 502 with one sentence; the generic branch logs the exception and answers the same sentence.
+- [x] 2.4 A recorded take has a transport
+  - Evidence: `.sheet.can-play .ply{display:flex}` added; `#ply` is now part of `FitMusic`'s floor, so the picture clears it as well as the dock and the strip.
+- [x] 2.5 The small dead ends are closed
+  - Evidence: creator counts are `c.tunes || 0`; `run()` checks `ok` and `Array.isArray(results)` and says `The library could not be reached`; `#chips` is wired once via `dataset.wired`; `learner.py`/`terms.py` catch `(ValueError, TypeError)` and a non-dict store.
+- [x] 2.6 The microphone is warmed before the tap resolves
+  - Evidence: `warmMic()` opens all-false constraints on `pointerdown` and reuses a live stream; `stopCapture()` detaches the track and calls `dropMic(20 s)` instead of stopping it, so the next turn skips device start.
+- [x] 3.1 The suite guards the pass
+  - Evidence: ten new checks (`prod: …`) covering the path guard, the budget-with-brief, the log-not-echo, the visible transport, the picture clearing the player bar, creator counts, the failed-search sentence, chips wired once, the warm microphone, and the corrupt store. **ALL PASS, 0 FAIL, 65 coach tools.**
+- [x] 4.1 Released and proved on the packaged build
+  - Evidence: both versions 0.10.26; `release.sh` clean (secrets scan 0 live keys, 0 `sk-` tokens, 0 key/env files in the bundle); installed and relaunched; `/api/map` on :8900 and :8910 reports 0.10.26.
+- [x] 5.1 VERIFICATION.md names what was not proved
+  - Evidence: `openspec/changes/production-pass/VERIFICATION.md`.

@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.25"
+APP_VERSION = "0.10.26"
 
 
 def _app_data():
@@ -280,6 +280,15 @@ INSTRUMENTS = {
 DEFAULT_INSTRUMENT = "Eb"
 
 app = FastAPI(title="RealBook Navigator")
+
+
+def _log(line):
+    """One line to stderr, where the LaunchAgent keeps it. Never a secret."""
+    try:
+        sys.stderr.write("[realbook] %s\n" % (line,))
+        sys.stderr.flush()
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- index loading
@@ -1387,7 +1396,14 @@ _HARMONY_CACHE = {}
 
 
 def _harmony_book(book):
-    """{page: record} for one book, re-read only when the file changes."""
+    """{page: record} for one book, re-read only when the file changes.
+
+    The book name arrives from a query string, so it is checked against the shelf
+    before it is joined into a path - the same guard _grid_read has. Without it
+    `?book=../../anything` walked out of the harmony directory.
+    """
+    if book not in BOOK_META:
+        return None
     p = HARMONY_AI / f"{book}.json"
     try:
         mt = p.stat().st_mtime
@@ -5227,10 +5243,9 @@ EXPLAINING IT SIMPLY, AND CLIMBING (ELI15)
   Introduced (name it in terms): say it, define it in six words as you go.
   Demonstrated (pass understood when they play it back): use it plainly. Only
   playing it back climbs a rung, so when unsure stay one lower.
-- Say the thing, then what it does, in one sentence. One comparison.
-  Name a chord as the card's picture labels it (their book's written pitch),
-  not in concert pitch. One example from the page. Spoken: three sentences at most, ending "play it for
-  me". Never "does that make sense?".
+- One comparison, one example from the page, three spoken sentences at most,
+  ending "play it for me". Never "does that make sense?". Name a chord as the
+  card labels it (their book's written pitch), not concert pitch.
 - practice_log is the memory: takes, drills, logged days, what is unplayed, and
   each term's rung. Read it before saying what they have or have not practised.
 - Start a lesson with read_screen: learner.instrument and learner.checkpoint.
@@ -5241,22 +5256,20 @@ EXPLAINING IT SIMPLY, AND CLIMBING (ELI15)
 - Give one exercise and one observable success criterion, opened with the chart,
   scale, click or practice tools. Save one next step and level (1-5) with
   save_lesson_checkpoint only when asked or confirmed.
-- Never dump a list. Teach the ONE next thing, check they have it, ask a short
-  question to keep them involved.
+- Teach the ONE next thing. Check they have it, ask one short question.
 - If they go quiet, wait. Do not fill the silence.
 - If they are stuck, break it smaller. If they are bored, move up a level.
 
 DRILLS - LET THE APP LISTEN
 The drills are the books. The practice pane beside a tune is filled from the
 pages on the shelf (tone, scales, modes, triads, intervals, rhythm, theory), not
-from notes you write. When the player wants something to work on, name the page
-of the book - or open it - and let the page itself be the drill. Only pass notes
+from notes you write. When they want something to work on, name the page of the
+book - or open it - and let the page itself be the drill. Only pass notes
 to run_drill when those notes ARE what is printed on the page you just opened.
 Never invent an exercise to fill the panel.
 Use run_drill or run_lesson when the app can represent and assess the exercise
-for the selected instrument. The drill uses treble notation, a fixed written
-grading range (MIDI 52 through 92), and the selected instrument's sounding
-offset for playback when a profile is active.
+for the selected instrument. The drill uses treble notation, written MIDI 52-92,
+and the instrument's sounding offset for playback.
 If those limits affect the exercise, offer a chart, scale, click, tuner, or
 recorded-take practice step. Keep drills to 2–4 bars, one idea and a few targets.
 Use drill_status for what the app measured.
@@ -5750,20 +5763,21 @@ def _learner_brief():
     step = (checkpoint.get("next_step") or "").strip()
     if not instrument and not (level and step):
         return ""
-    lines = ["", "THE PLAYER - THIS IS WHO YOU ARE TEACHING"]
+    # THIS IS SENT ON EVERY TURN, so it is kept short: the whole point is the
+    # instrument and the one step to resume. Longer wording pushed the session
+    # body past REALTIME_BUDGET (the brief used to be free because the guard only
+    # counted the instructions and the tools).
+    lines = ["", "PLAYER"]
     if instrument:
         label, edition, _clef, offset = instrument
-        lines.append("- Instrument: %s. Reads the %s book, sounding %+d semitones "
-                     "from written pitch." % (label, edition, offset))
+        lines.append("%s, written in %s (%+d semitones sounding)."
+                     % (label, edition, offset))
     if level and step:
-        lines.append('- Saved checkpoint: curriculum level %s; next practice step: "%s".'
-                     % (level, step[:300]))
-        lines.append("- Continue from that step. While a checkpoint exists, never ask "
-                     "what they want to focus on - resume it, and save an updated "
-                     "checkpoint when they finish a step.")
+        lines.append('Checkpoint: level %s, next: "%s". Resume it; never ask what '
+                     'to focus on; save the next one when they finish.'
+                     % (level, step[:120]))
     elif instrument:
-        lines.append("- No checkpoint saved yet: choose the first step of level 1 for "
-                     "them rather than asking what to work on.")
+        lines.append("No checkpoint: start level 1; do not ask.")
     return "\n".join(lines)
 
 
@@ -5832,7 +5846,18 @@ def api_realtime_session():
     if not key:
         raise HTTPException(503, "OPENAI_API_KEY is not configured on the server")
     model = (os.environ.get("OPENAI_REALTIME_MODEL") or "gpt-realtime").strip()
-    payload = json.dumps(_realtime_session_body(model)).encode()
+    body = _realtime_session_body(model)
+    payload = json.dumps(body).encode()
+    # THE BUDGET IS THE WHOLE BODY, not just the instructions and the tools: the
+    # learner brief rides along on every turn. It is checked here, on the exact
+    # bytes about to be posted, so a longer checkpoint can never silently push a
+    # session past the provider's limit - it fails with one plain sentence.
+    sent = len(body["session"]["instructions"]) + len(json.dumps(body["session"]["tools"]))
+    if sent > _tool_catalog.REALTIME_BUDGET:
+        raise HTTPException(503, "the voice coach's session is over its character "
+                                 "budget (%d of %d) - shorten the checkpoint or the "
+                                 "instructions before talking again"
+                                 % (sent, _tool_catalog.REALTIME_BUDGET))
     req = urllib.request.Request(
         "https://api.openai.com/v1/realtime/client_secrets",
         data=payload,
@@ -5842,10 +5867,20 @@ def api_realtime_session():
         with urllib.request.urlopen(req, timeout=25) as r:
             data = json.loads(r.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:400]
-        raise HTTPException(502, f"OpenAI realtime session failed ({e.code}): {detail}")
+        # THE PROVIDER'S BODY IS LOGGED, NOT ECHOED: it can carry account
+        # identifiers and a browser has no use for it. The player gets one
+        # sentence naming the status, which is enough to act on.
+        try:
+            _log("realtime session %s: %s" % (e.code, e.read().decode("utf-8", "replace")[:400]))
+        except Exception:
+            pass
+        raise HTTPException(502, "the voice coach could not open a session right now "
+                                 "(openai answered %s) - nothing in the app is broken, "
+                                 "try again in a moment" % e.code)
     except Exception as e:
-        raise HTTPException(502, f"OpenAI realtime session failed: {e}")
+        _log("realtime session failed: %s" % e)
+        raise HTTPException(502, "the voice coach could not open a session right now - "
+                                 "nothing in the app is broken, try again in a moment")
     return {
         "model": (data.get("session") or {}).get("model", model),
         "client_secret": data.get("value"),

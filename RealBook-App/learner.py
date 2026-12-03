@@ -33,6 +33,10 @@ class LearnerStore:
                 return json.load(stream)
         except FileNotFoundError:
             return {"active_instrument": None, "checkpoints": {}}
+        except (ValueError, TypeError):
+            # a truncated or hand-edited file must not turn the whole app into a
+            # 500: the learner starts over rather than the page dying
+            return {"active_instrument": None, "checkpoints": {}}
 
     def _write(self, state):
         self.path.parent.mkdir(parents=True, exist_ok=True)

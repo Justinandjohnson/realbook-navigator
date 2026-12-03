@@ -1,0 +1,44 @@
+# Verification
+
+## What the audits found, and what was done
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| `book` query param reached `harmony_ai/<book>.json` unvalidated | BLOCKER | Fixed in `_harmony_book()`; 404 for a traversal attempt |
+| Budget excluded `_learner_brief()` (live body 52 357 of 52 000) | MAJOR | Fixed: brief counted, instructions trimmed to 51 987 |
+| `#ply` `display:none` with no rule revealing it | BLOCKER (player) | Fixed: `.sheet.can-play .ply{display:flex}`, `#ply` in the floor |
+| `list_creators` printed `undefined` counts | MAJOR | Fixed: ints from the server used directly |
+| Search threw on any API failure | MAJOR | Fixed: `ok` + array check, one sentence |
+| `#chips` listener accumulated per horn change | MAJOR | Fixed: wired once via `dataset.wired` |
+| Provider error body echoed to the browser | MINOR | Fixed: logged via `_log`, one sentence returned |
+| Corrupt learner/terms store answered 500 | MINOR | Fixed: `(ValueError, TypeError)` and non-dict guard |
+| `getUserMedia` re-opened every turn | performance | Fixed: `warmMic()` on pointerdown, 20 s grace |
+| Ad-hoc signature, not notarised | BLOCKER (distribution) | **Not fixed** - see below |
+| Unbounded take dirs, full scans, blocking work in async handlers | MAJOR | **Not fixed** - see below |
+
+## Measured
+
+- `len(COACH_INSTRUCTIONS) + len(json.dumps(catalog.as_realtime("voice"))) + len(_learner_brief())`
+  = **51 987 of 52 000** with a saved checkpoint (`brief` 194 chars).
+- `GET /api/practice/plan?book=../../etc/passwd` → **404**, one sentence, no traceback.
+- `GET /api/practice/plan?book=rb1&page=56` → **200**, five picks, key A minor.
+- `test_app.py` → **ALL PASS**, 0 FAIL, **65** coach tools.
+- Packaged window on :8910 and LaunchAgent on :8900 both report **0.10.26**.
+
+## What was NOT proved
+
+- **Ten turns of real speech with the warm microphone.** The probe path could not
+  open a second Chromium with a fake device, so what is proven is that the stream
+  is requested on `pointerdown` and reused, not that a human hears the reply sooner.
+- **The `semantic_vad` / `eagerness` tuning experiment.** Measured only on paper;
+  no code change was made, because a wrong VAD splits a sentence (as 300 ms did).
+- **Audible sound** of the player transport - the browser was driven without
+  audio output.
+- **Notarisation.** The bundle is still ad-hoc/linker-signed and `spctl` rejects it;
+  that needs a Developer ID and `notarytool`, which are not on this machine.
+- **Take-directory pruning and threadpool moves.** Both are real MAJOR findings and
+  neither is done: pruning needs a policy the player sets, and the blocking calls
+  need a worker thread per route.
+- **Every window size.** 1440x900 and 402x874 were measured; nothing between.
+- **A fresh clone.** The book corpus and `Library/library.db` are gitignored, so the
+  suite still needs the player's library to run.

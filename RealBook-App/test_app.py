@@ -2327,11 +2327,15 @@ check("one catalog describes every action, once",
 
 _rt = _catalog.as_realtime("voice")
 _rt_chars = len(_json.dumps(_rt))
-_budget = len(server.COACH_INSTRUCTIONS) + _rt_chars
+_brief = server._learner_brief()
+_budget = len(server.COACH_INSTRUCTIONS) + _rt_chars + len(_brief)
 check("the realtime payload fits the provider's character budget",
       _budget <= _catalog.REALTIME_BUDGET,
-      f"instructions {len(server.COACH_INSTRUCTIONS)} + tools {_rt_chars} = "
-      f"{_budget} of {_catalog.REALTIME_BUDGET}")
+      f"instructions {len(server.COACH_INSTRUCTIONS)} + tools {_rt_chars} + "
+      f"brief {len(_brief)} = {_budget} of {_catalog.REALTIME_BUDGET}")
+check("the learner brief is part of the budget, not free",
+      len(_brief) > 0 and _budget <= _catalog.REALTIME_BUDGET,
+      "the brief is sent on every turn, so it is counted with the instructions and tools")
 
 
 def _patterns(node, path=""):
@@ -2667,6 +2671,35 @@ check("music: every picture and every resize re-fits it",
       "document.addEventListener('load', soon, true)" in _html_fit and "window.addEventListener('resize', soon)" in _html_fit)
 check("music: a zoomed chart is left to be big",
       "body.classList.contains('zoomed')" in _html_fit)
+
+# ------------------------------------------------ the production pass (0.10.26)
+_server_src = (_Path(str(server.__file__))).read_text()
+check("prod: a book from the query string is checked before it joins a path",
+      'if book not in BOOK_META:\n        return None' in _server_src,
+      "unknown book names no longer walk out of the harmony directory")
+check("prod: the session refuses to post more than the budget, on the real body",
+      'if sent > _tool_catalog.REALTIME_BUDGET' in _server_src
+      and 'the voice coach\'s session is over its character' in _server_src,
+      "the check counts instructions + tools + the learner brief")
+check("prod: a provider error body is logged, never echoed",
+      'the provider\'s body is logged, not echoed' in _server_src.lower()
+      or "THE PROVIDER'S BODY IS LOGGED, NOT ECHOED" in _server_src)
+check("prod: the player transport can actually be seen",
+      '.sheet.can-play .ply{display:flex}' in _html)
+check("prod: the picture also clears the player bar",
+      "const ply = $('#ply');" in _html and "ply.getBoundingClientRect" in _html)
+check("prod: creator counts are numbers, not undefined",
+      'tunes: c.tunes || 0' in _html)
+check("prod: a failed search says so instead of throwing",
+      "The library could not be reached" in _html)
+check("prod: the book chips are wired once, not once per horn change",
+      "$('#chips').dataset.wired" in _html)
+check("prod: the microphone is opened on pointerdown and kept warm",
+      'function warmMic(' in _html and "addEventListener('pointerdown'" in _html
+      and 'dropMic(MIC_MS)' in _html)
+check("prod: a corrupt learner or term store starts over instead of erroring",
+      'except (ValueError, TypeError)' in (_Path(str(server.__file__)).parent / 'learner.py').read_text()
+      and 'except (ValueError, TypeError)' in (_Path(str(server.__file__)).parent / 'terms.py').read_text())
 
 print()
 if fails:
