@@ -60,4 +60,5 @@ _tmp/
 # generated eval fixtures
 RealBook-App/*.wav
 coach_learner.json
+coach_terms.json
 drills/drill_log.jsonl

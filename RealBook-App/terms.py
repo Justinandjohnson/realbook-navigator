@@ -42,6 +42,10 @@ class TermStore:
                 state = json.load(stream)
         except FileNotFoundError:
             state = {}
+        except (ValueError, TypeError):
+            state = {}
+        if not isinstance(state, dict):
+            state = {}                          # a list or a number is not a store
         state.setdefault("terms", {})
         state.setdefault("concepts", {})
         return state

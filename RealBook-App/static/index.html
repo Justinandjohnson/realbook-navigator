@@ -912,6 +912,9 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
    never on top of each other. */
 body.rails .vdock{padding-bottom:calc(14px + 88px + env(safe-area-inset-bottom))}
 body.rails #ply{bottom:51px}
+/* the player transport is a bar over the page, and it only exists once a take
+   is on the stand - without this rule it was display:none for ever */
+.sheet.can-play .ply{display:flex}
 /* The record button is the one control that is always red: it is the button you
    reach for with a horn in your hands, so it must never look like the others. */
 .vdock #vrec{background:linear-gradient(150deg,#e0483c,#b3261c); color:#fff;
@@ -1326,6 +1329,8 @@ async function selectInst(key){
       ${b.short} <b>${b.count}</b></button>`);
   }
   $('#chips').innerHTML = chips.join('');
+  if ($('#chips').dataset.wired) return;
+  $('#chips').dataset.wired = '1';
   $('#chips').addEventListener('click', e => {
     const c = e.target.closest('.chip'); if (!c || c.disabled) return;
     document.querySelectorAll('#chips .chip').forEach(x => x.classList.remove('on'));
@@ -1349,7 +1354,12 @@ $('#clear').addEventListener('click', () => { $('#q').value=''; run(); $('#q').f
 async function run(){
   const q = $('#q').value.trim();
   const url = `/api/search?q=${encodeURIComponent(q)}&inst=${encodeURIComponent(activeInst)}&book=${encodeURIComponent(activeBook)}&limit=40`;
-  const { results } = await api(url);
+  const got = await api(url).catch(() => null);
+  const results = got && got.ok && Array.isArray(got.results) ? got.results : null;
+  if (!results){
+    $('#results').innerHTML = `<div class="empty">The library could not be reached - ${q ? 'tap to try “'+esc(q)+'” again' : 'start typing a tune name'}</div>`;
+    return;
+  }
   if (!results.length){
     $('#results').innerHTML = `<div class="empty">${q ? 'No match for “'+esc(q)+'”' : 'Start typing a tune name'}</div>`;
     return;
@@ -3112,7 +3122,9 @@ window.Coach = {
           if (!d || !d.creators) return { ok: false, error: 'could not read the composer list' };
           return { ok: true, instrument: d.instrument, total: d.total,
                    creators: d.creators.slice(0, 25).map(function(c){
-                     return { name: c.name, tunes: (c.tunes || []).length, books: (c.books || []).length };
+                     // the server sends counts already (ints); counting them as lists
+                     // printed "undefined" on every row
+                     return { name: c.name, tunes: c.tunes || 0, books: c.books || 0 };
                    }),
                    note: 'open one with find_by_creator' };
         }
@@ -3753,6 +3765,34 @@ window.Coach = {
   // instead of waiting for the transcript.
   let speechFrom = 0, lastSpeechMs = 0;
 
+  // THE MICROPHONE IS THE FIRST THING THE TAP PAYS FOR. getUserMedia used to be
+  // re-opened on every turn - 100-400 ms of device start in front of the first
+  // word. It is opened on pointerdown now and kept for a short grace period, so
+  // the next turn reuses the same stream; the tracks stop when the grace runs
+  // out, so the microphone is not held open for ever.
+  const MIC_MS = 20000;
+  let micStream = null, micWait = null, micFade = 0;
+  function warmMic(){
+    if (micStream && micStream.getAudioTracks().some(t => t.readyState === 'live')) return Promise.resolve(micStream);
+    if (micWait) return micWait;
+    clearTimeout(micFade);
+    micWait = (navigator.mediaDevices?.getUserMedia
+      ? navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        })
+      : Promise.reject(new Error('Microphone access is unavailable in this window.')))
+      .then(s => { micStream = s; micWait = null; return s; },
+            e => { micWait = null; throw e; });
+    return micWait;
+  }
+  function dropMic(after){
+    clearTimeout(micFade);
+    micFade = setTimeout(() => {
+      const s = micStream; micStream = null;
+      if (s) s.getTracks().forEach(t => t.stop());
+    }, after == null ? 20 : after);
+  }
+
   function say(message){
     note.textContent = message;
     if (lesson) showLearnerStatus(message);
@@ -3809,8 +3849,10 @@ window.Coach = {
 
   function stopCapture(activeHold){
     if (!activeHold) return;
-    if (activeHold.track) activeHold.track.stop();
     activeHold.active?.sender.replaceTrack(null).catch(() => {});
+    // the stream is left warm for a moment: stopping the track here is what made
+    // the next tap pay getUserMedia again
+    if (activeHold.track) dropMic(MIC_MS);
   }
 
   function clearPending(){
@@ -4137,21 +4179,14 @@ window.Coach = {
     // The microphone and the peer connection are independent, so they are asked
     // for at the same time instead of one after the other: that overlap is worth
     // a few hundred milliseconds before the first word can be heard.
-    const mic = navigator.mediaDevices?.getUserMedia
-      ? navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-        })
-      : Promise.reject(new Error('Microphone access is unavailable in this window.'));
+    const mic = warmMic();                     // already open from pointerdown where possible
     mic.catch(() => {});                       // reported by the await below
     try {
       const active = await openSession();
-      if (hold !== activeHold){
-        mic.then(s => s.getTracks().forEach(t => t.stop())).catch(() => {});
-        return;
-      }
+      if (hold !== activeHold){ dropMic(MIC_MS); return; }
       const stream = await mic;
       if (hold !== activeHold || session !== active){
-        stream.getTracks().forEach(track => track.stop());
+        dropMic(MIC_MS);
         return;
       }
       activeHold.track = stream.getAudioTracks()[0];
@@ -4268,6 +4303,9 @@ window.Coach = {
     locked = true;
     press();
   }
+  // open the microphone the instant the finger lands, not when the tap resolves:
+  // that overlap takes most of the device-start cost off the first word
+  talk.addEventListener('pointerdown', () => { if (ready && !hold) warmMic().catch(() => {}); }, { passive: true });
   talk.addEventListener('click', event => {
     event.preventDefault();
     toggleListening();
@@ -9175,6 +9213,11 @@ window.FitMusic = (() => {
     const strip = $('#sh-links');
     if (strip && strip.offsetParent){
       const t = strip.getBoundingClientRect().top;
+      if (t > 0 && t < floor) floor = t;
+    }
+    const ply = $('#ply');
+    if (ply && ply.offsetParent){
+      const t = ply.getBoundingClientRect().top;
       if (t > 0 && t < floor) floor = t;
     }
     const room = Math.max(240, Math.floor(floor - bodyTop - 12));
