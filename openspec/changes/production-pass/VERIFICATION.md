@@ -58,3 +58,24 @@ packaged 0.10.27: traversal **404**, `rb1&page=56` **200** with five picks.
 Also measured on 0.10.26: `list_creators` now returns integer `tunes` (25 for John
 Coltrane) and integer `books` (0 - no shelf page credits him as its author, which
 is honest data, not a formatting fault).
+
+## The third pass (v0.10.28)
+
+Two MAJOR findings are fixed in code:
+
+- **One player's upload no longer stops another player's chart.** Twelve
+  `await asyncio.to_thread(...)` sites now carry the file writes (audio, band,
+  isolate and listen uploads, the three take records each, the band meta) and the
+  band arrange, off the loop. The four calls that run inside the sync workers
+  `_isolate_run`/`_listen_run` stay plain calls - they were already off the loop,
+  and awaiting there is a SyntaxError (measured: `'await' outside async function`
+  at :3783, caught by the suite before release).
+- **`_newest_take()` stats before it parses.** `os.scandir` + `st_mtime_ns` sorted
+  newest first, returning the first record that matches the states and the horn,
+  instead of json-loading all 6 388 takes. The 404 sentence is unchanged.
+
+Measured after the fix: suite **ALL PASS**, 65 coach tools, packaged 0.10.28
+answer `version 0.10.28`, chart 200, plan 5 picks, traversal 404.
+
+Still NOT done, and still named as such: notarisation, take-dir pruning,
+front-end micro-aria fixes, fresh-clone reproducibility.
