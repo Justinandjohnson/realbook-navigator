@@ -75,7 +75,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.26"
+APP_VERSION = "0.10.27"
 
 
 def _app_data():
@@ -1934,6 +1934,13 @@ def _practice_pick(s, why, kind):
 
 def _practice_plan(book, page, instrument, title):
     """Real pages for one tune, derived from its written key and its changes."""
+    # A BOOK THAT IS NOT ON THE SHELF IS NOT A PLAN. The harmony read refuses an
+    # unknown book now, but this route used to turn that refusal into a warm-up
+    # plan and answer 200 - which read as "yes, that book exists". It is a plain
+    # 404 here, before anything is read.
+    if book and book not in BOOK_META:
+        raise HTTPException(404, "there is no such book on the shelf - open a tune "
+                                 "and the plan is built from the page you are on")
     tune = {"title": title or None, "book": book or None, "page": page or None,
             "key": None, "chords": [], "qualities": {}, "blues": False}
     changes_read, note = False, ""

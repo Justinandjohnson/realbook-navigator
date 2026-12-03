@@ -2674,6 +2674,9 @@ check("music: a zoomed chart is left to be big",
 
 # ------------------------------------------------ the production pass (0.10.26)
 _server_src = (_Path(str(server.__file__))).read_text()
+_tr = c.get("/api/practice/plan", params={"book": "../../etc/passwd"})
+check("prod: a book that is not on the shelf is a plain 404, not a plan",
+      _tr.status_code == 404 and "no such book" in _tr.text, _tr.text[:120])
 check("prod: a book from the query string is checked before it joins a path",
       'if book not in BOOK_META:\n        return None' in _server_src,
       "unknown book names no longer walk out of the harmony directory")

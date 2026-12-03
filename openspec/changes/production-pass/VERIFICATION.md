@@ -42,3 +42,19 @@
 - **Every window size.** 1440x900 and 402x874 were measured; nothing between.
 - **A fresh clone.** The book corpus and `Library/library.db` are gitignored, so the
   suite still needs the player's library to run.
+
+## The second pass (v0.10.27)
+
+Driving the packaged 0.10.26 build found that the path guard was not enough by
+itself: `_harmony_book()` refused the unknown book, but `_practice_plan()` caught
+that refusal and answered **200** with a warm-up plan, so
+`?book=../../etc/passwd` still looked like a book that exists. No file outside the
+harmony directory was opened at any point, but the answer was wrong.
+
+`_practice_plan()` now raises **404** for a book that is not on the shelf, before
+anything is read, and the suite asserts that exact request. Measured on the
+packaged 0.10.27: traversal **404**, `rb1&page=56` **200** with five picks.
+
+Also measured on 0.10.26: `list_creators` now returns integer `tunes` (25 for John
+Coltrane) and integer `books` (0 - no shelf page credits him as its author, which
+is honest data, not a formatting fault).
