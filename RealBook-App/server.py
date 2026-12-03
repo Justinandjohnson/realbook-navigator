@@ -19,6 +19,7 @@ Serves:
   /api/jam                           the tiered jam-essentials list
 """
 import json
+import asyncio
 import os
 import re
 import sqlite3
@@ -75,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.27"
+APP_VERSION = "0.10.28"
 
 
 def _app_data():
@@ -2690,7 +2691,7 @@ async def api_audio_upload(tune: str, request: Request):
     for old in _AUDIO.glob(tune + ".*"):
         old.unlink(missing_ok=True)
     dest = _AUDIO / (tune + ext)
-    dest.write_bytes(body)
+    await asyncio.to_thread(dest.write_bytes, body)
     return {"tune": tune, "present": True, "name": dest.name, "bytes": len(body),
             "url": f"/api/audio/{tune}/file"}
 
@@ -3586,23 +3587,28 @@ def _newest_take(take_id=None, states=("done",), learner_instrument=""):
         if rec.get("state") not in states:
             raise HTTPException(404, "that take is not finished")
         return rec
-    best, newest = None, -1
-    for p in _SOLO.glob("*.json"):
+    # A STAT BEFORE A PARSE. The folder holds thousands of takes and this used to
+    # json-load every one of them to find the newest; it is ordered by mtime and
+    # only read until the newest take that matches states/instrument is found.
+    try:
+        files = sorted(
+            ((entry.stat().st_mtime_ns, entry.path) for entry in os.scandir(_SOLO)
+             if entry.name.endswith(".json")),
+            reverse=True,
+        )
+    except OSError:
+        files = []
+    for _mt, path in files:
         try:
-            rec = json.loads(p.read_text(encoding="utf-8"))
+            rec = json.loads(Path(path).read_text(encoding="utf-8"))
         except Exception:
             continue
         if rec.get("state") not in states:
             continue
         if learner_instrument and rec.get("learner_instrument") != learner_instrument:
             continue
-        created = rec.get("created_ns") or int(rec.get("created") or 0) * 1_000_000_000
-        if created > newest:
-            best = rec
-            newest = created
-    if best is None:
-        raise HTTPException(404, "there is no recorded take yet - record one, then ask again")
-    return best
+        return rec
+    raise HTTPException(404, "there is no recorded take yet - record one, then ask again")
 
 
 @app.post("/api/audition/judge")
@@ -3897,10 +3903,10 @@ async def api_isolate_start(request: Request):
         "page": meta.get("page"),
         "bytes": len(body),
     }
-    _isolate_audio_path(job_id).write_bytes(body)
+    await asyncio.to_thread(_isolate_audio_path(job_id).write_bytes, body)
     with _ISOLATE_LOCK:
         _ISOLATE_JOBS[job_id] = rec
-    _isolate_save(rec)
+    await asyncio.to_thread(_isolate_save, rec)
     _ISOLATE_POOL.submit(_isolate_run, job_id)
     return {"id": job_id, "state": "queued", "url": "/api/isolate/status/" + job_id}
 
@@ -4173,10 +4179,10 @@ async def api_listen_start(request: Request):
         "page": int(page_in) if isinstance(page_in, (int, float)) else None,
         "tempo": tempo, "beats": beats, "bars": bars, "bytes": len(body),
     }
-    _listen_audio_path(job_id).write_bytes(body)
+    await asyncio.to_thread(_listen_audio_path(job_id).write_bytes, body)
     with _LISTEN_LOCK:
         _LISTEN_JOBS[job_id] = rec
-    _listen_save(rec)
+    await asyncio.to_thread(_listen_save, rec)
     _LISTEN_POOL.submit(_listen_run, job_id)
     return {"id": job_id, "state": "queued", "url": "/api/listen/status/" + job_id}
 
@@ -4338,7 +4344,7 @@ async def api_band_arrange(request: Request):
         tempo = None
 
     try:
-        res = band_engine.arrange(
+        res = await asyncio.to_thread(lambda: band_engine.arrange(
             grid, style_id,
             tempo=tempo,
             seed=_i("seed", 0),
@@ -4349,7 +4355,7 @@ async def api_band_arrange(request: Request):
             mute_drums=bool(opts.get("mute_drums")),
             count_in=_i("count_in", 0),
             a4=_f("a4", 440.0),
-        )
+        ))
     except band_engine.ArrangeError as e:
         raise HTTPException(400, str(e))
     meta = {k: res[k] for k in ("style", "style_name", "tempo", "beats", "meter", "key",
@@ -4389,10 +4395,10 @@ async def api_band_upload(tune: str, request: Request):
     for old in _BAND.glob(tune + ".*"):
         old.unlink(missing_ok=True)
     dest = _BAND / (tune + ".wav")
-    dest.write_bytes(body)
+    await asyncio.to_thread(dest.write_bytes, body)
     meta = dict(meta)
     meta.update(tune=tune, bytes=len(body), uploaded=int(time.time()))
-    _band_meta_path(tune).write_text(json.dumps(meta))
+    await asyncio.to_thread(_band_meta_path(tune).write_text, json.dumps(meta))
     return {"tune": tune, "present": True, "bytes": len(body),
             "url": f"/api/band/{tune}/file",
             "style": meta.get("style"), "tempo": meta.get("tempo"),
