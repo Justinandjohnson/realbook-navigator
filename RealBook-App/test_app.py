@@ -2704,6 +2704,28 @@ check("prod: a corrupt learner or term store starts over instead of erroring",
       'except (ValueError, TypeError)' in (_Path(str(server.__file__)).parent / 'learner.py').read_text()
       and 'except (ValueError, TypeError)' in (_Path(str(server.__file__)).parent / 'terms.py').read_text())
 
+# ------------------------------------------------ the production pass, part two
+_rel = (_Path(str(server.__file__)).parent / "src-tauri" / "scripts" / "release.sh").read_text()
+check("prod: the publish line names the branch the repo is on",
+      "git push origin HEAD:master" in _rel and "git push origin master\n" not in _rel)
+check("prod: the drawing has no typo left",
+      "pictuues" not in (_Path(str(server.__file__)).parent / "visual.py").read_text())
+check("prod: the talk button's pressed state is a real attribute",
+      'id="vtalk" aria-label="Start listening" aria-pressed="false"' in _html
+      and "talk.setAttribute('aria-pressed', 'true')" in _html
+      and "talk.setAttribute('aria-pressed', 'false')" in _html)
+check("prod: the record button says stop and means it, to a screen reader",
+      'id="vrec" aria-label="Record this take" aria-pressed="false"' in _html
+      and "b.setAttribute('aria-label', 'Stop recording')" in _html)
+check("prod: a link is only http(s) and every value is escaped",
+      "/^https?:\\/\\//i.test(l.url || '')" in _html and 'href="${esc(l.url)}"' in _html)
+check("prod: the fingering alt is escaped like everything else",
+      'alt="Fingering for \' + esc(note)' in _html)
+check("prod: a short window is not forced to overlap",
+      "const room = Math.max(120," in _html)
+check("prod: the practice pane takes the floor it was measured against",
+      "$('#sh-practice')" in _html and "pp.style.bottom = Math.round(window.innerHeight - floor)" in _html)
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")

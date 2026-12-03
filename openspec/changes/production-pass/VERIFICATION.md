@@ -79,3 +79,28 @@ answer `version 0.10.28`, chart 200, plan 5 picks, traversal 404.
 
 Still NOT done, and still named as such: notarisation, take-dir pruning,
 front-end micro-aria fixes, fresh-clone reproducibility.
+
+## The fourth pass (v0.10.29)
+
+The front-end minors and the release line, all fixed and guarded:
+
+- **The talk and record buttons are honest to a screen reader.** Both carry
+  `aria-pressed` and an `aria-label` that changes with the visible word -
+  "Start listening" / "Listening - tap to stop" / "Coach is replying…" on `#vtalk`,
+  "Record this take" / "Stop recording" on `#vrec` - and `resetLabel()` puts the
+  talk button back when the turn ends.
+- **A link is only a link if it is http(s).** `href="${l.url}"` was unescaped, so a
+  javascript: or data: URL from a provider or a model could become a click;
+  links are filtered and escaped now, and the fingering `alt` (built from a note
+  name that may come back from a failed read) is escaped too.
+- **A short window is not forced to overlap.** FitMusic's floor is 120 px, not 240,
+  so a 555 px-tall window no longer gets a minimum taller than the room it has.
+- **The practice pane takes the floor it was measured against** on a phone, instead
+  of a hardcoded 152 px that assumed the dock and the strip were both there.
+- **The release line prints `git push origin HEAD:master`**, the command that is
+  right for this checkout, and `visual.py`'s "pictuues" typo is gone.
+
+Eight new guards. Suite **ALL PASS**, 65 coach tools, packaged 0.10.29.
+
+Still NOT done, unchanged: notarisation (no Developer ID on this machine),
+take-dir pruning, fresh-clone reproducibility.

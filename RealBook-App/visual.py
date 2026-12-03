@@ -384,7 +384,7 @@ def _draw(kind, label, notes, instrument, degrees=None, caption=None):
                          'fill="#666666">%s</text>' % (x, _esc(degrees[i])))
 
     # The names are already under the notes when the degrees are drawn, so the
-    # legend line is only needed for the pictuues that do not carry degrees.
+    # legend line is only needed for the pictures that do not carry degrees.
     if not degrees:
         legend = " \u00b7 ".join(n["name"].replace("#", "\u266f").replace("b", "\u266d")
                                  for n in notes)
