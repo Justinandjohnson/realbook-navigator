@@ -122,7 +122,7 @@ printf '   %s\n' "/Applications/RealBook Navigator.app ($(du -sh "/Applications/
 # ---- publish (printed, never performed) ------------------------------------
 step "publish (run these yourself - this script does not push or tag)"
 cat <<EOF
-   git push origin master
+   git push origin HEAD:master
    git tag -a v$VERSION -m "RealBook Navigator v$VERSION"
    git push origin v$VERSION
 

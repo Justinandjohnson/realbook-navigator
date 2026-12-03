@@ -1520,7 +1520,8 @@ function renderSideExtras(r, links){
   const wrap = document.createElement('div');
   wrap.id = 'side-extras';
   wrap.innerHTML = '<div id="sh-changes"></div><h3>Practice</h3>' +
-    (links || []).map(l => `<a href="${l.url}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join('');
+    (links || []).map(l => (/^https?:\/\//i.test(l.url || '')
+      ? `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a>` : '')).join('');
   side.appendChild(wrap);
   side.scrollTop = 0;
 }
@@ -3738,10 +3739,10 @@ window.Coach = {
   const dock = document.createElement('div');
   dock.className = 'vdock gone';
   dock.innerHTML =
-    '<button class="vtalk" id="vtalk" aria-label="Start listening">' +
+    '<button class="vtalk" id="vtalk" aria-label="Start listening" aria-pressed="false">' +
       '<span class="vdot"></span><span class="vlabel">Start listening</span>' +
     '</button>' +
-    '<button class="vbrief" id="vrec" aria-label="Record this take">\u25cf Record</button>' +
+    '<button class="vbrief" id="vrec" aria-label="Record this take" aria-pressed="false">\u25cf Record</button>' +
     '<button class="vbrief" id="vbrief" aria-label="Read me this page">Read me this page</button>' +
     '<div class="vheard" id="vheard" role="status"></div>' +
     '<div class="vnote" id="vnote" role="status"></div>';
@@ -3822,6 +3823,8 @@ window.Coach = {
     if (hold || pending || speaking) return;
     talk.classList.remove('on', 'live');
     label.textContent = 'Start listening';
+    talk.setAttribute('aria-label', 'Start listening');
+    talk.setAttribute('aria-pressed', 'false');
   }
 
   async function probe(){
@@ -4195,6 +4198,8 @@ window.Coach = {
       if (hold !== activeHold) return;
       activeHold.capturing = true;
       label.textContent = locked ? 'Listening - tap to stop' : 'Listening…';
+      talk.setAttribute('aria-label', label.textContent);
+      talk.setAttribute('aria-pressed', 'true');
       say('');
     } catch (error) {
       if (hold !== activeHold) return;
@@ -4360,7 +4365,7 @@ window.Coach = {
     if (note){
       side.innerHTML =
         '<h3>Saxophone fingering · ' + esc(note) + '</h3>' +
-        '<img src="/api/fingering/' + encodeURIComponent(note) + '" alt="Fingering for ' + note + '">' +
+        '<img src="/api/fingering/' + encodeURIComponent(note) + '" alt="Fingering for ' + esc(note) + '">' +
         '<button class="pick" id="side-whole">Show the whole chart</button>';
     } else {
       side.innerHTML =
@@ -7081,7 +7086,8 @@ const FirstRun = (() => {
     recorder.start();
     recording = true;
     const b = document.querySelector('#solo-rec');
-    if (b){ b.classList.add('on'); b.textContent = '■ Stop'; }
+    if (b){ b.classList.add('on'); b.textContent = '■ Stop';
+      b.setAttribute('aria-label', 'Stop recording'); b.setAttribute('aria-pressed', 'true'); }
     status('Recording… play your solo, then press Stop.');
   }
 
@@ -7094,7 +7100,8 @@ const FirstRun = (() => {
     if (recorder && recorder.state !== 'inactive') recorder.stop();
     recording = false;
     const b = document.querySelector('#solo-rec');
-    if (b){ b.classList.remove('on'); b.textContent = '● Record'; }
+    if (b){ b.classList.remove('on'); b.textContent = '● Record';
+      b.setAttribute('aria-label', 'Record this take'); b.setAttribute('aria-pressed', 'false'); }
     stopStream();
   }
 
@@ -7302,7 +7309,8 @@ const FirstRun = (() => {
     recording = true;
     takeTune = opts.tune || null;
     const b = document.querySelector('#solo-rec');
-    if (b){ b.classList.add('on'); b.textContent = '■ Stop'; }
+    if (b){ b.classList.add('on'); b.textContent = '■ Stop';
+      b.setAttribute('aria-label', 'Stop recording'); b.setAttribute('aria-pressed', 'true'); }
     status('Recording… play, then ask the coach to stop.');
     return { ok: true };
   }
@@ -7313,7 +7321,8 @@ const FirstRun = (() => {
     recorder.stop();
     recording = false;
     const b = document.querySelector('#solo-rec');
-    if (b){ b.classList.remove('on'); b.textContent = '● Record'; }
+    if (b){ b.classList.remove('on'); b.textContent = '● Record';
+      b.setAttribute('aria-label', 'Record this take'); b.setAttribute('aria-pressed', 'false'); }
     stopStream();
     let blob;
     try { blob = await finished; } catch (e){ return { ok: false, error: 'The recording could not be finished.' }; }
@@ -9220,10 +9229,14 @@ window.FitMusic = (() => {
       const t = ply.getBoundingClientRect().top;
       if (t > 0 && t < floor) floor = t;
     }
-    const room = Math.max(240, Math.floor(floor - bodyTop - 12));
+    const room = Math.max(120, Math.floor(floor - bodyTop - 12));
     if (body.classList.contains('zoomed')) img.style.maxHeight = 'none';
     else img.style.maxHeight = room + 'px';
     body.style.paddingBottom = Math.max(8, Math.round(window.innerHeight - floor + 12)) + 'px';
+    // the practice pane is a bottom sheet on a phone, so it takes the same floor
+    const pp = $('#sh-practice');
+    if (pp && window.innerWidth <= 860 && pp.offsetParent)
+      pp.style.bottom = Math.round(window.innerHeight - floor) + 'px';
     return { room, floor: Math.round(floor), bodyTop: Math.round(bodyTop) };
   }
 
