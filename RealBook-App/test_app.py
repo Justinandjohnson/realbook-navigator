@@ -2827,6 +2827,16 @@ check("pwa: the shell that reaches a phone carries no key material",
       not __import__("re").search(r"sk-[A-Za-z0-9_-]{20,}", c.get("/").text),
       "")
 
+# ------------------------------------------------ the edge does not keep the shell (0.12.1)
+_m = c.get("/manifest.webmanifest")
+_w = c.get("/sw.js")
+check("pwa: the edge is told not to cache the manifest or the worker",
+      _m.headers.get("cdn-cache-control") == "no-store"
+      and _w.headers.get("cdn-cache-control") == "no-store"
+      and _m.headers.get("cache-control") == "no-cache"
+      and _w.headers.get("cache-control") == "no-cache",
+      f"manifest={_m.headers.get('cdn-cache-control')} sw={_w.headers.get('cdn-cache-control')}")
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")

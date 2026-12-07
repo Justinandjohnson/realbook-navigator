@@ -76,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.12.0"
+APP_VERSION = "0.12.1"
 
 
 def _app_data():
@@ -6001,9 +6001,12 @@ def web_manifest():
     p = STATIC / "manifest.webmanifest"
     if not p.exists():
         raise HTTPException(404, "no manifest")
+    # CDN-Cache-Control is the header a CDN honours as a separate instruction, so
+    # Cloudflare will not sit on the manifest for its four-hour default.
     return Response(p.read_text(encoding="utf-8"),
                     media_type="application/manifest+json",
-                    headers={"Cache-Control": "no-cache"})
+                    headers={"Cache-Control": "no-cache",
+                             "CDN-Cache-Control": "no-store"})
 
 
 @app.get("/sw.js")
@@ -6019,10 +6022,13 @@ def service_worker():
     if not p.exists():
         raise HTTPException(404, "no service worker")
     body = p.read_text(encoding="utf-8").replace("__V__", APP_VERSION)
+    # Same reason as the manifest: Cloudflare caches .js at the edge for four
+    # hours by default, and a stale worker would hold yesterday's shell.
     return Response(body,
                     media_type="application/javascript",
                     headers={"Service-Worker-Allowed": "/",
-                             "Cache-Control": "no-cache"})
+                             "Cache-Control": "no-cache",
+                             "CDN-Cache-Control": "no-store"})
 
 
 @app.get("/", response_class=HTMLResponse)
