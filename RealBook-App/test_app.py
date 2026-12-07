@@ -2912,6 +2912,39 @@ finally:
     else:
         _os.environ["REALBOOK_PASSPHRASE"] = _prev_pass
 
+# ------------------------------------------------ anyone, but not all one person (0.13.1)
+_prev_pass2 = _os.environ.pop("REALBOOK_PASSPHRASE", None)
+try:
+    _hdr = {"cf-connecting-ip": "203.0.113.9"}
+    _a = TestClient(server.app)
+    _b = TestClient(server.app)
+    _ra = _a.get("/api/map", headers=_hdr)
+    _rb = _b.get("/api/map", headers=_hdr)
+    _ia = server._vid_ok(_ra.cookies.get(server._VID_COOKIE, ""))
+    _ib = server._vid_ok(_rb.cookies.get(server._VID_COOKIE, ""))
+    _tok = server._WHO.set(_ia); _pa = str(server._take_root()); server._WHO.reset(_tok)
+    _tok = server._WHO.set(_ib); _pb = str(server._take_root()); server._WHO.reset(_tok)
+    check("open: two visitors to an open instance are two people",
+          _ra.status_code == 200 and _rb.status_code == 200
+          and bool(_ia) and bool(_ib) and _ia != _ib and _pa != _pb,
+          f"{_ia} vs {_ib}")
+    _again = _a.get("/api/map", headers=_hdr)
+    check("open: the same browser keeps the name it was given",
+          _again.status_code == 200
+          and server._vid_ok(_again.cookies.get(server._VID_COOKIE, "")) in ("", _ia))
+    _bad = TestClient(server.app)
+    _bad.cookies.set(server._VID_COOKIE, "deadbeefdeadbeef.0000")
+    _r = _bad.get("/api/map", headers=_hdr)
+    check("open: a forged visitor id is replaced, never trusted",
+          _r.status_code == 200
+          and server._vid_ok(_r.cookies.get(server._VID_COOKIE, "")) not in ("", "deadbeefdeadbeef"))
+    _here = TestClient(server.app).get("/api/map")
+    check("open: this machine is still the owner, not a visitor",
+          _here.status_code == 200 and not _here.cookies.get(server._VID_COOKIE))
+finally:
+    if _prev_pass2 is not None:
+        _os.environ["REALBOOK_PASSPHRASE"] = _prev_pass2
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")

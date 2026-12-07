@@ -76,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.13.0"
+APP_VERSION = "0.13.1"
 
 
 def _app_data():
@@ -5128,8 +5128,40 @@ def _pass_token():
     return hashlib.sha256(("rb-pass:" + passphrase).encode("utf-8")).hexdigest()[:32]
 
 
+_VID_KEY = ""
+
+
+def _vid_key():
+    """The key that signs a visitor id - present whether or not the door is on.
+
+    It cannot be the passphrase: with the door open there is none, and two people
+    sharing one instance must still be two people. A local secret file keeps the
+    signature stable across restarts without asking anyone for anything.
+    """
+    global _VID_KEY
+    if _VID_KEY:
+        return _VID_KEY.encode("utf-8")
+    secret = (os.environ.get("REALBOOK_SECRET") or "").strip()
+    if not secret:
+        path = BASE / "visitor.key"
+        try:
+            secret = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            secret = ""
+        if not secret:
+            secret = secrets.token_hex(32)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(secret, encoding="utf-8")
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+    _VID_KEY = secret
+    return _VID_KEY.encode("utf-8")
+
+
 def _sign_vid(ident):
-    key = _passphrase().encode("utf-8")
+    key = _vid_key()
     return ident + "." + hmac.new(key, ("vid:" + ident).encode("utf-8"), hashlib.sha256).hexdigest()[:32]
 
 
@@ -5200,17 +5232,32 @@ def _take_root():
 
 @app.middleware("http")
 async def _the_door(request, call_next):
+    """Who is asking, and may they.
+
+    Loopback is the owner and never pays a toll. A visitor through the tunnel has
+    to pass the door when there is one, and is given a signed id either way - two
+    people using one open instance must not overwrite each other's progress.
+    """
     _WHO.set("")
+    path = request.url.path
+    here = _from_here(request)
     token = _pass_token()
-    if token:
-        path = request.url.path
-        if path.startswith("/api/") and not path.startswith("/api/auth/"):
-            here = _from_here(request)
-            vid = _vid_ok(request.cookies.get(_VID_COOKIE, ""))
-            if not here and not hmac.compare_digest(request.cookies.get(_PASS_COOKIE, "") or "", token):
+    minted = ""
+    if not here:
+        vid = _vid_ok(request.cookies.get(_VID_COOKIE, ""))
+        if token and path.startswith("/api/") and not path.startswith("/api/auth/"):
+            if not hmac.compare_digest(request.cookies.get(_PASS_COOKIE, "") or "", token):
                 return JSONResponse({"ok": False, "locked": True}, status_code=401)
-            _WHO.set("" if here else vid)
-    return await call_next(request)
+        if not vid:
+            vid = minted = secrets.token_hex(8)
+        _WHO.set(vid)
+    response = await call_next(request)
+    if minted:
+        # One browser, one name, for ninety days - so a second visit is still them.
+        response.set_cookie(_VID_COOKIE, _sign_vid(minted), max_age=90 * 24 * 3600,
+                            httponly=True, samesite="lax", path="/",
+                            secure=request.headers.get("x-forwarded-proto") == "https")
+    return response
 
 
 @app.get("/api/auth/state")
