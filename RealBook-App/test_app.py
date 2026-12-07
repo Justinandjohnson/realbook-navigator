@@ -2612,8 +2612,8 @@ check("expand: the coach can build on the page as well",
 check("horn: every take carries the instrument that played it",
       _html.count("learner_instrument") >= 4,
       f"{_html.count('learner_instrument')} places")
-check("horn: a take with no horn in its header uses the horn the app is set to",
-      "horn = LEARNER.read().get(\"active_instrument\")" in _Path(str(server.__file__)).read_text())
+check("horn: a take with no horn in its header uses that player's horn",
+      'horn = _learner().read().get("active_instrument")' in _Path(str(server.__file__)).read_text())
 
 # ------------------------------------------------ the ladder, and what has been played
 _r = c.get("/api/terms")
@@ -2849,6 +2849,68 @@ check("prod: a search is judged by its shape, and a real one returns rows",
       and 'data-retry="1"' in _page,
       f"rows={len(_body.get('results') or [])} shape={('Array.isArray(got.results)' in _page)}")
 
+
+# ------------------------------------------------ the door (0.13.0)
+# A shared instance has one library and one coach, so everything behind /api/ is
+# asked for a passphrase unless the request comes from this machine. These guards
+# run with a passphrase set and a header that cloudflared would add, so the code
+# takes the same path a real visitor's request takes.
+import os as _os
+_prev_pass = _os.environ.get("REALBOOK_PASSPHRASE")
+_os.environ["REALBOOK_PASSPHRASE"] = "let-me-in-please"
+try:
+    _visitor = {"cf-connecting-ip": "203.0.113.9"}
+    _gt = TestClient(server.app)
+
+    _state = _gt.get("/api/auth/state", headers=_visitor)
+    _sd = _state.json() if _state.status_code == 200 else {}
+    check("door: a stranger is told the door is shut, and where it is",
+          _state.status_code == 200 and _sd.get("locked") is True and _sd.get("local") is False,
+          f"{_state.status_code} {_sd}")
+
+    _blocked = _gt.get("/api/map", headers=_visitor)
+    _bd = _blocked.json() if _blocked.status_code == 401 else {}
+    check("door: nothing behind /api is answered without the passphrase",
+          _blocked.status_code == 401 and _bd.get("locked") is True,
+          f"{_blocked.status_code} {_bd}")
+
+    _wrong = _gt.post("/api/auth/login", json={"passphrase": "nope"}, headers=_visitor)
+    check("door: a wrong passphrase is refused and sets nothing",
+          _wrong.status_code == 401 and "rb_pass" not in _wrong.cookies,
+          f"{_wrong.status_code} {dict(_wrong.cookies)}")
+
+    # The owner claim writes a file in the live data root, so it is stubbed for the
+    # test: what is being proved is the cookie handshake, not the race.
+    _real_claim = server._claim_owner
+    server._claim_owner = lambda ident: None
+    try:
+        _right = _gt.post("/api/auth/login", json={"passphrase": "let-me-in-please"}, headers=_visitor)
+    finally:
+        server._claim_owner = _real_claim
+    _cookie = _right.cookies.get("rb_pass") or ""
+    check("door: the right passphrase opens the instance for this browser",
+          _right.status_code == 200 and bool(_cookie) and bool(_right.cookies.get("rb_vid")),
+          f"{_right.status_code} cookie={bool(_cookie)}")
+
+    _after = _gt.get("/api/map", headers=_visitor)
+    check("door: and then /api answers, with a visitor id that is signed",
+          _after.status_code == 200 and _after.json().get("version") == server.APP_VERSION,
+          f"{_after.status_code}")
+
+    _own = TestClient(server.app)
+    check("door: this machine is never locked out of its own instance",
+          _own.get("/api/map").status_code == 200, "")
+
+    _page = (server.STATIC / "index.html").read_text(encoding="utf-8")
+    check("door: the page asks for the passphrase, and never stores it",
+          "wrap.id = 'rbgate'" in _page and "/api/auth/login" in _page
+          and "localStorage" not in _page.split("wrap.id = 'rbgate'", 1)[-1],
+          "")
+finally:
+    if _prev_pass is None:
+        _os.environ.pop("REALBOOK_PASSPHRASE", None)
+    else:
+        _os.environ["REALBOOK_PASSPHRASE"] = _prev_pass
 
 print()
 if fails:

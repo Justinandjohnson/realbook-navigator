@@ -16,7 +16,10 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "coach_blue_bossa_chart
 
 def main():
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    with TemporaryDirectory(prefix="realbook-chart-replay-") as tmp:
+    # The scanner thread the importer starts can recreate a directory between
+# rmtree's readdir and its rmdir, so a disposable temp dir must not fail the test.
+    with TemporaryDirectory(prefix="realbook-chart-replay-",
+                            ignore_cleanup_errors=True) as tmp:
         root = Path(tmp)
         for filename, item in fixture["files"].items():
             path = root / filename
