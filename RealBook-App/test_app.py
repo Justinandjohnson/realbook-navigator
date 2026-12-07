@@ -2837,6 +2837,19 @@ check("pwa: the edge is told not to cache the manifest or the worker",
       and _w.headers.get("cache-control") == "no-cache",
       f"manifest={_m.headers.get('cdn-cache-control')} sw={_w.headers.get('cdn-cache-control')}")
 
+# ------------------------------------------------ a search never invents a failure (0.12.2)
+_page = (server.STATIC / "index.html").read_text(encoding="utf-8")
+_hit = c.get("/api/search?q=autumn&inst=Eb")
+_body = _hit.json() if _hit.status_code == 200 else {}
+check("prod: a search is judged by its shape, and a real one returns rows",
+      _hit.status_code == 200
+      and isinstance(_body.get("results"), list) and len(_body["results"]) > 0
+      and "got.ok && Array.isArray" not in _page
+      and "Array.isArray(got.results)" in _page
+      and 'data-retry="1"' in _page,
+      f"rows={len(_body.get('results') or [])} shape={('Array.isArray(got.results)' in _page)}")
+
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")
