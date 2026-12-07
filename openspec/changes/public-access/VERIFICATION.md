@@ -32,3 +32,20 @@
   `HTTPClientError.deadlineExceeded` and the third was accepted. That is a network timeout on
   this connection, not a build fault, but `release.sh` stops rather than retrying, so a slow
   link can abort a release after a good build.
+
+## The owner kept it open (v0.13.1)
+
+Asked whether to lock the public URL, the owner chose **"Leave it open to anyone"**. So
+`REALBOOK_PASSPHRASE` is not set and the door never engages; the per-player isolation still
+had to work, which it did not in 0.13.0 (with no passphrase there was no key to sign a
+visitor id, so every visitor was the owner). The signing key is now a local secret —
+`REALBOOK_SECRET`, or `visitor.key` written once at 0600 — and the middleware signs a visitor
+id for every non-loopback request, door or no door.
+
+Measured through the public URL after 0.13.1:
+
+- two plain `GET /api/map` requests each returned a **different** `rb_vid`
+  (`219d7653…` and `ef4d0c71…`), so two browsers are two people;
+- the same request on loopback set **no** visitor cookie, so this machine stays the owner;
+- a forged id (`deadbeefdeadbeef.0000`) is replaced rather than trusted (suite guard);
+- both servers report 0.13.1, and the public URL reports 0.13.1.
