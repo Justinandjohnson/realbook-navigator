@@ -1427,10 +1427,17 @@ $('#clear').addEventListener('click', () => { $('#q').value=''; run(); $('#q').f
 async function run(){
   const q = $('#q').value.trim();
   const url = `/api/search?q=${encodeURIComponent(q)}&inst=${encodeURIComponent(activeInst)}&book=${encodeURIComponent(activeBook)}&limit=40`;
-  const got = await api(url).catch(() => null);
-  const results = got && got.ok && Array.isArray(got.results) ? got.results : null;
+  // The search body is {results, instrument} and carries no `ok` flag, so the
+  // SHAPE is the test. Requiring got.ok meant every search fell through to the
+  // error branch even though the server had answered. One quiet retry keeps a
+  // restart blip from becoming a permanent wall.
+  let got = await api(url).catch(() => null);
+  if (!(got && Array.isArray(got.results)))
+    got = await new Promise(ok => setTimeout(() => api(url).then(ok).catch(() => ok(null)), 500));
+  const results = got && Array.isArray(got.results) ? got.results : null;
   if (!results){
-    $('#results').innerHTML = `<div class="empty">The library could not be reached - ${q ? 'tap to try “'+esc(q)+'” again' : 'start typing a tune name'}</div>`;
+    $('#results').innerHTML = `<div class="empty" data-retry="1">The library could not be reached - tap here to try again</div>`;
+    $('#results').querySelector('[data-retry]').onclick = run;
     return;
   }
   if (!results.length){
