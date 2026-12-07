@@ -76,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.29"
+APP_VERSION = "0.10.30"
 
 
 def _app_data():
@@ -2794,20 +2794,62 @@ def _solo_audio_path(job_id):
     return _SOLO / (job_id + ".wav")
 
 
+TAKE_KEEP = 400                               # newest takes kept on disk
+
+
+def _prune_takes(folder, keep=TAKE_KEEP):
+    """Keep the newest `keep` takes, drop the rest - record and audio together.
+
+    Nothing ever deleted a take, so solo_takes/ reached 6 388 files and 1.8 GB.
+    A take is a PAIR (.json + .wav), so the count is of takes, not files: the
+    stems are ordered by their newest file and only the stems past `keep` go, both
+    suffixes at once. Stat is cheap and a parse is not. Only files named like a
+    take (16 hex digits) are ever touched.
+    """
+    newest = {}
+    try:
+        for entry in os.scandir(folder):
+            stem = entry.name.rsplit(".", 1)[0]
+            if entry.name.endswith((".json", ".wav")) and _SOLO_ID.match(stem):
+                try:
+                    mt = entry.stat().st_mtime_ns
+                except OSError:
+                    continue
+                if mt > newest.get(stem, 0):
+                    newest[stem] = mt
+    except OSError:
+        return 0
+    ordered = sorted(newest.items(), key=lambda kv: kv[1], reverse=True)
+    removed = 0
+    for stem, _mt in ordered[keep:]:
+        for suffix in (".json", ".wav"):
+            try:
+                Path(folder, stem + suffix).unlink(missing_ok=True)
+            except OSError:
+                pass
+        removed += 1
+    return removed
+
+
 def _solo_save(rec, required=False):
     path = _solo_job_path(rec["id"])
     temporary = None
+    saved = False
     try:
         with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
             temporary = Path(stream.name)
             json.dump(rec, stream, ensure_ascii=False)
         os.replace(temporary, path)
+        saved = True
     except OSError:
         if required:
             raise
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+    if saved:
+        # ONE TAKE IN, ONE (OLD) TAKE OUT: the folder is bounded without asking.
+        _prune_takes(path.parent)
 
 
 def _solo_get(job_id):
