@@ -1,11 +1,14 @@
 {
+  "id": "/",
   "name": "RealBook Navigator",
   "short_name": "RealBook",
   "description": "The jazz Real Book in your pocket, with a coach who listens.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#08090d",
   "theme_color": "#08090d",
+  "prefer_related_applications": false,
   "icons": [
     { "src": "/static/branding/logo-64.png",      "sizes": "64x64",   "type": "image/png" },
     { "src": "/static/branding/logo-180.png",     "sizes": "180x180", "type": "image/png" },

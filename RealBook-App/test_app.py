@@ -2780,6 +2780,53 @@ check("live: the coach is told it hears the instrument",
       "HEARD" in server.COACH_INSTRUCTIONS
       and "you still cannot hear them" not in server.COACH_INSTRUCTIONS)
 
+# ------------------------------------------------------------ PWA (0.12.0)
+_m = c.get("/manifest.webmanifest")
+_mj = _m.json() if _m.status_code == 200 else {}
+_icons = _mj.get("icons") or []
+check("pwa: the manifest is installable and correctly typed",
+      _m.status_code == 200
+      and _m.headers.get("content-type", "").startswith("application/manifest+json")
+      and _mj.get("display") == "standalone"
+      and _mj.get("scope") == "/"
+      and _mj.get("start_url") == "/"
+      and len(_icons) >= 4,
+      f"{_m.status_code} {_m.headers.get('content-type')} {len(_icons)} icons")
+check("pwa: every icon the manifest names is actually served",
+      bool(_icons) and all(c.get(i["src"]).status_code == 200 for i in _icons),
+      str([(i["src"], c.get(i["src"]).status_code) for i in _icons]))
+_w = c.get("/sw.js")
+_wb = _w.text
+check("pwa: the worker is served at the root with the running version stamped in",
+      _w.status_code == 200
+      and _w.headers.get("service-worker-allowed") == "/"
+      and server.APP_VERSION in _wb
+      and "__V__" not in _wb,
+      f"{_w.status_code} allowed={_w.headers.get('service-worker-allowed')} stamped={server.APP_VERSION in _wb}")
+check("pwa: the worker hands every API call straight to the network",
+      "startsWith('/api/')" in _wb and "if (isApi(url)) return;" in _wb,
+      "")
+_here = os.path.dirname(os.path.abspath(__file__))
+_src = open(os.path.join(_here, "server.py"), encoding="utf-8").read()
+_page = open(os.path.join(_here, "static", "index.html"), encoding="utf-8").read()
+check("pwa: the server stays on loopback unless it is told otherwise, and can carry TLS",
+      '"REALBOOK_HOST"' in _src and '"127.0.0.1"' in _src
+      and "ssl_certfile" in _src and '"REALBOOK_TLS_CERT"' in _src,
+      "")
+check("pwa: the page registers the worker and offers exactly one install action",
+      "navigator.serviceWorker.register('/sw.js'" in _page
+      and "beforeinstallprompt" in _page
+      and 'id="vinstall"' in _page,
+      "")
+check("pwa: a finger is not a smaller cursor",
+      "overscroll-behavior:none" in _page
+      and "@media (pointer: coarse)" in _page
+      and "min-height:44px" in _page,
+      "")
+check("pwa: the shell that reaches a phone carries no key material",
+      not __import__("re").search(r"sk-[A-Za-z0-9_-]{20,}", c.get("/").text),
+      "")
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")

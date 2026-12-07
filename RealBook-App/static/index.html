@@ -11,7 +11,7 @@
 <link rel="icon" href="/static/branding/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/static/branding/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="64x64" href="/static/branding/logo-64.png">
-<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="manifest" href="/manifest.webmanifest">
 <title>RealBook Navigator</title>
 <style>
 /* ============================================================
@@ -62,7 +62,15 @@
 }
 
 *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
-html,body{margin:0;padding:0;min-height:100%}
+
+/* A FINGER IS NOT A SMALLER CURSOR. Everything the page asks to be pressed is
+   at least 44 px tall where the pointer is coarse, and text that only looks
+   like a control is left alone. */
+@media (pointer: coarse){
+  .vtalk,.vbrief,.chip,.tab,.cta,.lchip,.hit,.seg button{min-height:44px}
+  .vrow{gap:8px}
+}
+html,body{margin:0;padding:0;min-height:100%;overscroll-behavior:none}
 body{
   color:var(--tx);
   font:16px/1.45 var(--font);
@@ -3813,6 +3821,7 @@ window.Coach = {
       '</button>' +
       '<button class="vbrief" id="vrec" aria-label="Record this take" aria-pressed="false">\u25cf Record</button>' +
       '<button class="vbrief" id="vbrief" aria-label="Read me this page">Read me this page</button>' +
+      '<button class="vbrief" id="vinstall" style="display:none" aria-label="Install RealBook Navigator">Install app</button>' +
     '</div>' +
     '<div class="vheard" id="vheard" role="status"></div>' +
     '<div class="vnote" id="vnote" role="status"></div>';
@@ -10197,6 +10206,72 @@ window.Tuner = {
   });
 
   window.Settings = { open, close };
+})();
+</script>
+<script type="module">
+/* ============================================================
+   THE INSTALLABLE SHELL
+
+   Two jobs that look alike and are not. The service worker makes the shell
+   open with no network, and turns yesterday's cached page into today's on the
+   next release. The install control is a real button when the platform offers
+   an install event, and one sentence when the platform (iOS) does not.
+   ============================================================ */
+(() => {
+  const standalone = () =>
+    window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    let swapped = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      // A new worker took over: this page is still running yesterday's script
+      // and yesterday's markup. One reload, never a loop.
+      if (swapped) return;
+      swapped = true;
+      location.reload();
+    });
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+    });
+  }
+
+  const btn = document.getElementById('vinstall');
+  if (!btn) return;
+  const show = (text) => { btn.textContent = text; btn.style.display = ''; };
+  const hide = () => { btn.style.display = 'none'; };
+
+  if (standalone()) { hide(); return; }
+
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  let prompt = null;
+  window.addEventListener('beforeinstallprompt', (ev) => {
+    ev.preventDefault();
+    prompt = ev;
+    show('Install app');
+  });
+  window.addEventListener('appinstalled', () => { prompt = null; hide(); });
+
+  btn.addEventListener('click', async () => {
+    if (prompt) {
+      const held = prompt;
+      prompt = null;
+      held.prompt();
+      try { await held.userChoice; } catch (_) {}
+      hide();
+      return;
+    }
+    const note = document.getElementById('vnote');
+    if (note) {
+      note.textContent = isIOS
+        ? 'Tap Share, then Add to Home Screen.'
+        : 'Open your browser menu and choose Install app.';
+    }
+  });
+
+  // iOS has no install event, so the only honest thing is to name the gesture.
+  if (isIOS) show('Add to Home Screen');
 })();
 </script>
 </body>
