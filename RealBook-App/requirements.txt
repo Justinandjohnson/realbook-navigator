@@ -9,7 +9,7 @@
 # sidecar build installs it into a throwaway venv.
 
 fastapi>=0.115
-uvicorn>=0.30
+uvicorn>=0.55.0
 pymupdf>=1.24
 
 # Optional. Only imported at runtime when REALBOOK_SENTRY_DSN is set; see the
