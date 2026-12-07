@@ -2746,6 +2746,40 @@ with _tf.TemporaryDirectory(prefix="rb-prune-") as _d:
           and "notes.txt" in _left,
           f"removed {_gone}, left {_left}")
 
+# ------------------------------------------------- the live ear (0.11.0)
+_H = (_Path(__file__).resolve().parent / "static" / "index.html").read_text(encoding="utf-8")
+
+check("live: the microphone is opened in exactly one place",
+      _H.count("navigator.mediaDevices.getUserMedia({") == 1 and "window.Mic = {" in _H,
+      f"call sites {_H.count('navigator.mediaDevices.getUserMedia({')}")
+
+check("live: playing never reaches the live session as audio",
+      "track.enabled = !!open" in _H and "!earPlaying && !speaking" in _H,
+      "the outgoing track is switched, not the session")
+
+check("live: a phrase closes after a silence and is announced",
+      "EAR_GAP_MS = 450" in _H and "ear:phrase" in _H and "window.Ear = {" in _H)
+
+check("live: a drill no longer stops the coach",
+      "The drill is recording" not in _H and "setPracticeCapture(true)" in _H
+      and "function setPracticeCapture(capturing){" in _H)
+
+check("live: the dock is one row and record only exists while practising",
+      'class="vrow"' in _H
+      and "body:not(.practicing) .vdock #vrec{display:none}" in _H)
+
+check("live: the coach card has no dropdown and nothing to type",
+      'id="learner-instrument"' not in _H and 'name="next_step"' not in _H
+      and "learner-levels" in _H and "learner-steps" in _H)
+
+check("live: the surfaces carry real material",
+      "--blur: blur(30px) saturate(180%)" in _H and "backdrop-filter:var(--blur)" in _H
+      and "border-radius:var(--r-lg)" in _H)
+
+check("live: the coach is told it hears the instrument",
+      "HEARD" in server.COACH_INSTRUCTIONS
+      and "you still cannot hear them" not in server.COACH_INSTRUCTIONS)
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")

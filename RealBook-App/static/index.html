@@ -36,9 +36,12 @@
   --glass-line: rgba(255,255,255,.14);
   --glass-hi: rgba(255,255,255,.5);
   --glass-shadow: 0 1px 1px rgba(0,0,0,.15), 0 8px 26px rgba(0,0,0,.38);
-  --blur: none;
+  --glass-edge: rgba(255,255,255,.10);
+  --glass-spec: rgba(255,255,255,.22);
+  --blur: blur(30px) saturate(180%);
 
-  --r-lg:26px; --r-md:20px; --r-sm:14px;
+  --r-xl:32px; --r-lg:26px; --r-md:20px; --r-sm:14px;
+  --spring: cubic-bezier(.22,1,.36,1);
 
   --pad-t: env(safe-area-inset-top, 0px);
   --pad-b: env(safe-area-inset-bottom, 0px);
@@ -52,6 +55,8 @@
     --glass-bg-strong: linear-gradient(180deg, rgba(255,255,255,.99), rgba(249,250,253,.99));
     --glass-line: rgba(0,0,0,.08);
     --glass-hi: rgba(255,255,255,.9);
+    --glass-edge: rgba(0,0,0,.06);
+    --glass-spec: rgba(255,255,255,.75);
     --glass-shadow: 0 1px 1px rgba(0,0,0,.05), 0 10px 30px rgba(20,25,40,.14);
   }
 }
@@ -97,11 +102,29 @@ body::after{
 a{color:var(--amber); text-decoration:none}
 button{font:inherit; cursor:pointer; color:inherit; border:none; background:none}
 
-/* ---------- glass material ---------- */
+/* ---------- iOS 26 material ----------
+   Real translucency with a hairline edge and a specular top highlight, so a card
+   reads as a sheet of glass over the page instead of a flat dark rectangle.
+   Blur is applied to the big surfaces only: one blur per card list row costs
+   frames on a 1 517-tune list for no visible gain. Browsers without
+   backdrop-filter keep the opaque gradient, which is what shipped before. */
 .glass{
   background:var(--glass-bg);
-border:1px solid var(--glass-line);
-  box-shadow:0 1px 0 var(--glass-hi) inset, var(--glass-shadow);
+  border:1px solid var(--glass-line);
+  border-radius:var(--r-lg);
+  box-shadow:inset 0 1px 0 var(--glass-spec), var(--glass-shadow);
+}
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))){
+  .glass, .learner, .seg{
+    background:linear-gradient(180deg, rgba(30,31,39,.62), rgba(18,19,25,.72));
+    -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur);
+  }
+  @media (prefers-color-scheme: light){
+    .glass, .learner, .seg{background:linear-gradient(180deg, rgba(255,255,255,.66), rgba(248,249,252,.74))}
+  }
+  .topbar, .vdock .vtalk, .vdock .vbrief{
+    -webkit-backdrop-filter:var(--blur); backdrop-filter:var(--blur);
+  }
 }
 
 /* ---------- shell ---------- */
@@ -726,10 +749,28 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
 .hubgrid{display:grid; gap:12px}
 .learner{display:grid; gap:12px; margin-bottom:16px; padding:16px; border:1px solid var(--glass-line); border-radius:var(--r-sm); background:var(--glass-bg)}
 .learner h3,.learner p{margin:0}
-.learner label{display:grid; gap:5px; font-size:13px}
-.learner select,.learner input{width:100%; box-sizing:border-box; padding:8px; border:1px solid var(--glass-line); border-radius:8px; background:var(--glass-bg-strong); color:inherit; font:inherit}
-.learner form{display:grid; gap:10px}
-.learner .ctas{margin-top:0}
+.learner{border-radius:var(--r-lg); box-shadow:inset 0 1px 0 var(--glass-spec), var(--glass-shadow)}
+.learner .lgroup{display:grid; gap:7px}
+.learner .lglabel{font-size:10.5px; letter-spacing:.11em; text-transform:uppercase; color:var(--dim)}
+.learner .lchips{display:flex; flex-wrap:wrap; gap:7px}
+.learner .lcap{font-size:12.5px; color:var(--dim)}
+.learner .lchip{
+  display:inline-flex; align-items:center; gap:7px; padding:9px 14px; border-radius:999px;
+  border:1px solid var(--glass-line); background:rgba(255,255,255,.045); color:var(--tx);
+  font:600 13px var(--font-round); letter-spacing:-.005em;
+  transition:transform .14s var(--spring), background .18s, border-color .18s, color .18s}
+.learner .lchip b{font-weight:700; opacity:.55}
+.learner .lchip:active{transform:scale(.955)}
+.learner .lchip.on{
+  background:linear-gradient(180deg,var(--amber),var(--amber-deep)); color:#2a1c05; border-color:transparent;
+  box-shadow:0 6px 18px rgba(240,184,102,.22), inset 0 1px 0 rgba(255,255,255,.5)}
+.learner .lchip.on b{opacity:.7}
+@media (prefers-color-scheme: light){
+  /* the light theme's amber is dark, so the chosen chip carries white text */
+  .learner .lchip.on{color:#fff4e2}
+  .learner .lchip.on b{opacity:.75}
+}
+.learner .ctas{margin-top:2px}
 .learner [role="status"]{font-size:13px; color:var(--dim); min-height:1.25em}
 .learner .learner-prompt{padding:10px 12px; border:1px solid var(--glass-line); border-radius:8px; background:var(--glass-bg-strong); font-size:14px}
 .learner .learner-start{display:flex; flex-wrap:wrap; gap:5px 16px; align-items:baseline; font-size:13px}
@@ -901,10 +942,21 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
 .sectionlabel{margin:14px 0 8px; font-size:10.5px; letter-spacing:.15em; text-transform:uppercase; color:var(--dim); opacity:.85}
 
 /* ---------- voice dock (push-to-talk, layer 1) ---------- */
-.wrap{padding-bottom:calc(124px + env(safe-area-inset-bottom))}
+.wrap{padding-bottom:calc(152px + env(safe-area-inset-bottom))}   /* the dock, note row included */
 .vdock{position:fixed; left:0; right:0; bottom:0; z-index:80; display:flex; flex-direction:column;
   align-items:center; gap:7px; padding:10px 12px calc(14px + env(safe-area-inset-bottom));
   pointer-events:none; transition:opacity .25s, transform .25s}
+/* The controls float over the page, so the page must fade out behind them or its
+   text shows between the buttons and the dock reads as clutter. */
+.vdock::before{content:''; position:absolute; left:0; right:0; bottom:0;
+  height:calc(100% + 26px); pointer-events:none; z-index:-1;
+  background:linear-gradient(180deg, rgba(10,11,16,0), rgba(10,11,16,.74) 38%, rgba(10,11,16,.97));
+  -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px);
+  -webkit-mask-image:linear-gradient(180deg, transparent, #000 34%);
+  mask-image:linear-gradient(180deg, transparent, #000 34%)}
+@media (prefers-color-scheme: light){
+  .vdock::before{background:linear-gradient(180deg, rgba(248,249,252,0), rgba(248,249,252,.78) 42%, rgba(248,249,252,.95))}
+}
 .vdock.gone{opacity:0; transform:translateY(14px); pointer-events:none}
 @media (min-width:861px){ body.practicing .vdock{right:50%} }
 /* The listen strip floats along the bottom edge, so the dock steps up above it:
@@ -944,6 +996,19 @@ color:var(--tx); font:600 12.5px var(--font-round); cursor:pointer; user-select:
 .vheard{pointer-events:auto; font-size:12px; line-height:1.45; color:var(--tx);
   text-align:center; max-width:470px; padding:0 8px; opacity:.9}
 .vheard:empty{display:none}
+/* One row. Record only exists while a drill is running, so the dock is the same
+   height whether or not one is, and the page reserves that height once. */
+.vrow{display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap}
+body:not(.practicing) .vdock #vrec{display:none}
+/* What the ear is hearing, note by note, in the player's written key. */
+.vplay{display:flex; align-items:center; justify-content:center; gap:6px; flex-wrap:wrap;
+  pointer-events:none; max-width:520px; padding:0 8px}
+.vplay:empty{display:none}
+.vplay .vn{padding:4px 11px; border-radius:999px; background:rgba(255,255,255,.07);
+  border:1px solid var(--glass-line); font:650 13px var(--font-round); color:var(--tx);
+  letter-spacing:.01em; animation:vnin .16s cubic-bezier(.22,1,.36,1)}
+@keyframes vnin{from{opacity:0; transform:translateY(4px) scale(.94)}}
+.vnote:empty{display:none}
 .vheard b{color:var(--amber); font-weight:650}
 #toast{position:fixed; left:50%; bottom:calc(96px + env(safe-area-inset-bottom));
   transform:translate(-50%, 8px); z-index:120; max-width:min(88vw, 440px);
@@ -1958,37 +2023,51 @@ function learnerHubView(){
       <div class="ctas"><button class="cta" id="learner-retry">Retry</button></div></section>`;
   }
   const { instrument, checkpoint } = currentLearner();
-  const options = data.instruments.map(item =>
-    `<option value="${esc(item.id)}"${item.id === data.active_instrument ? ' selected' : ''}>${esc(item.label)}</option>`).join('');
-  const levels = coachLevels().map(level =>
-    `<option value="${level.n}"${checkpoint && level.n === checkpoint.level ? ' selected' : ''}>${level.n} · ${esc(level.name)}</option>`).join('');
+  const level = coachLevels().find(item => checkpoint && item.n === checkpoint.level) || null;
   const edition = instrument && INSTRUMENTS.find(item => item.key === instrument.edition);
+
+  // Nothing here is typed and nothing is a dropdown: a tap on a horn, a level and
+  // a step is the whole form. The step chips come from the curriculum, so every
+  // choice is something the lesson can actually teach.
+  const levelChips = coachLevels().map(item =>
+    `<button class="lchip${checkpoint && item.n === checkpoint.level ? ' on' : ''}" data-level="${item.n}"
+       aria-pressed="${checkpoint && item.n === checkpoint.level ? 'true' : 'false'}">
+       <b>${item.n}</b> ${esc(item.name)}</button>`).join('');
+
+  const skills = (level && level.skills) || [];
+  const saved = String((checkpoint && checkpoint.next_step) || '');
+  const known = skills.some(skill => skill.name === saved);
+  const stepChips = (saved && !known ? [`<button class="lchip on" data-step="${esc(saved)}" aria-pressed="true">${esc(saved)}</button>`] : [])
+    .concat(skills.map(skill =>
+      `<button class="lchip${skill.name === saved ? ' on' : ''}" data-step="${esc(skill.name)}"
+         aria-pressed="${skill.name === saved ? 'true' : 'false'}">${esc(skill.name)}</button>`)).join('');
+
   const startHere = instrument
     ? `<div class="learner-start">
         <b>Start here</b>
-        <span>1 \u00b7 pick your horn</span>
-        <span>2 \u00b7 Start lesson</span>
-        <span>3 \u00b7 just talk \u2014 tap "Start listening"</span>
+        <span>1 \u00b7 tap your horn above</span>
+        <span>2 \u00b7 pick a level</span>
+        <span>3 \u00b7 tap Start listening and play</span>
       </div>`
-    : `<p class="learner-prompt"><b>Pick the horn you play</b> \u2014 every tune then opens in your written key.</p>`;
+    : `<p class="learner-prompt"><b>Tap the horn you play above</b> \u2014 every tune then opens in your written key, and the coach hears what you play in it.</p>`;
+
   return `<section class="learner">
     <h3>Your lessons</h3>
     ${startHere}
-    <label>Instrument
-      <select id="learner-instrument" ${learnerBusy ? 'disabled' : ''}>
-        <option value="" disabled ${instrument ? '' : 'selected'}>Choose an instrument</option>${options}
-      </select>
-    </label>
     ${instrument ? `
-      <form id="learner-checkpoint">
-        <label>${checkpoint ? 'Level' : 'Starting level (optional)'}<select name="level" required><option value="" ${checkpoint ? '' : 'selected'}>Choose a level</option>${levels}</select></label>
-        <label>Next practice step<input name="next_step" required maxlength="500" value="${esc(checkpoint && checkpoint.next_step)}"></label>
-        <div class="ctas">
-          <button class="cta amber" type="button" id="learner-lesson" ${learnerBusy ? 'disabled' : ''}>${checkpoint ? 'Resume lesson' : 'Start lesson'}</button>
-        </div>
-        <p class="learner-saved" id="learner-saved">Saved automatically \u2014 change the level or the step and it keeps up.</p>
-        ${edition && !edition.available ? `<p>${esc(edition.label)} charts are unavailable in your library.</p>` : ''}
-      </form>` : ''}
+      <div class="lgroup">
+        <div class="lglabel">Level</div>
+        <div class="lchips" id="learner-levels">${levelChips}</div>
+      </div>
+      <div class="lgroup">
+        <div class="lglabel">Next practice step${level ? ' \u00b7 ' + esc(level.name) : ''}</div>
+        <div class="lchips" id="learner-steps">${stepChips || '<span class="lcap">Pick a level and the steps appear.</span>'}</div>
+      </div>
+      <div class="ctas">
+        <button class="cta amber" type="button" id="learner-lesson" ${learnerBusy ? 'disabled' : ''}>${checkpoint ? 'Resume lesson' : 'Start lesson'}</button>
+      </div>
+      <p class="learner-saved" id="learner-saved">Saved automatically \u2014 tap a level or a step and it keeps up.</p>
+      ${edition && !edition.available ? `<p>${esc(edition.label)} charts are unavailable in your library.</p>` : ''}` : ''}
     <p role="status" id="learner-status">${esc(learnerStatus)}</p>
   </section>`;
 }
@@ -2003,8 +2082,7 @@ function wireLearnerHub(el){
   const update = async (fields, message, changeEdition = false) => {
     if (learnerBusy) return;
     learnerBusy = true;
-    const controls = el.querySelectorAll('.learner button, .learner select, .learner input');
-    controls.forEach(control => { control.disabled = true; });
+    el.querySelectorAll('.learner button').forEach(button => { button.disabled = true; });
     try {
       await saveLearner(fields);
       if (fields && fields.instrument){
@@ -2018,50 +2096,39 @@ function wireLearnerHub(el){
       if (COACH.view === 'hub') renderCoach();
     } catch (error) {
       learnerBusy = false;
-      controls.forEach(control => { control.disabled = false; });
-      const instrumentField = el.querySelector('#learner-instrument');
-      if (instrumentField) instrumentField.value = COACH.learner.active_instrument || '';
+      el.querySelectorAll('.learner button').forEach(button => { button.disabled = false; });
       showLearnerStatus(error.message || 'Could not save learner progress.');
     }
   };
-  const picker = el.querySelector('#learner-instrument');
-  picker?.addEventListener('change', () => update({ instrument: picker.value }, '', true));
-  const form = el.querySelector('#learner-checkpoint');
-  // The checkpoint saves itself. A player should never have to press a button to
-  // be remembered, and a lesson must always have a place to resume from, so the
-  // level and the step both write through the moment they change.
-  const levelSelect = form && form.elements.level;
-  const stepInput = form && form.elements.next_step;
-  const chosenLevel = () => coachLevels().find(level => level.n === (Number(levelSelect && levelSelect.value) || 0)) || null;
+
+  // The checkpoint saves itself on the tap that changes it. A player should never
+  // have to press a button to be remembered, and a lesson must always have a
+  // place to resume from.
   const firstStep = level => 'Level ' + level.n + ' \u00b7 ' + level.name + ' \u2014 the first step';
-  const saveNow = async message => {
-    const level = chosenLevel();
-    if (!level) return false;
-    const typed = stepInput && stepInput.value.trim();
-    const step = typed || firstStep(level);
-    if (stepInput && !typed) stepInput.value = step;
-    await update({ instrument: picker.value, level: level.n, next_step: step }, message || 'Saved.');
-    return true;
-  };
-  levelSelect?.addEventListener('change', () => {
-    const level = chosenLevel();
-    if (level && stepInput) stepInput.value = firstStep(level);
-    saveNow(level ? 'Saved: level ' + level.n + '.' : '');
+  const chosenLevel = n => coachLevels().find(level => level.n === Number(n)) || null;
+
+  el.querySelectorAll('#learner-levels .lchip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      const level = chosenLevel(chip.dataset.level);
+      if (!level) return;
+      update({ level: level.n, next_step: firstStep(level) }, 'Saved: level ' + level.n + '.');
+    });
   });
-  stepInput?.addEventListener('change', () => saveNow('Saved.'));
-  form?.addEventListener('submit', event => {
-    event.preventDefault();
-    saveNow('Saved.');
+
+  el.querySelectorAll('#learner-steps .lchip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      if (!chip.dataset.step) return;
+      update({ next_step: chip.dataset.step }, 'Saved: ' + chip.dataset.step + '.');
+    });
   });
+
   el.querySelector('#learner-lesson')?.addEventListener('click', async event => {
     const button = event.currentTarget;
     button.disabled = true;
     try {
-      showLearnerStatus('Saving your place\u2026');
-      await saveNow('Saved.');
+      showLearnerStatus('Opening the coach\u2026');
       const learner = currentLearner();
       await useLearnerEdition(learner.instrument);
-      showLearnerStatus('Opening the coach\u2026');
       await window.CoachVoice.requestLesson(learner, learner.checkpoint && learner.checkpoint.level);
     } catch (error) {
       showLearnerStatus((error.message || 'The coach is unavailable.') + ' Your learning path and practice shelf are available below.');
@@ -3739,11 +3806,14 @@ window.Coach = {
   const dock = document.createElement('div');
   dock.className = 'vdock gone';
   dock.innerHTML =
-    '<button class="vtalk" id="vtalk" aria-label="Start listening" aria-pressed="false">' +
-      '<span class="vdot"></span><span class="vlabel">Start listening</span>' +
-    '</button>' +
-    '<button class="vbrief" id="vrec" aria-label="Record this take" aria-pressed="false">\u25cf Record</button>' +
-    '<button class="vbrief" id="vbrief" aria-label="Read me this page">Read me this page</button>' +
+    '<div class="vplay" id="vplay" aria-hidden="true"></div>' +
+    '<div class="vrow">' +
+      '<button class="vtalk" id="vtalk" aria-label="Start listening" aria-pressed="false">' +
+        '<span class="vdot"></span><span class="vlabel">Start listening</span>' +
+      '</button>' +
+      '<button class="vbrief" id="vrec" aria-label="Record this take" aria-pressed="false">\u25cf Record</button>' +
+      '<button class="vbrief" id="vbrief" aria-label="Read me this page">Read me this page</button>' +
+    '</div>' +
     '<div class="vheard" id="vheard" role="status"></div>' +
     '<div class="vnote" id="vnote" role="status"></div>';
   document.body.appendChild(dock);
@@ -3771,27 +3841,20 @@ window.Coach = {
   // word. It is opened on pointerdown now and kept for a short grace period, so
   // the next turn reuses the same stream; the tracks stop when the grace runs
   // out, so the microphone is not held open for ever.
-  const MIC_MS = 20000;
-  let micStream = null, micWait = null, micFade = 0;
-  function warmMic(){
-    if (micStream && micStream.getAudioTracks().some(t => t.readyState === 'live')) return Promise.resolve(micStream);
-    if (micWait) return micWait;
-    clearTimeout(micFade);
-    micWait = (navigator.mediaDevices?.getUserMedia
-      ? navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-        })
-      : Promise.reject(new Error('Microphone access is unavailable in this window.')))
-      .then(s => { micStream = s; micWait = null; return s; },
-            e => { micWait = null; throw e; });
-    return micWait;
+  // The device belongs to window.Mic: one capture, shared with the tuner, the
+  // drill and the ear. The voice coach only says when it needs it.
+  let micHeld = false;
+  async function warmMic(){
+    if (!navigator.mediaDevices?.getUserMedia)
+      throw new Error('Microphone access is unavailable in this window.');
+    const stream = await window.Mic.hold('voice');
+    micHeld = true;
+    return stream;
   }
-  function dropMic(after){
-    clearTimeout(micFade);
-    micFade = setTimeout(() => {
-      const s = micStream; micStream = null;
-      if (s) s.getTracks().forEach(t => t.stop());
-    }, after == null ? 20 : after);
+  function dropMic(){
+    if (!micHeld) return;
+    micHeld = false;
+    window.Mic.release('voice');       // Mic keeps it warm for its own grace period
   }
 
   function say(message){
@@ -3971,6 +4034,7 @@ window.Coach = {
     sayAccum = '';
     send(active, { type: 'response.create' });
     speaking = true;
+    applyGate();
   }
 
   // Barge-in. Talking to the coach while the coach is talking has to work, so a
@@ -3989,6 +4053,7 @@ window.Coach = {
     } catch (error) {}
     speaking = false;
     sayAccum = '';
+    applyGate();
     resetLabel();
   }
 
@@ -4113,7 +4178,9 @@ window.Coach = {
       }
       lesson = false;
       speaking = false;
+      applyGate();
       resetLabel();
+      if (phraseQueue){ const held = phraseQueue; phraseQueue = null; sendPhrase(held); }
     }
   }
 
@@ -4171,10 +4238,6 @@ window.Coach = {
   async function press(){
     if (!ready || hold || pending || openingText) return;
     interrupt();                                 // you may talk over the coach
-    if (window.Drill?.isCapturing()){
-      say('The drill is recording. Talk to the coach during a break.');
-      return;
-    }
     const activeHold = {};
     hold = activeHold;
     talk.classList.add('on');
@@ -4196,6 +4259,7 @@ window.Coach = {
       activeHold.active = active;
       await active.sender.replaceTrack(activeHold.track);
       if (hold !== activeHold) return;
+      applyGate();          // attached mid-phrase must not send the horn
       activeHold.capturing = true;
       label.textContent = locked ? 'Listening - tap to stop' : 'Listening…';
       talk.setAttribute('aria-label', label.textContent);
@@ -4234,7 +4298,6 @@ window.Coach = {
 
   async function requestText(text, isLesson){
     if (!ready) throw new Error('The voice coach is unavailable.');
-    if (window.Drill?.isCapturing()) throw new Error('The drill is recording. Talk to the coach during a break.');
     if (hold) throw new Error('Wait for the current turn to finish.');
     // A pending turn from an earlier tap must not block a lesson from starting.
     if (pending && Date.now() - pendingAt > 8000) clearPending();
@@ -4243,7 +4306,6 @@ window.Coach = {
     openingText = true;
     try {
       const active = await openSession();
-      if (window.Drill?.isCapturing()) throw new Error('The drill is recording. Talk to the coach during a break.');
       if (hold || pending) throw new Error('Wait for the current turn to finish.');
       send(active, {
         type: 'conversation.item.create',
@@ -4293,6 +4355,8 @@ window.Coach = {
   async function toggleListening(){
     if (locked || hold){
       locked = false;
+      window.Ear?.stop();
+      keepPlaying(false);
       release();
       return;
     }
@@ -4306,6 +4370,12 @@ window.Coach = {
     if (openingText) openingText = false;
     if (pending) clearPending();
     locked = true;
+    if (playTimer) keepPlaying(false);   // last phrase off the row before a new one
+    // The ear is the whole point of listening: it hears the phrase and hands
+    // the coach what was played, in the key on the page.
+    const instrument = currentLearner()?.instrument;
+    window.Ear?.setInstrument(instrument?.sounding_offset, 'flat');
+    window.Ear?.start();
     press();
   }
   // open the microphone the instant the finger lands, not when the tap resolves:
@@ -4330,16 +4400,105 @@ window.Coach = {
   // switch, so glancing at another app or a chart mid-phrase must not cut them off.
   brief.addEventListener('click', requestBrief);
 
-  function setPracticeCapture(capturing){
-    if (session) session.audio.muted = capturing;
-    if (!capturing || !hold) return;
-    locked = false;
-    stopCapture(hold);
-    if (hold.active === session) {
-      try { send(session, { type: 'input_audio_buffer.clear' }); } catch (error) {}
+  // ---- half duplex, so nothing is heard twice ---------------------------
+  // The coach must never hear the horn as speech, and never hear itself. One
+  // switch: the outgoing track carries audio only while the player is neither
+  // playing nor being answered.
+  let earPlaying = false, gateMuted = false;
+
+  function setTalkGate(open){
+    const track = session?.sender?.track;
+    if (!track) return;
+    track.enabled = !!open;
+  }
+  function applyGate(){
+    setTalkGate(!earPlaying && !speaking && !gateMuted);
+  }
+  // What you are playing, as you play it, in the key on the page.
+  const playEl = dock.querySelector('#vplay');
+  let playTimer = 0;
+  function drawPlay(){
+    const heard = window.Ear?.heard || [];
+    const html = heard.slice(-8).map(name => '<span class="vn">' + esc(name) + '</span>').join('');
+    if (playEl.innerHTML !== html) playEl.innerHTML = html;
+  }
+  function keepPlaying(on){
+    clearInterval(playTimer);
+    playTimer = on ? setInterval(drawPlay, 140) : 0;
+    drawPlay();
+  }
+
+  window.addEventListener('ear:gate', event => {
+    earPlaying = !!event.detail?.playing;
+    applyGate();
+    if (earPlaying) keepPlaying(true);
+    else setTimeout(() => { clearInterval(playTimer); playTimer = 0; drawPlay(); }, 60);
+  });
+  window.addEventListener('ear:phrase', () => { if (!earPlaying) drawPlay(); });
+
+  // ---- what was just played ---------------------------------------------
+  // The ear closes a phrase and says so. It is worth a turn only when there is
+  // something to answer: a couple of notes, and not so often that the coach
+  // becomes a metronome of comments.
+  const PHRASE_MISS_MS = 2500;      // a phrase with a target missed
+  const PHRASE_CLEAN_MS = 15000;    // a phrase with nothing wrong
+  let phraseAt = 0, phraseQueue = null;
+
+  function phraseLine(phrase){
+    const horn = currentLearner()?.instrument?.label || 'the player';
+    const notes = phrase.notes.slice(0, 16)
+      .map(note => note.name + ':' + (note.ms / 1000).toFixed(2)).join(' ');
+    const head = 'HEARD ' + (phrase.ms / 1000).toFixed(1) + 's ' + horn + ' written: ' + notes +
+      (phrase.notes.length > 16 ? ' +' + (phrase.notes.length - 16) + ' more' : '');
+    const wanted = Array.isArray(phrase.context?.targets)
+      ? [...new Set(phrase.context.targets.map(name => String(name).toUpperCase()))] : [];
+    if (!wanted.length) return head;
+    const heard = new Set(phrase.names.map(name => String(name).toUpperCase().replace(/-?\d+$/, '')));
+    const hit = wanted.filter(name => heard.has(name.replace(/-?\d+$/, '')));
+    const off = wanted.filter(name => !heard.has(name.replace(/-?\d+$/, '')));
+    return head + '\nTARGETS ' + hit.length + '/' + wanted.length + ' target pitches in this phrase' +
+      (phrase.context?.tune ? ' (' + phrase.context.tune + ')' : '') +
+      (off.length ? '; not heard here: ' + off.join(' ') : '');
+  }
+
+  function phraseWorth(phrase){
+    if (!phrase || phrase.notes.length < 2 || phrase.ms < 250) return false;
+    const wanted = phrase.context?.targets || [];
+    const heard = new Set(phrase.names.map(name => String(name).toUpperCase().replace(/-?\d+$/, '')));
+    return wanted.some(name => !heard.has(String(name).toUpperCase().replace(/-?\d+$/, '')));
+  }
+
+  async function sendPhrase(phrase){
+    if (!ready || !session) return false;
+    // Never cut a reply off, and never talk over the player: hold the newest
+    // phrase until the turn that is running has finished.
+    if (speaking || pending || hold){ phraseQueue = phrase; return false; }
+    try {
+      await requestText(phraseLine(phrase), false);
+      phraseAt = performance.now();
+      return true;
+    } catch (error){
+      return false;
     }
-    hold = null;
-    resetLabel();
+  }
+
+  window.addEventListener('ear:phrase', event => {
+    const phrase = event.detail;
+    if (!phrase || !locked || !session) return;
+    if (phrase.notes.length < 2 || phrase.ms < 250) return;
+    const now = performance.now();
+    const soon = phraseWorth(phrase);
+    if (soon && now - phraseAt < PHRASE_MISS_MS){ phraseQueue = phrase; return; }
+    if (!soon && now - phraseAt < PHRASE_CLEAN_MS) return;
+    sendPhrase(phrase);
+  });
+
+  // Practising used to stop listening outright. Now it only mutes the coach's
+  // own output so the drill's recorder does not pick it up: the session stays,
+  // and the gate keeps the horn off the wire while the player is playing.
+  function setPracticeCapture(capturing){
+    if (session) session.audio.muted = !!capturing;
+    applyGate();
   }
 
   window.CoachVoice = { requestBrief, requestLesson, setPracticeCapture };
@@ -7070,8 +7229,7 @@ const FirstRun = (() => {
   async function startRec(){
     if (busy) return;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: {
-        echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      stream = await window.Mic.hold('solo');      // the one capture the app shares
     } catch (e){
       status('The microphone could not be opened: ' + esc(e && e.message));
       return;
@@ -7092,8 +7250,11 @@ const FirstRun = (() => {
   }
 
   function stopStream(){
-    if (stream){ try { stream.getTracks().forEach(t => t.stop()); } catch (e) {} }
+    // The stream belongs to window.Mic: releasing the hold is what ends this
+    // recorder, and it leaves the ear and the coach alone if they are using it.
     stream = null;
+    window.Mic.release('solo');
+    window.Mic.release('take');
   }
 
   function stopRec(){
@@ -7288,8 +7449,7 @@ const FirstRun = (() => {
     if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia))
       return { ok: false, error: 'This browser has no microphone support.' };
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: {
-        echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      stream = await window.Mic.hold('take');
     } catch (e){
       return { ok: false, error: 'The microphone could not be opened: ' + ((e && e.message) || e) };
     }
@@ -7821,7 +7981,7 @@ const FirstRun = (() => {
     const b = document.querySelector('#li-rec');
     if (recorder){ recorder.stop(); return; }
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      stream = await window.Mic.hold('listen');
     } catch (e){ status('The microphone could not be opened: ' + esc(e && e.message)); return; }
     chunks = [];
     recorder = new MediaRecorder(stream);
@@ -7829,7 +7989,8 @@ const FirstRun = (() => {
     recorder.onstop = async () => {
       recorder = null;
       if (b){ b.classList.remove('on'); b.innerHTML = '\u25cf Record'; }
-      if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+      stream = null;
+      window.Mic.release('listen');
       if (!chunks.length) return;
       await hear(new Blob(chunks, { type: chunks[0].type || 'audio/webm' }));
     };
@@ -8590,10 +8751,9 @@ const FirstRun = (() => {
     });
 
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: {
-        echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-      if (signal.aborted) return null;
-      signal.addEventListener('abort', () => stream.getTracks().forEach(track => track.stop()), { once: true });
+      stream = await window.Mic.hold('drill');   // the one capture the whole app shares
+      if (signal.aborted){ window.Mic.release('drill'); return null; }
+      signal.addEventListener('abort', () => window.Mic.release('drill'), { once: true });
       const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
       rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
       rec.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
@@ -8629,6 +8789,12 @@ const FirstRun = (() => {
         S.livePractice = feedback.snapshot();
         live.textContent = 'Listening for a clear note…';
       }
+      // The ear hears the same phrases the drill is grading, so the coach can
+      // answer "that bar" with the notes that were actually played in it.
+      window.Ear?.setContext({
+        tune: d.tune || d.title || null,
+        targets: (d.targets || []).map(target => String(target.note || '')).filter(Boolean),
+      });
       const total = d.bars * d.beats;
       for (let b = 0; b < total && !signal.aborted; b++){
         if (b % d.beats === 0) show({ status: 'Recording · bar ' + (b / d.beats + 1) + ' of ' + d.bars });
@@ -8637,7 +8803,8 @@ const FirstRun = (() => {
     } finally {
       if (rec && rec.state !== 'inactive') rec.stop();
       monitor?.stop();
-      stream?.getTracks().forEach(track => track.stop());
+      window.Mic.release('drill');
+      window.Ear?.setContext(null);
       if (useClick) Metro.setOn(false);
       live.textContent = '';
       if (S.capture === controller) {
@@ -9483,7 +9650,7 @@ const NAMES_FLAT  = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
 const CLARITY = 0.9;      // below this the detector is guessing, so nothing is shown
 const HOLD_MS = 450;      // keep the last sure reading this long, to stop flicker
 
-let monitor = null, standaloneStream = null, tunerGeneration = 0;
+let monitor = null, standaloneStream = null, tunerGeneration = 0;   // the stream itself is window.Mic's
 let a4 = 440, onPitch = null, onState = null, held = null, heldAt = 0;
 let spelling = 'flat';
 
@@ -9498,6 +9665,214 @@ function noteOf(hz, reference = a4){
     hz,
   };
 }
+
+/* ---------- one microphone ----------
+   getUserMedia is opened here and only here. Voice, tuner, drill and ear take
+   turns holding the same stream, so the device is not reopened between a take
+   and a question. The constraints are the music set: a noise suppressor hears a
+   saxophone as noise and an echo canceller hears a held note as the room.
+*/
+const MIC_MS = 20000;                  // keep the device warm this long after the last release
+let micStream = null, micOpening = null, micTimer = 0;
+const micHolds = new Set();
+
+async function openMic(){
+  if (micStream && micStream.getAudioTracks().some(track => track.readyState === 'live')) return micStream;
+  if (!micOpening){
+    micOpening = navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    }).then(stream => { micStream = stream; return stream; })
+      .finally(() => { micOpening = null; });
+  }
+  return micOpening;
+}
+
+window.Mic = {
+  // Holding is by name, not by count: a consumer that asks twice still releases once.
+  async hold(reason){
+    clearTimeout(micTimer);
+    micHolds.add(reason);
+    try { return await openMic(); }
+    catch (error){ micHolds.delete(reason); throw error; }
+  },
+  release(reason){
+    micHolds.delete(reason);
+    if (micHolds.size || !micStream) return;
+    clearTimeout(micTimer);
+    micTimer = setTimeout(() => {
+      if (micHolds.size || !micStream) return;
+      micStream.getTracks().forEach(track => track.stop());
+      micStream = null;
+    }, MIC_MS);
+  },
+  get stream(){ return micStream; },
+  get using(){ return [...micHolds]; },
+};
+
+/* ---------- the ear ----------
+   It hears playing, not talking. One detector on the shared stream groups frames
+   into notes and closes a phrase after GAP_MS of silence, then says so on
+   'ear:phrase'. Everything is in the player's WRITTEN key, because the coach and
+   the page have to agree.
+*/
+const EAR_START = 0.90;                // a note begins here
+const EAR_STOP = 0.82;                 // and ends below here
+const EAR_GATE = 0.78;                 // a tonal sound at all: keep it off the live session
+const EAR_GAP_MS = 450;                // silence that closes a phrase
+const EAR_MIN_MS = 55;                 // shorter than this is a click, not a note
+const EAR_SETTLE = 3;                  // frames that have to agree before a note starts
+const EAR_PHRASE_MAX = 64;             // notes in one phrase before it is sent early
+
+let earCtx = null, earAnalyser = null, earDetector = null, earBuf = null;
+let earRaf = 0, earSource = null;
+let earCur = null, earPending = null, earNotes = [], earPhaseStart = 0, earLastSound = 0;
+let earGateOn = false, earGateOffAt = 0;
+let earA4 = 440, earSpell = 'flat', earOffset = 0, earContext = null;
+
+function earName(midi){
+  const names = earSpell === 'sharp' ? NAMES_SHARP : NAMES_FLAT;
+  return names[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
+}
+
+function earClose(when){
+  if (!earCur) return;
+  if (when - earCur.start >= EAR_MIN_MS){
+    earNotes.push({ midi: earCur.midi, ms: Math.round(when - earCur.start), start: earCur.start });
+  }
+  earCur = null;
+}
+
+function earSpeak(now){
+  const notes = earNotes.slice();
+  earNotes = [];
+  // Sounding time, not wall clock: the phrase ends 450 ms after the last note,
+  // and telling the coach a 0.45 s phrase lasted 0.9 s would make it judge a
+  // tempo that was never played.
+  const span = notes.length
+    ? (notes[notes.length - 1].start + notes[notes.length - 1].ms) - notes[0].start
+    : 0;
+  const detail = {
+    ms: Math.round(span),
+    names: notes.map(note => earName(note.midi - earOffset)),
+    notes: notes.map(note => ({
+      midi: note.midi,
+      written: note.midi - earOffset,
+      name: earName(note.midi - earOffset),
+      ms: note.ms,
+    })),
+    at: now,
+    context: earContext,
+  };
+  window.dispatchEvent(new CustomEvent('ear:phrase', { detail }));
+}
+
+function earFrame(){
+  earRaf = requestAnimationFrame(earFrame);
+  earAnalyser.getFloatTimeDomainData(earBuf);
+  const [hz, clarity] = earDetector.findPitch(earBuf, earCtx.sampleRate);
+  const now = performance.now();
+  const sounding = hz > 0 && clarity >= EAR_STOP;
+  const tonal = hz > 0 && clarity >= EAR_GATE;
+
+  // The gate opens on the first tonal frame, so the attack of a note never
+  // reaches the coach, and closes a beat after the sound stops.
+  if (tonal){ earGateOn = true; earGateOffAt = now + 300; }
+  else if (earGateOn && now > earGateOffAt){
+    earGateOn = false;
+    window.dispatchEvent(new CustomEvent('ear:gate', { detail: { playing: false } }));
+  }
+  if (tonal && earGateOn && window.__earGateReported !== true){
+    window.__earGateReported = true;
+    window.dispatchEvent(new CustomEvent('ear:gate', { detail: { playing: true } }));
+  }
+  if (!tonal) window.__earGateReported = false;
+
+  if (sounding){
+    earLastSound = now;
+    const midi = Math.round(69 + 12 * Math.log2(hz / earA4));
+    if (earCur && earCur.midi === midi){
+      earCur.last = now;
+      earPending = null;
+    } else if (earPending && earPending.midi === midi){
+      earPending.frames++;
+      if (earPending.frames >= EAR_SETTLE){
+        earClose(earPending.since);
+        earCur = { midi, start: earPending.since, last: now };
+        earPending = null;
+        if (!earNotes.length) earPhaseStart = earCur.start;
+      }
+    } else {
+      earPending = { midi, since: now, frames: 1 };
+    }
+  } else {
+    earPending = null;
+    if (earCur && now - earCur.last > 70) earClose(earCur.last);
+  }
+
+  if (earNotes.length && !earCur && now - earLastSound >= EAR_GAP_MS) earSpeak(now);
+  else if (earNotes.length >= EAR_PHRASE_MAX) earSpeak(now);
+}
+
+window.Ear = {
+  get running(){ return !!earRaf; },
+  get playing(){ return !!earCur || !!earPending; },
+  get gate(){ return earGateOn; },
+  get heard(){
+    const names = earNotes.map(note => earName(note.midi - earOffset));
+    if (earCur) names.push(earName(earCur.midi - earOffset));
+    return names;
+  },
+  get context(){ return earContext; },
+  setContext(context){ earContext = context || null; },
+  setInstrument(offset, spelling){
+    earOffset = Number.isInteger(offset) ? offset : 0;
+    if (spelling === 'sharp' || spelling === 'flat') earSpell = spelling;
+  },
+
+  async start(){
+    if (earRaf) return true;
+    let input;
+    try { input = await window.Mic.hold('ear'); }
+    catch (error){ return false; }
+    try {
+      earCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (earCtx.state === 'suspended') await earCtx.resume();
+      earSource = earCtx.createMediaStreamSource(input);
+      earAnalyser = earCtx.createAnalyser();
+      earAnalyser.fftSize = 2048;
+      earDetector = PitchDetector.forFloat32Array(earAnalyser.fftSize);
+      earBuf = new Float32Array(earAnalyser.fftSize);
+      earSource.connect(earAnalyser);
+      earCur = earPending = null;
+      earNotes = [];
+      earRaf = requestAnimationFrame(earFrame);
+      return true;
+    } catch (error){
+      window.Mic.release('ear');
+      earCtx?.close().catch(() => {});
+      earCtx = null;
+      return false;
+    }
+  },
+
+  stop(){
+    cancelAnimationFrame(earRaf);
+    earRaf = 0;
+    earSource?.disconnect();
+    earSource = null;
+    earCtx?.close().catch(() => {});
+    earCtx = null;
+    earAnalyser = earDetector = earBuf = null;
+    earCur = earPending = null;
+    earNotes = [];
+    if (earGateOn){
+      earGateOn = false;
+      window.__earGateReported = false;
+      window.dispatchEvent(new CustomEvent('ear:gate', { detail: { playing: false } }));
+    }
+    window.Mic.release('ear');
+  },
+};
 
 // Analysis and capture can share a stream. The caller owns its source tracks.
 // Every callback gets a fresh detector reading, even during display hold.
@@ -9550,11 +9925,9 @@ window.Tuner = {
     }
     let input;
     try {
-      input = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
+      input = await window.Mic.hold('tuner');
       if (generation !== tunerGeneration) {
-        input.getTracks().forEach(track => track.stop());
+        window.Mic.release('tuner');
         return false;
       }
       standaloneStream = input;
@@ -9573,7 +9946,7 @@ window.Tuner = {
       if (onState) onState('Listening — play a long note.');
       return true;
     } catch (error) {
-      input?.getTracks().forEach(track => track.stop());
+      window.Mic.release('tuner');
       if (generation === tunerGeneration) {
         standaloneStream = null;
         if (onState) onState('The microphone was refused. Allow it for this site, then try again.');
@@ -9586,8 +9959,8 @@ window.Tuner = {
     tunerGeneration++;
     monitor?.stop();
     monitor = null;
-    standaloneStream?.getTracks().forEach(track => track.stop());
     standaloneStream = null;
+    window.Mic.release('tuner');
     held = null;
     if (onPitch) onPitch(null);
     if (onState) onState('The microphone is off.');
