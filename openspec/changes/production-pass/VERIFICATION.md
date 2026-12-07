@@ -104,3 +104,18 @@ Eight new guards. Suite **ALL PASS**, 65 coach tools, packaged 0.10.29.
 
 Still NOT done, unchanged: notarisation (no Developer ID on this machine),
 take-dir pruning, fresh-clone reproducibility.
+
+## The third pass (v0.10.30)
+
+`_prune_takes(folder, keep=TAKE_KEEP)` now runs after every saved take. It stats the
+folder once, orders the take **stems** (a take is a `.json` + `.wav` pair) newest
+first, and unlinks both files of every stem past `keep = 400`. Only names matching
+the 16-hex take id are ever touched, so nothing else in the folder can be lost.
+
+Measured: a temp folder with three takes plus one unrelated file, `keep=2` →
+`removed 1`, the two newest pairs intact, the oldest pair gone with both suffixes,
+`notes.txt` untouched. `solo_takes/` had reached 6 388 files / 1.8 GB with nothing
+pruning it; it is now bounded without asking the player.
+
+Not done: pruning is per-save, so an existing over-sized folder shrinks only as new
+takes arrive; no one-off sweep was run over the player's own takes.

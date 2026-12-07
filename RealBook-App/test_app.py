@@ -2726,6 +2726,26 @@ check("prod: a short window is not forced to overlap",
 check("prod: the practice pane takes the floor it was measured against",
       "$('#sh-practice')" in _html and "pp.style.bottom = Math.round(window.innerHeight - floor)" in _html)
 
+# ------------------------------------------------ takes are pruned (0.10.30)
+import tempfile as _tf
+with _tf.TemporaryDirectory(prefix="rb-prune-") as _d:
+    _root = _Path(_d)
+    _ids = ["aaaa000000000001", "aaaa000000000002", "aaaa000000000003"]
+    for _n, _i in enumerate(_ids):
+        for _ext in (".json", ".wav"):
+            _f = _root / (_i + _ext)
+            _f.write_bytes(b"x")
+            _os.utime(_f, (_n + 1000, _n + 1000))
+    (_root / "notes.txt").write_text("not a take")
+    _gone = server._prune_takes(_root, keep=2)
+    _left = sorted(p.name for p in _root.iterdir())
+    check("prod: takes are pruned to the newest few, record and audio together",
+          _gone == 1
+          and _ids[0] + ".json" not in _left and _ids[0] + ".wav" not in _left
+          and _ids[1] + ".json" in _left and _ids[2] + ".wav" in _left
+          and "notes.txt" in _left,
+          f"removed {_gone}, left {_left}")
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")
