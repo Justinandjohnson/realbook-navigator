@@ -76,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.11.1"
+APP_VERSION = "0.12.0"
 
 
 def _app_data():
@@ -5990,6 +5990,41 @@ app.include_router(_remote.make_router(lambda: _tool_catalog.names("claude")))
 app.include_router(_drills.make_router(_data_root("REALBOOK_DRILLS", _SIDE / "drills")))
 
 
+@app.get("/manifest.webmanifest")
+def web_manifest():
+    """The manifest at the root, not under /static.
+
+    A StaticFiles mount shadows routes and guesses the media type from the
+    suffix, so the one file that decides whether a device can install the app
+    gets its own route and the type browsers actually look for.
+    """
+    p = STATIC / "manifest.webmanifest"
+    if not p.exists():
+        raise HTTPException(404, "no manifest")
+    return Response(p.read_text(encoding="utf-8"),
+                    media_type="application/manifest+json",
+                    headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/sw.js")
+def service_worker():
+    """The service worker, stamped with this build's version.
+
+    The cache name carries APP_VERSION, so a release populates a new cache and
+    deletes the old one instead of leaving yesterday's shell in front of today's
+    server. Service-Worker-Allowed is what lets a worker served from / control
+    the whole origin.
+    """
+    p = STATIC / "sw.js"
+    if not p.exists():
+        raise HTTPException(404, "no service worker")
+    body = p.read_text(encoding="utf-8").replace("__V__", APP_VERSION)
+    return Response(body,
+                    media_type="application/javascript",
+                    headers={"Service-Worker-Allowed": "/",
+                             "Cache-Control": "no-cache"})
+
+
 @app.get("/", response_class=HTMLResponse)
 def root():
     p = STATIC / "index.html"
@@ -6010,7 +6045,7 @@ if __name__ == "__main__":
 
     import time
 
-    def free_port(preferred=8765):
+    def free_port(preferred=8765, host="127.0.0.1"):
         want = int(os.environ.get("PORT", preferred))
         explicit = "PORT" in os.environ
         # When the port is pinned, wait for the previous instance to release it
@@ -6024,7 +6059,7 @@ if __name__ == "__main__":
             for p in ([want] if explicit else range(want, want + 40)):
                 with socket.socket() as s:
                     try:
-                        s.bind(("127.0.0.1", p))
+                        s.bind((host, p))
                         return p
                     except OSError:
                         continue
@@ -6035,13 +6070,21 @@ if __name__ == "__main__":
         for p in range(want + 1, want + 40):
             with socket.socket() as s:
                 try:
-                    s.bind(("127.0.0.1", p))
+                    s.bind((host, p))
                     return p
                 except OSError:
                     continue
         raise SystemExit("no free port found")
 
-    port = free_port()
+    # LOOPBACK BY DEFAULT: the shelf, the takes and the microphone belong to
+    # whoever is at this machine. Handing them to the network is a decision,
+    # so it takes an explicit REALBOOK_HOST. Off loopback a browser needs a
+    # secure context before it will register a service worker at all, so TLS
+    # is read from the two variables when both are set.
+    host = (os.environ.get("REALBOOK_HOST") or "127.0.0.1").strip() or "127.0.0.1"
+    tls_cert = (os.environ.get("REALBOOK_TLS_CERT") or "").strip()
+    tls_key = (os.environ.get("REALBOOK_TLS_KEY") or "").strip()
+    port = free_port(host=host)
 
     print("\n  RealBook Navigator")
     for inst, spec in INSTRUMENTS.items():
@@ -6070,7 +6113,8 @@ if __name__ == "__main__":
             pass
     print(f"  [boot {_t.strftime('%H:%M:%S')} pid={os.getpid()}]", flush=True)
     try:
-        uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+        _tls = {"ssl_certfile": tls_cert, "ssl_keyfile": tls_key} if (tls_cert and tls_key) else {}
+        uvicorn.run(app, host=host, port=port, log_level="warning", **_tls)
     except BaseException as _e:
         print(f"  [uvicorn RAISED {type(_e).__name__}: {_e}]", flush=True)
         raise
