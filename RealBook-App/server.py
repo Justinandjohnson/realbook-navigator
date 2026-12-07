@@ -76,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.13.1"
+APP_VERSION = "0.14.0"
 
 
 def _app_data():
@@ -590,12 +590,37 @@ def _masked(value):
     return value[:3] + "\u2026" + value[-4:]
 
 
+def _key_file_for_who():
+    """Which keys file the person asking owns: the instance's, or their own."""
+    who = _WHO.get("")
+    if not who or who == _owner_id():
+        return _keys_file()
+    return BASE / "people" / who / "keys.json"
+
+
+def _key_value(name):
+    """The key this player's work is spent on: theirs if they saved one."""
+    who = _WHO.get("")
+    if who and who != _owner_id():
+        try:
+            got = json.loads((BASE / "people" / who / "keys.json").read_text(encoding="utf-8"))
+            mine = str(got.get(name) or "").strip()
+            if mine:
+                return mine
+        except Exception:
+            pass
+    return (os.environ.get(name) or "").strip()
+
+
 def _keys_report():
     """Every key this app knows, described but never revealed."""
+    who_here = _WHO.get("")
     out = []
     for field, name, label in _KEY_FIELDS:
-        value = (os.environ.get(name) or "").strip()
+        value = _key_value(name)
         source, detail = KEY_SOURCES.get(name, ("", ""))
+        if who_here and who_here != _owner_id() and value:
+            source, detail = "saved by you", "only your own work uses it"
         out.append({"field": field, "name": name, "label": label,
                     "present": bool(value), "length": len(value),
                     "source": source if value else "",
@@ -612,7 +637,7 @@ def api_settings():
     is, where it came from and a hint. The settings screen renders this, and a
     person reading the JSON learns nothing they could spend.
     """
-    keys_file = _keys_file()
+    keys_file = _key_file_for_who()
     try:
         writable = keys_file.parent.is_dir() and os.access(keys_file.parent, os.W_OK)
     except OSError:
@@ -621,7 +646,8 @@ def api_settings():
             "data_root": str(BASE), "keys_file": str(keys_file),
             "keys_file_writable": bool(writable), "keys": _keys_report(),
             "note": ("A key already on this Mac is used automatically. A key you "
-                     "paste here is saved in this app and takes effect at once.")}
+                     "paste here is yours alone: it is saved for your own practice "
+                     "and takes effect at once.")}
 
 
 @app.post("/api/settings/keys")
@@ -646,7 +672,8 @@ async def api_settings_keys(request: Request):
         wanted[name] = value
     if not wanted:
         raise HTTPException(400, "no key was given - paste one and save again")
-    keys_file = _keys_file()
+    root_file = _keys_file()
+    keys_file = _key_file_for_who()
     existing = {}
     if keys_file.exists():
         try:
@@ -664,9 +691,12 @@ async def api_settings_keys(request: Request):
         os.replace(tmp, keys_file)
     except OSError as e:
         raise HTTPException(500, "the key could not be saved: %s" % e)
-    for name, value in wanted.items():
-        os.environ[name] = value
-        KEY_SOURCES[name] = ("saved in this app", str(keys_file))
+    if str(keys_file) == str(root_file):
+        # Only the owner's key becomes this process's environment. A visitor's
+        # paste stays in their own folder and never becomes anyone else's default.
+        for name, value in wanted.items():
+            os.environ[name] = value
+            KEY_SOURCES[name] = ("saved in this app", str(keys_file))
     return {"ok": True, "saved": [f for f, n, _l in _KEY_FIELDS if n in wanted],
             "keys_file": str(keys_file), "keys": _keys_report()}
 
@@ -3681,7 +3711,9 @@ def api_audition_judge(payload: dict):
     if isinstance(focus, list):
         meta["focus"] = [str(x)[:160] for x in focus][:8]
     try:
-        got = judge(wav.read_bytes(), meta, rec.get("notes") or [])
+        # The judge spends the key of the person asking, which may be their own.
+        got = judge(wav.read_bytes(), meta, rec.get("notes") or [],
+                    key=_key_value("OPENAI_API_KEY"))
     except AuditionError as e:
         raise HTTPException(503, str(e))
     rec["audition"] = got
@@ -5705,7 +5737,7 @@ def api_coach_tools():
 @app.get("/api/coach/status")
 def api_coach_status():
     """Whether the voice coach can start — a boolean only, never the key."""
-    key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    key = _key_value("OPENAI_API_KEY")
     return {
         "voice_ready": bool(key),
         "model": (os.environ.get("OPENAI_REALTIME_MODEL") or "gpt-realtime").strip() if key else None,
@@ -5742,7 +5774,9 @@ JEV_KEY = (os.environ.get("JEV_API_KEY") or "").strip()
 #     family and the router can only pick DeepSeek, or fail. Verified: excluding
 #     DeepSeek too returns HTTP 404 "excluded_models removes every model from
 #     the router pool" - it fails, it does not substitute another model.
-OPENROUTER_API_KEY = (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+def _openrouter_key():
+    """Resolved per request, so a visitor's own router key is the one spent."""
+    return _key_value("OPENROUTER_API_KEY")
 JEV_MODEL = (os.environ.get("JEV_MODEL") or "typesafe/jev-router").strip()
 JEV_BACKING = (os.environ.get("JEV_BACKING") or "deepseek/*").strip()
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -5850,7 +5884,7 @@ def _jev_via_openrouter(text, state):
            if "jev-router" in JEV_MODEL else {}),
     }).encode()
     req = urllib.request.Request(OPENROUTER_URL, data=payload, headers={
-        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Authorization": f"Bearer {_openrouter_key()}",
         "Content-Type": "application/json",
         "HTTP-Referer": "http://127.0.0.1:8766",
         "X-Title": "RealBook Navigator",
@@ -5928,7 +5962,7 @@ def _jev_decide(transcript, state):
             if JEV_STRICT:
                 raise GateUnavailable(f"direct Jev unreachable ({e})") from e
 
-    elif OPENROUTER_API_KEY:
+    elif _openrouter_key():
         # The normal path: Jev over OpenRouter, hard-pinned to DeepSeek.
         try:
             got = _jev_via_openrouter(text, state)
@@ -5962,7 +5996,7 @@ def api_coach_jev():
     """Which turn-detection engine is live. Never exposes any credential."""
     if JEV_URL and JEV_KEY:
         engine, via = "jev", "direct"
-    elif OPENROUTER_API_KEY:
+    elif _openrouter_key():
         engine, via = "jev", "openrouter"
     else:
         engine, via = "heuristic", None
@@ -5975,7 +6009,7 @@ def api_coach_jev():
         "excluded_families": len(_jev_excludes()),
         "strict": JEV_STRICT,
         "jev_configured": bool(JEV_URL and JEV_KEY),
-        "openrouter_configured": bool(OPENROUTER_API_KEY),
+        "openrouter_configured": bool(_openrouter_key()),
     }
 
 
@@ -6103,7 +6137,7 @@ def api_realtime_session():
     The long-lived OPENAI_API_KEY stays on this machine; the browser only ever
     receives the ephemeral token returned here.
     """
-    key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    key = _key_value("OPENAI_API_KEY")
     if not key:
         raise HTTPException(503, "OPENAI_API_KEY is not configured on the server")
     model = (os.environ.get("OPENAI_REALTIME_MODEL") or "gpt-realtime").strip()
