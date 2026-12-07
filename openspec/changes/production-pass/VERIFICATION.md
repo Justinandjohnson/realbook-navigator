@@ -119,3 +119,25 @@ pruning it; it is now bounded without asking the player.
 
 Not done: pruning is per-save, so an existing over-sized folder shrinks only as new
 takes arrive; no one-off sweep was run over the player's own takes.
+
+## Notarisation (v0.11.1) — closed
+
+The release now signs and notarises, and Gatekeeper is a hard gate that stops the
+release rather than a note in this file. Measured on the shipped 0.11.1:
+
+- `codesign -dv` — `Identifier=com.jjohnson.realbook`, `flags=0x10000(runtime)`,
+  `Authority=Developer ID Application: Justin Johnson (5B3C6B525H)`, timestamped.
+- `spctl -a -vvv -t exec "/Applications/RealBook Navigator.app"` — `accepted`,
+  `source=Notarized Developer ID`.
+- The disk image: `stapler validate` passes and `spctl -t open` says `accepted`,
+  `source=Notarized Developer ID`.
+- A copy carrying a real `com.apple.quarantine` attribute (Safari provenance) is
+  also `accepted`, which is the case that matters on someone else's Mac.
+
+Signing is inside-out (sidecar with `entitlements.sidecar.plist`, then the app with
+`entitlements.app.plist`), hardened runtime on both, and the DMG is rebuilt from the
+stapled app rather than reusing Tauri's, because a ticket stapled to the app cannot
+be stapled to a disk image that already contains it.
+
+What remains unverified: a genuine second Mac with no developer account signed in.
+The quarantine check above is the closest this machine can produce.

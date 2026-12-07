@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- realbook-server is a PyInstaller one-file freeze: at start it unpacks its
+	     own Python runtime and shared libraries into a temporary directory and
+	     loads them from there. Those unpacked copies are not signed, and the
+	     interpreter maps pages it writes itself. The hardened runtime forbids
+	     both by default, so the frozen server would exit before it could serve a
+	     single route. These three are the documented allowances for exactly that
+	     shape of process; they are scoped to the sidecar and not to the app. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>
