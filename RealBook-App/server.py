@@ -76,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.12.2"
+APP_VERSION = "0.13.0"
 
 
 def _app_data():
@@ -2787,11 +2787,11 @@ def _solo_available():
 
 
 def _solo_job_path(job_id):
-    return _SOLO / (job_id + ".json")
+    return _take_root() / (job_id + ".json")
 
 
 def _solo_audio_path(job_id):
-    return _SOLO / (job_id + ".wav")
+    return _take_root() / (job_id + ".wav")
 
 
 TAKE_KEEP = 400                               # newest takes kept on disk
@@ -3395,7 +3395,7 @@ def _solo_run(job_id):
         # app is actually set to is used, which is the same store the page reads.
         horn = rec.get("learner_instrument")
         if horn not in LEARNER_INSTRUMENTS:
-            horn = LEARNER.read().get("active_instrument")
+            horn = _learner().read().get("active_instrument")
         profile = LEARNER_INSTRUMENTS.get(horn)
         if profile is not None and profile[1] == inst:
             _label, _edition, clef, sounding_offset = profile
@@ -3634,7 +3634,7 @@ def _newest_take(take_id=None, states=("done",), learner_instrument=""):
     # only read until the newest take that matches states/instrument is found.
     try:
         files = sorted(
-            ((entry.stat().st_mtime_ns, entry.path) for entry in os.scandir(_SOLO)
+            ((entry.stat().st_mtime_ns, entry.path) for entry in os.scandir(_take_root())
              if entry.name.endswith(".json")),
             reverse=True,
         )
@@ -5099,6 +5099,165 @@ def api_songplan(title: str = "", book: str = "", page: int = 0,
 # look facts up and change what is on screen; it cannot run arbitrary code.
 
 COACH = APP / "coach"
+# ---------------------------------------------------------------------------
+# THE DOOR — one shared instance, many players (openspec/changes/public-access)
+#
+# Loopback is always the owner. Anyone arriving through the tunnel proves they
+# belong with a passphrase once, and from then on carries two cookies: the
+# passphrase digest and a signed visitor id. The digest - never the passphrase -
+# is what the cookie holds, so a leaked cookie cannot be turned back into words.
+# ---------------------------------------------------------------------------
+import contextvars
+import hashlib
+import hmac
+import secrets
+
+_PASS_COOKIE = "rb_pass"
+_VID_COOKIE = "rb_vid"
+_WHO = contextvars.ContextVar("rb_who", default="")
+
+
+def _passphrase():
+    return (os.environ.get("REALBOOK_PASSPHRASE") or "").strip()
+
+
+def _pass_token():
+    passphrase = _passphrase()
+    if not passphrase:
+        return ""
+    return hashlib.sha256(("rb-pass:" + passphrase).encode("utf-8")).hexdigest()[:32]
+
+
+def _sign_vid(ident):
+    key = _passphrase().encode("utf-8")
+    return ident + "." + hmac.new(key, ("vid:" + ident).encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
+def _vid_ok(value):
+    if not value or "." not in value:
+        return ""
+    ident, signature = value.split(".", 1)
+    if not re.fullmatch(r"[0-9a-f]{16}", ident or ""):
+        return ""
+    expected = _sign_vid(ident).split(".", 1)[1]
+    return ident if hmac.compare_digest(signature, expected) else ""
+
+
+def _from_here(request):
+    """True only for a request that never left this machine.
+
+    cloudflared connects from 127.0.0.1, so the socket address alone would call
+    every tunnel visitor local. The forwarded headers are the tell.
+    """
+    if request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for"):
+        return False
+    host = (request.client.host if request.client else "") or ""
+    return host in ("127.0.0.1", "::1", "localhost", "testclient")
+
+
+def _owner_path():
+    return BASE / "owner.json"
+
+
+def _owner_id():
+    try:
+        return str(json.loads(_owner_path().read_text(encoding="utf-8")).get("id") or "")
+    except Exception:
+        return ""
+
+
+def _claim_owner(ident):
+    """The first visitor to unlock is the owner; open(..., "x") settles the race."""
+    try:
+        _owner_path().parent.mkdir(parents=True, exist_ok=True)
+        with open(_owner_path(), "x", encoding="utf-8") as handle:
+            json.dump({"id": ident}, handle)
+        return True
+    except FileExistsError:
+        return False
+    except OSError:
+        return False
+
+
+def _learner():
+    """This request's learner state: the owner's file, or their own folder."""
+    who = _WHO.get()
+    if not who or who == _owner_id():
+        return LEARNER
+    return LearnerStore(BASE / "people" / who)
+
+
+def _take_root():
+    """This request's take folder: the owner's, or solo_takes/people/<id>."""
+    who = _WHO.get()
+    root = _SOLO if (not who or who == _owner_id()) else _SOLO / "people" / who
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return root
+
+
+@app.middleware("http")
+async def _the_door(request, call_next):
+    _WHO.set("")
+    token = _pass_token()
+    if token:
+        path = request.url.path
+        if path.startswith("/api/") and not path.startswith("/api/auth/"):
+            here = _from_here(request)
+            vid = _vid_ok(request.cookies.get(_VID_COOKIE, ""))
+            if not here and not hmac.compare_digest(request.cookies.get(_PASS_COOKIE, "") or "", token):
+                return JSONResponse({"ok": False, "locked": True}, status_code=401)
+            _WHO.set("" if here else vid)
+    return await call_next(request)
+
+
+@app.get("/api/auth/state")
+def api_auth_state(request: Request):
+    token = _pass_token()
+    here = _from_here(request)
+    vid = _vid_ok(request.cookies.get(_VID_COOKIE, ""))
+    unlocked = (not token) or here or hmac.compare_digest(
+        request.cookies.get(_PASS_COOKIE, "") or "", token)
+    return {"ok": True,
+            "locked": bool(token),
+            "open": bool(unlocked),
+            "local": bool(here),
+            "owner": bool(not token or here or (vid and vid == _owner_id()))}
+
+
+@app.post("/api/auth/login")
+async def api_auth_login(request: Request):
+    token = _pass_token()
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    given = str((data or {}).get("passphrase") or "")
+    if token and not hmac.compare_digest(given, _passphrase()):
+        await asyncio.sleep(0.4)          # a wrong guess should cost something
+        return JSONResponse({"ok": False, "error": "That is not the passphrase."}, status_code=401)
+    vid = _vid_ok(request.cookies.get(_VID_COOKIE, "")) or secrets.token_hex(8)
+    _claim_owner(vid)
+    out = JSONResponse({"ok": True, "local": _from_here(request)})
+    secure = (request.headers.get("x-forwarded-proto") or request.url.scheme) == "https"
+    if token:
+        out.set_cookie(_PASS_COOKIE, token, max_age=90 * 24 * 3600, httponly=True,
+                       samesite="lax", secure=secure, path="/")
+    out.set_cookie(_VID_COOKIE, _sign_vid(vid), max_age=90 * 24 * 3600, httponly=True,
+                   samesite="lax", secure=secure, path="/")
+    return out
+
+
+@app.post("/api/auth/forget")
+def api_auth_forget():
+    out = JSONResponse({"ok": True})
+    out.delete_cookie(_PASS_COOKIE, path="/")
+    out.delete_cookie(_VID_COOKIE, path="/")
+    return out
+
+
 LEARNER = LearnerStore(BASE)
 # The terminology ladder: which words the player has met, and which they have shown
 # they understand. Kept on the server so every surface - voice, chat, Claude, Codex -
@@ -5363,7 +5522,7 @@ def api_coach_curriculum():
 
 @app.get("/api/coach/learner")
 def api_coach_learner():
-    return LEARNER.read()
+    return _learner().read()
 
 
 @app.put("/api/coach/learner")
@@ -5379,7 +5538,7 @@ def api_coach_learner_update(payload: dict):
         if not isinstance(step, str) or not 1 <= len(step.strip()) <= 500:
             raise HTTPException(422, "Enter a next practice step of 1 to 500 characters.")
         checkpoint = {"level": level, "next_step": step.strip()}
-    return LEARNER.update(instrument, checkpoint)
+    return _learner().update(instrument, checkpoint)
 
 
 def _term_list(value):
@@ -5809,7 +5968,7 @@ def _learner_brief():
     re-ask. It is read per session, so it follows whatever the Coach tab saved.
     """
     try:
-        state = LEARNER.read()
+        state = _learner().read()
     except Exception:
         return ""
     instrument = LEARNER_INSTRUMENTS.get(state.get("active_instrument") or "")

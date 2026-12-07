@@ -10281,5 +10281,137 @@ window.Tuner = {
   if (isIOS) show('Add to Home Screen');
 })();
 </script>
+
+<script type="module">
+/* THE DOOR. A shared instance is one library and one coach, so the first thing a
+   stranger meets is a passphrase - not a page of somebody else's practice. The
+   server decides; this only asks. Every /api/ answer that comes back locked shows
+   this card, so no pane has to know the door exists. */
+(() => {
+  if (document.getElementById('rbgate')) return;
+
+  const wrap = document.createElement('div');
+  wrap.id = 'rbgate';
+  wrap.setAttribute('role', 'dialog');
+  wrap.setAttribute('aria-modal', 'true');
+  wrap.setAttribute('aria-labelledby', 'rbgate-h');
+  wrap.innerHTML = `
+    <form class="rbgate-card" autocomplete="on">
+      <div class="rbgate-badge">RealBook Navigator</div>
+      <h2 id="rbgate-h">This one is private</h2>
+      <p class="rbgate-sub">Enter the passphrase to open the library.</p>
+      <label class="rbgate-label" for="rbgate-pass">Passphrase</label>
+      <input id="rbgate-pass" class="rbgate-input" type="password" name="passphrase"
+             autocomplete="current-password" autocapitalize="off" spellcheck="false"
+             enterkeyhint="go" required>
+      <button class="rbgate-go" type="submit">Open</button>
+      <p class="rbgate-msg" id="rbgate-msg" role="status" aria-live="polite"></p>
+    </form>`;
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:200;display:none;align-items:center;' +
+    'justify-content:center;padding:24px;background:radial-gradient(120% 90% at 50% 0%,' +
+    'rgba(48,36,20,.55),rgba(8,9,13,.96) 60%);backdrop-filter:blur(26px) saturate(160%);' +
+    '-webkit-backdrop-filter:blur(26px) saturate(160%)';
+
+  const style = document.createElement('style');
+  style.textContent = `
+    .rbgate-card{width:100%;max-width:360px;display:flex;flex-direction:column;gap:10px;
+      padding:24px;border-radius:28px;border:1px solid rgba(255,255,255,.14);
+      background:linear-gradient(180deg,rgba(30,31,39,.96),rgba(18,19,25,.98));
+      box-shadow:0 30px 80px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.16);
+      font-family:inherit;color:#f2eee7}
+    .rbgate-badge{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#f0b866}
+    .rbgate-card h2{margin:2px 0 0;font-size:22px;letter-spacing:-.01em}
+    .rbgate-sub{margin:0 0 6px;font-size:13.5px;color:#a8a49c;line-height:1.45}
+    .rbgate-label{font-size:12px;color:#a8a49c}
+    .rbgate-input{height:48px;padding:0 14px;border-radius:14px;font-size:16px;
+      border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#f2eee7;
+      outline:none;-webkit-appearance:none}
+    .rbgate-input:focus{border-color:#f0b866;box-shadow:0 0 0 3px rgba(240,184,102,.22)}
+    .rbgate-go{height:48px;margin-top:4px;border:0;border-radius:14px;font-size:15px;font-weight:650;
+      background:linear-gradient(180deg,#f5c47c,#d99b45);color:#241a0b;cursor:pointer}
+    .rbgate-go:active{transform:scale(.985)}
+    .rbgate-go[disabled]{opacity:.6}
+    .rbgate-msg{margin:2px 0 0;min-height:18px;font-size:12.5px;color:#e08b7a}
+    .rbgate-shake{animation:rbgate-shake .32s}
+    @keyframes rbgate-shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+    @media (prefers-color-scheme: light){
+      .rbgate-card{background:linear-gradient(180deg,rgba(255,255,255,.97),rgba(244,241,236,.98));
+        color:#1b1a17;border-color:rgba(0,0,0,.10)}
+      .rbgate-sub,.rbgate-label{color:#6b665e}
+      .rbgate-input{color:#1b1a17;background:rgba(0,0,0,.04);border-color:rgba(0,0,0,.14)}
+      .rbgate-msg{color:#a8341f}
+    }`;
+  document.head.appendChild(style);
+  document.body.appendChild(wrap);
+
+  const form = wrap.querySelector('form');
+  const input = wrap.querySelector('.rbgate-input');
+  const go = wrap.querySelector('.rbgate-go');
+  const msg = wrap.querySelector('#rbgate-msg');
+  let open = false;
+
+  const show = (why) => {
+    if (open) return;
+    open = true;
+    wrap.style.display = 'flex';
+    document.body.style.overflow = 'hidden';
+    if (why) msg.textContent = why;
+    setTimeout(() => input.focus(), 60);
+  };
+  const hide = () => {
+    open = false;
+    wrap.style.display = 'none';
+    document.body.style.overflow = '';
+  };
+
+  // A locked answer from anywhere means the door: ask once, wherever it came from.
+  const raw = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const res = await raw(...args);
+    try {
+      const target = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url);
+      const path = new URL(target, location.href).pathname;
+      if (path.startsWith('/api/') && !path.startsWith('/api/auth/') && res.status === 401) {
+        res.clone().json().then(d => { if (d && d.locked) show(); }).catch(() => {});
+      }
+    } catch (e) { /* a bad URL is not a door */ }
+    return res;
+  };
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const phrase = input.value;
+    if (!phrase) return;
+    go.disabled = true;
+    msg.textContent = '';
+    try {
+      const r = await raw('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passphrase: phrase }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok) {
+        hide();
+        location.reload();
+        return;
+      }
+      msg.textContent = (d && d.detail) || 'That is not the passphrase.';
+    } catch (e) {
+      msg.textContent = 'Could not reach the app - check the connection.';
+    }
+    go.disabled = false;
+    input.select();
+    form.classList.remove('rbgate-shake');
+    void form.offsetWidth;
+    form.classList.add('rbgate-shake');
+  });
+
+  // Is this instance behind a door at all? Only the server knows.
+  raw('/api/auth/state').then(r => r.json()).then(d => {
+    if (d && d.locked) show(d.local ? 'Locked. This browser is not the owner.' : '');
+  }).catch(() => {});
+})();
+</script>
 </body>
 </html>
