@@ -1,0 +1,30 @@
+# Tasks
+
+- [x] 1.1 Pass `openspec validate live-ear --strict` before implementation code
+  - Evidence: `Change 'live-ear' is valid`, written before any code was touched.
+- [x] 2.1 `window.Mic` owns the only `getUserMedia`, with music constraints and refcounted holds
+  - Evidence: one call site left in the page. Measured in Chromium with a fake capture device: `Ear.start()` + `Tuner.start()` → `using = "ear,tuner"`, one live track; `Tuner.stop()` → `using = "ear"`, the track stays `live` and the ear keeps running; `Ear.stop()` → `using = ""`. The solo recorder, the agent take recorder, the listen recorder and the drill recorder all hold `Mic` instead of opening the device.
+- [x] 2.2 `window.Ear` segments notes and closes a phrase after 450 ms of silence
+  - Evidence: a synthesised 4-note WAV (concert Bb3 C4 D4 Eb4, 450 ms each, 250 ms between) fed through the real `getUserMedia` path produced one phrase of `G4 A4 B4 C5` at 2 566 ms with `setInstrument(-9)` — the written key of an alto.
+- [x] 2.3 A finished phrase reaches the live session as a `HEARD` text item, in the written key
+  - Evidence: `phraseLine()` builds `HEARD <span>s <horn> written: <note>:<seconds> …` and an optional `TARGETS n/m target pitches in this phrase …; not heard here: …`; it is sent through `requestText`, which is `conversation.item.create` + `response.create`.
+- [x] 2.4 The phrase policy gate decides whether a phrase is worth a turn
+  - Evidence: `PHRASE_MISS_MS = 2500`, `PHRASE_CLEAN_MS = 15000`; a phrase under 2 notes or 250 ms is dropped; a phrase never starts while a turn is running or the player is mid-utterance — it is held in `phraseQueue` and sent when `response.done` clears.
+- [x] 2.5 Half duplex: the outgoing track is closed while a phrase sounds and while the coach speaks
+  - Evidence: `setTalkGate(open)` sets `sender.track.enabled`; `applyGate()` closes it on `earPlaying || speaking`. The gate is re-applied when a track is attached, on `response.create`, on `interrupt` and on `response.done`.
+- [x] 2.6 A drill keeps the voice session and gates the microphone instead of stopping it
+  - Evidence: `setPracticeCapture` now only mutes the coach's own output and re-applies the gate; the "The drill is recording" refusal is gone from `press()` and `requestText()`. Measured: with the ear listening, `MediaRecorder` recorded 46 728 bytes from the same `Mic` stream while the ear still emitted a phrase, and the device stayed `live` after the drill released its hold.
+- [x] 2.7 The dock is one row, record only while practising, and the page reserves its height
+  - Evidence: `.vrow` holds the controls in one flex row; `body:not(.practicing) .vdock #vrec{display:none}`; `.wrap` reserves 152 px plus the safe area. Measured at 390×844: the last Coach card's bottom is 692 px and the dock top is 750 px.
+- [x] 2.8 The Coach card offers level and step as chips, with no dropdown and no text field
+  - Evidence: measured in the running page — `selects 0`, `inputs 0`, `chips 12` (5 levels + the level's steps, with the saved legacy step kept as an active chip). The horn row in the header is the only instrument control and it already saves the learner profile.
+- [x] 2.9 Every surface carries iOS 26 material with an opaque fallback
+  - Evidence: `--blur: blur(30px) saturate(180%)`, applied to `.glass`, `.learner`, `.seg`, `.topbar` and the dock controls under `@supports`; hairline `--glass-edge`, specular `--glass-spec`, `--r-xl:32px`, and a frosted scrim under the floating dock so the page does not show between the buttons. Measured: `backdrop-filter: blur(30px) saturate(1.8)` on the learner card.
+- [x] 2.10 `COACH_INSTRUCTIONS` describes the `HEARD` format and no longer claims the coach cannot hear the player
+  - Evidence: the PLAYING FEEDBACK block now says what a `HEARD` and a `TARGETS` line are and that they are pitch readings, not timing; "While the tuner is listening, remember you still cannot hear them" is gone. Budget **51 969 of 52 000** with the 194-char learner brief counted.
+- [x] 3.1 The suite guards the pass
+  - Evidence: eight new checks (`live: …`) for the single capture site, the gate, the phrase boundary, the drill no longer stopping the coach, the one-row dock, the chip-only card, the material, and the instructions. **ALL PASS, 65 coach tools, 0 failures.**
+- [x] 4.1 Released as 0.11.0 and proved on the packaged build
+  - Evidence: both versions 0.11.0; `release.sh` clean (0 live keys, 0 `sk-` tokens, 0 key/env files in the bundle); `/Applications/RealBook Navigator.app` installed; `/api/map` reports 0.11.0 on :8900 and :8910.
+- [x] 5.1 VERIFICATION.md names what was not proved
+  - Evidence: `openspec/changes/live-ear/VERIFICATION.md`.

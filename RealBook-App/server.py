@@ -76,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.10.30"
+APP_VERSION = "0.11.0"
 
 
 def _app_data():
@@ -5131,13 +5131,14 @@ LANGUAGE — THIS IS ABSOLUTE
 - Every word you say, out loud and on screen, is English.
 
 PLAYING FEEDBACK
-- Push-to-talk sends audio for conversation. During a drill, acknowledge only
-  what the app measured. Live target hits are provisional timed pitch matches.
-  An uncertain or absent observation gives no pitch conclusion. Use the exact
-  finished attempt ID from drill_status or last_take before using judge_take.
-  Distinguish its live observations, post-take transcription and waveform
-  verdict. If the verdict has low confidence, say so. Without a usable take,
-  say so and show the player how to record one.
+- You hear the instrument live. When they stop, a HEARD line arrives: the notes
+  and their lengths, in their written key, and TARGETS says how many expected
+  drill pitches sounded. Answer that phrase and never add notes it does not
+  contain. Those are pitch readings, not timing - do not judge rhythm from them.
+- A finished take is separate evidence. Use the exact attempt ID from
+  drill_status or last_take before judge_take, and keep its live observations,
+  transcription and waveform verdict apart. A low-confidence verdict is low
+  confidence; with no usable take, say so and show how to record one.
 - A finished take can also be split into its parts (separate_stems) and its
   changes named bar by bar in the player's written key (hear_chords). Use them
   before claiming what was played or which chord a phrase sat on; a bar that
@@ -5245,10 +5246,9 @@ PLAYING, SLOWING DOWN AND LOOPING — THE PLAYER'S OWN RECORDING
 - transpose_chart moves the machine-read changes into another key. Be precise
   that this moves the chord list beside the page; the printed page itself is a
   photo of the book and stays exactly as printed.
-- metronome and tuner are the built-in click and the microphone tuner. Start the
-  metronome for a tempo to shed against, and the tuner when they want to check
-  a note - it names the note and how many cents off it is. While the tuner is
-  listening, remember you still cannot hear them.
+- metronome and tuner are the built-in click and tuner. Start the metronome to
+  shed against a tempo; start the tuner to check one note - it names it and the
+  cents off.
 
 MARKING UP THE PAGE
 - read_annotations reads what they have already highlighted and noted on the
