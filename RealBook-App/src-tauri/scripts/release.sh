@@ -114,6 +114,79 @@ step "check  the built bundle carries no secret"
 "$APP/src-tauri/scripts/scan-for-secrets.sh" "$APP_BUNDLE" "$APP_BUNDLE/Contents/MacOS/realbook-server" "$BUNDLE" \
   || die "the secrets scan found a live key or a token in the built bundle"
 
+# ---- sign, notarize, staple ------------------------------------------------
+# An ad-hoc bundle is refused by Gatekeeper on every Mac but this one, and it is
+# ad-hoc because there is no Developer ID certificate until one is asked for.
+# Xcode -> Settings -> Accounts -> the team -> Manage Certificates... -> + ->
+# Developer ID Application. Four clicks, and it lands in the login keychain.
+step "sign   Developer ID Application, hardened runtime"
+
+NOTARY_PROFILE="${NOTARY_PROFILE:-rb-notary}"
+SIGN_ID="$(security find-identity -v -p codesigning \
+  | sed -n 's/.*"\(Developer ID Application: [^"]*\)"$/\1/p' | head -1)"
+if [ -z "$SIGN_ID" ]; then
+  die "no Developer ID Application identity in the keychain.
+   Xcode -> Settings -> Accounts -> the Justin Johnson team (5B3C6B525H)
+   -> Manage Certificates... -> + -> Developer ID Application, then run this again."
+fi
+printf '   identity: %s\n' "$SIGN_ID"
+
+ENT_APP="$APP/src-tauri/entitlements.app.plist"
+ENT_SIDE="$APP/src-tauri/entitlements.sidecar.plist"
+[ -f "$ENT_APP" ] || die "no entitlements at $ENT_APP"
+[ -f "$ENT_SIDE" ] || die "no entitlements at $ENT_SIDE"
+
+# inside out: the sidecar is signed first, or the app's signature covers a binary
+# whose own signature is still the linker's.
+codesign --force --options runtime --timestamp \
+  --identifier com.jjohnson.realbook.server --entitlements "$ENT_SIDE" \
+  --sign "$SIGN_ID" "$APP_BUNDLE/Contents/MacOS/realbook-server"
+codesign --force --options runtime --timestamp \
+  --identifier com.jjohnson.realbook --entitlements "$ENT_APP" \
+  --sign "$SIGN_ID" "$APP_BUNDLE"
+codesign --verify --deep --strict "$APP_BUNDLE" || die "the signed bundle does not verify"
+
+notarize () {          # $1 = file to submit, $2 = json report to keep
+  xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait \
+    --output-format json > "$2" 2>&1 \
+    || die "notarytool could not submit $1 - the report is $2"
+  NOTARY_STATUS="$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1]))["status"])' "$2" 2>/dev/null || echo unknown)"
+  [ "$NOTARY_STATUS" = "Accepted" ] \
+    || die "Apple did not accept $1 ($NOTARY_STATUS) - the report is $2"
+  printf '   accepted: %s\n' "$(basename "$1")"
+}
+
+step "notarize  the application"
+WORK="$(mktemp -d)"
+ditto -c -k --keepParent "$APP_BUNDLE" "$WORK/app.zip"
+notarize "$WORK/app.zip" "$WORK/app.json"
+xcrun stapler staple "$APP_BUNDLE" || die "the notarization ticket would not staple to the app"
+xcrun stapler validate "$APP_BUNDLE" || die "the app does not carry a valid ticket"
+
+# Tauri's disk image was made before any of this, from the unsigned bundle, so it
+# is thrown away and rebuilt from the stapled app - otherwise the DMG would ship
+# the one thing that stops it opening.
+step "build  the disk image again, from the stapled application"
+rm -f "$DMG"
+mkdir -p "$WORK/dmg"
+ditto "$APP_BUNDLE" "$WORK/dmg/RealBook Navigator.app"
+ln -s /Applications "$WORK/dmg/Applications"
+hdiutil create -quiet -volname "RealBook Navigator" -srcfolder "$WORK/dmg" \
+  -ov -format UDZO "$DMG" || die "the disk image would not build"
+codesign --force --timestamp --sign "$SIGN_ID" "$DMG"
+
+step "notarize  the disk image"
+notarize "$DMG" "$WORK/dmg.json"
+xcrun stapler staple "$DMG" || die "the notarization ticket would not staple to the disk image"
+xcrun stapler validate "$DMG" || die "the disk image does not carry a valid ticket"
+
+step "gate   Gatekeeper accepts what will be installed"
+GATE="$(spctl -a -vvv -t exec "$APP_BUNDLE" 2>&1 || true)"
+printf '%s\n' "$GATE" | sed 's/^/   /'
+printf '%s\n' "$GATE" | grep -q 'source=Notarized Developer ID' \
+  || die "Gatekeeper does not accept the bundle, so it will not open on another Mac"
+rm -rf "$WORK"
+
 # ---- install ---------------------------------------------------------------
 step "install into /Applications"
 ditto "$APP_BUNDLE" "/Applications/RealBook Navigator.app"
