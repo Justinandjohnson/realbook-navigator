@@ -2945,6 +2945,39 @@ finally:
     if _prev_pass2 is not None:
         _os.environ["REALBOOK_PASSPHRASE"] = _prev_pass2
 
+# ------------------------------------------------ your key is yours (0.14.0)
+_json = __import__("json")
+with _tf.TemporaryDirectory(prefix="rb-keys-") as _kd:
+    _real_base = server.BASE
+    _real_who = server._WHO.get("")
+    try:
+        server.BASE = _Path(_kd)
+        _mine = "abcdef0123456789"
+        server._WHO.set(_mine)
+        _myfile = server._key_file_for_who()
+        _before = server._key_value("OPENAI_API_KEY")
+        _myfile.parent.mkdir(parents=True, exist_ok=True)
+        _myfile.write_text(_json.dumps({"OPENAI_API_KEY": "sk-own-" + "x" * 40}),
+                           encoding="utf-8")
+        _after = server._key_value("OPENAI_API_KEY")
+        _env_now = (server.os.environ.get("OPENAI_API_KEY") or "").strip()
+        _rep = _json.dumps(server._keys_report())
+        check("keys: a visitor's key is theirs and never becomes the instance's",
+              _after.startswith("sk-own-") and _env_now == _before
+              and str(_myfile).startswith(str(_Path(_kd))),
+              f"own={_after[:7]} env_unchanged={_env_now == _before}")
+        check("keys: the report never shows a key, and says whose it is",
+              _json.loads(_rep)[1]["source"] == "saved by you"
+              and "sk-own" not in _rep,
+              _json.loads(_rep)[1]["source"])
+        server._WHO.set("")
+        check("keys: the owner is not handed a visitor's key",
+              server._key_value("OPENAI_API_KEY") == _before,
+              "owner still on the instance key")
+    finally:
+        server.BASE = _real_base
+        server._WHO.set(_real_who)
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")

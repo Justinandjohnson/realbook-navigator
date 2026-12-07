@@ -47,8 +47,8 @@ class AuditionError(ValueError):
     """The take could not be judged, with a plain reason."""
 
 
-def _key():
-    key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+def _key(value=None):
+    key = (value or "").strip() or (os.environ.get("OPENAI_API_KEY") or "").strip()
     if not key:
         raise AuditionError(
             "there is no OPENAI_API_KEY on this machine, so the take cannot be heard")
@@ -165,7 +165,7 @@ def _measured(heard, notes):
     return out
 
 
-def judge(wav, meta=None, notes=None, timeout=120):
+def judge(wav, meta=None, notes=None, timeout=120, key=None):
     """Hear one take and return {heard, verdict, model, seconds, raw}.
 
     `wav` is the take's bytes (22 050 Hz mono 16-bit, what the recorder writes),
@@ -176,7 +176,7 @@ def judge(wav, meta=None, notes=None, timeout=120):
         raise AuditionError("there is no recording to hear")
     if len(wav) > MAX_BYTES:
         raise AuditionError("that take is too large to send for a listen")
-    key = _key()
+    key = _key(key)
     body = {
         "model": MODEL,
         "modalities": ["text"],
