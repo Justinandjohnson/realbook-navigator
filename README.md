@@ -1,5 +1,11 @@
 # RealBook Navigator
 
+**[Open it in your browser](https://realbook.lyokoandco.com)** ·
+**[Download the Mac app](https://github.com/Justinandjohnson/realbook-navigator/releases/latest)**
+
+The web app is the whole thing — the library, the coach, and the ear that hears you play.
+The Mac download is the same app as a signed, notarised window that runs on your own machine.
+
 A local web app + AI coach for learning jazz standards and practising the saxophone.
 
 Pick an instrument, find a tune, see its chart, get a backing-track link, and talk to a
