@@ -2978,6 +2978,53 @@ with _tf.TemporaryDirectory(prefix="rb-keys-") as _kd:
         server.BASE = _real_base
         server._WHO.set(_real_who)
 
+# ------------------------------------------------ about a dollar of coach time (0.15.0)
+import tempfile as _tf
+_old_base = server.BASE
+with _tf.TemporaryDirectory(prefix="rb-allow-") as _d:
+    server.BASE = _Path(_d)
+    _far = {"cf-connecting-ip": "203.0.113.7"}
+    _a = TestClient(server.app)
+    _b = TestClient(server.app)
+
+    _v = _a.get("/api/allowance", headers=_far).json()
+    check("allow: a new visitor starts with about a dollar",
+          _v.get("left_cents") == 100 and _v.get("spent_cents") == 0 and _v.get("owner") is False,
+          str(_v))
+
+    _r = _a.post("/api/allowance/report", headers=_far,
+                 json={"audio_in": 10000, "audio_out": 20000}).json()
+    check("allow: a spoken turn is priced from its own tokens",
+          _r.get("charged") == 10000 * 32 + 20000 * 64 and _r.get("left_cents") == 0,
+          str(_r))
+
+    check("allow: two browsers are two people, with two allowances",
+          _b.get("/api/allowance", headers=_far).json().get("spent_cents") == 0)
+
+    _z = _a.post("/api/allowance/report", headers=_far,
+                 json={"audio_in": 0, "audio_out": 0}).json()
+    check("allow: a turn with no usage moves nothing",
+          _z.get("charged") == 0 and _z.get("skipped") is True, str(_z))
+
+    _big = _b.post("/api/allowance/report", headers=_far,
+                   json={"audio_in": 99999999, "audio_out": 0}).json()
+    check("allow: an absurd count is clamped, never trusted",
+          _big.get("charged") == 2000000 * 32, str(_big))
+
+    _shut = _a.post("/api/realtime/session", headers=_far)
+    _body = _shut.json() if _shut.headers.get("content-type", "").startswith("application/json") else {}
+    check("allow: an empty allowance stops the voice session, and says why",
+          _shut.status_code == 402 and _body.get("allowance_exhausted") is True
+          and "Add your own" in (_body.get("message") or ""),
+          f"{_shut.status_code} {_body}")
+
+    _own = _b.get("/api/allowance").json()
+    check("allow: this machine is its own person and is never metered",
+          _own.get("owner") is True and _own.get("spent_cents") == 0, str(_own))
+    check("allow: no allowance answer carries a key",
+          __import__("re").search(r"sk-[A-Za-z0-9_-]{20,}", str(_own)) is None)
+server.BASE = _old_base
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")
