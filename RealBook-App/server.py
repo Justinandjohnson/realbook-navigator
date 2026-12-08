@@ -76,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.14.0"
+APP_VERSION = "0.15.0"
 
 
 def _app_data():
@@ -5243,6 +5243,117 @@ def _claim_owner(ident):
         return False
 
 
+ALLOWANCE_CENTS = 100                    # about a dollar of coach time, per person
+MAX_TURN_TOKENS = 2000000                # a single turn cannot be bigger than this
+# platform.openai.com/docs/pricing, per 1M tokens, read on 2026-12-08.
+PRICES = {"audio_in": 32, "audio_out": 64, "text_in": 4, "text_out": 16}
+
+
+def _allowance_cap():
+    """The cap in micro-dollars: a cent is ten thousand of them."""
+    try:
+        cents = int((os.environ.get("REALBOOK_ALLOWANCE_CENTS") or str(ALLOWANCE_CENTS)).strip())
+    except ValueError:
+        cents = ALLOWANCE_CENTS
+    return max(0, cents) * 10000
+
+
+def _own_key():
+    """True when the person asking brought their own OpenAI key."""
+    who = _WHO.get("")
+    if not who or who == _owner_id():
+        return False
+    try:
+        got = json.loads((BASE / "people" / who / "keys.json").read_text(encoding="utf-8"))
+        return bool(str(got.get("OPENAI_API_KEY") or "").strip())
+    except Exception:
+        return False
+
+
+def _allowance_read():
+    """This visitor's record, or None when there is nobody to charge."""
+    who = _WHO.get("")
+    if not who or who == _owner_id():
+        return None
+    path = BASE / "people" / who / "allowance.json"
+    try:
+        got = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(got, dict):
+            return {"spent_micros": max(0, int(got.get("spent_micros") or 0))}
+    except Exception:
+        pass
+    return {"spent_micros": 0}
+
+
+def _allowance_save(state):
+    who = _WHO.get("")
+    if not who or who == _owner_id():
+        return
+    path = BASE / "people" / who / "allowance.json"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _allowance_view():
+    """What is left, described without a key and without a float."""
+    cap = _allowance_cap()
+    own = _own_key()
+    state = _allowance_read()
+    if state is None:
+        return {"ok": True, "owner": True, "own_key": own,
+                "cap_cents": cap // 10000, "spent_cents": 0,
+                "left_cents": cap // 10000, "left_micros": cap}
+    spent = state["spent_micros"]
+    left = max(0, cap - spent)
+    return {"ok": True, "owner": False, "own_key": own,
+            "cap_cents": cap // 10000, "spent_cents": spent // 10000,
+            "left_cents": left // 10000, "left_micros": left}
+
+
+@app.get("/api/allowance")
+def api_allowance():
+    """How much free coach time this browser has left, in cents."""
+    return _allowance_view()
+
+
+@app.post("/api/allowance/report")
+async def api_allowance_report(request: Request):
+    """Price a finished turn from the usage it actually reported."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    def count(name):
+        try:
+            n = int(body.get(name) or 0)
+        except (TypeError, ValueError):
+            return 0
+        return max(0, min(n, MAX_TURN_TOKENS))
+
+    parts = {k: count(k) for k in ("audio_in", "audio_out", "text_in", "text_out")}
+    if not any(parts.values()):
+        return {"ok": True, "charged": 0, "skipped": True}
+    if _own_key():
+        return {"ok": True, "own_key": True, "charged": 0}
+    state = _allowance_read()
+    if state is None:
+        return {"ok": True, "owner": True, "charged": 0}
+    micros = sum(parts[k] * PRICES[k] for k in parts)
+    state["spent_micros"] = min(state["spent_micros"] + micros, 10 ** 12)
+    _allowance_save(state)
+    view = _allowance_view()
+    view.update({"charged": micros})
+    return view
+
+
 def _learner():
     """This request's learner state: the owner's file, or their own folder."""
     who = _WHO.get()
@@ -6140,6 +6251,12 @@ def api_realtime_session():
     key = _key_value("OPENAI_API_KEY")
     if not key:
         raise HTTPException(503, "OPENAI_API_KEY is not configured on the server")
+    room = _allowance_view()
+    if not room.get("owner") and not room.get("own_key") and room.get("left_micros", 0) <= 0:
+        return JSONResponse({"ok": False, "allowance_exhausted": True, "left_cents": 0,
+                             "message": ("The free coach time for this browser is used up. "
+                                         "Add your own OpenAI key in Settings to keep going.")},
+                            status_code=402)
     model = (os.environ.get("OPENAI_REALTIME_MODEL") or "gpt-realtime").strip()
     body = _realtime_session_body(model)
     payload = json.dumps(body).encode()

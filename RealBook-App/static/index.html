@@ -3967,6 +3967,12 @@ window.Coach = {
 
   async function connect(){
     const response = await fetch('/api/realtime/session', { method: 'POST' });
+    if (response.status === 402){
+      // Not a bug: the free coach time for this browser is spent.
+      const shut = await response.json().catch(() => ({}));
+      say(shut.message || 'The free coach time is used up - add your own OpenAI key in Settings.');
+      throw new Error('allowance spent');
+    }
     if (!response.ok) throw new Error('Could not start the voice session (HTTP ' + response.status + ').');
     const credentials = await response.json();
     const peer = new RTCPeerConnection();
@@ -4174,6 +4180,16 @@ window.Coach = {
       }
     }
     if (type === 'response.done'){
+      // What the turn cost, reported from the numbers the session itself gave.
+      const use = message.response?.usage;
+      if (use){
+        const i = use.input_token_details || {}, o = use.output_token_details || {};
+        fetch('/api/allowance/report', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({audio_in: i.audio_tokens || 0, audio_out: o.audio_tokens || 0,
+                                text_in: i.text_tokens || 0, text_out: o.text_tokens || 0})
+        }).catch(() => null);
+      }
       active.asking = false;          // that reply is over; the next one may ask
       if (message.response?.status !== 'completed'){
         active.outputs = [];
