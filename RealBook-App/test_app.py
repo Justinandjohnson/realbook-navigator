@@ -3115,10 +3115,10 @@ check("edit: one unreadable printed token keeps its text and leaves the chart ed
       _cell.get("chord") == "A9b9", repr(_cell.get("chord")))
 
 # ------------------------------------------------ a key is fingerprinted, never shown (0.16.1)
-_m = server._masked("sk-abcdefghijklmnopqrstuvwxyz")
+_m = server._masked("sample-key-abcdefghijklmnopqrstuvwxyz")
 check("keys: a saved key is a fingerprint and a length, never its characters",
       _m.startswith("#") and "abcdef" not in _m and "wxyz" not in _m
-      and str(len("sk-abcdefghijklmnopqrstuvwxyz")) in _m and server._masked("") == "",
+      and str(len("sample-key-abcdefghijklmnopqrstuvwxyz")) in _m and server._masked("") == "",
       _m)
 
 print()
