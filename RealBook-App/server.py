@@ -76,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.16.0"
+APP_VERSION = "0.16.1"
 
 
 def _app_data():
@@ -584,12 +584,17 @@ _KEY_FIELDS = (
 
 
 def _masked(value):
-    """A key reduced to a hint: a few leading characters and the last four."""
+    """A key reduced to a fingerprint, never to its characters.
+
+    It used to show the first three and last four characters, which the agent
+    reaches through the API proxy - enough of a live key to be worth protecting.
+    A digest prefix and the length still tell a person which key is saved and
+    whether it is whole, without handing out any of it.
+    """
     if not value:
         return ""
-    if len(value) <= 12:
-        return "\u2026"
-    return value[:3] + "\u2026" + value[-4:]
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:8]
+    return "#" + digest + " \u00b7 " + str(len(value)) + " chars"
 
 
 def _key_file_for_who():

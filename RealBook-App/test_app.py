@@ -3086,6 +3086,41 @@ check("judge: the coach hands the ear the bars the drill missed",
       "focus: missed" in _page2 and "graded.misses" in _page2.replace("graded\n", "graded "),
       "focus=%s" % ("focus: missed" in _page2))
 
+# ------------------------------------------------ every spelling the page prints (0.16.1)
+from chartexport.model import canonical_chord, ChartError as _ChartError
+_spell = {
+    "DMA7": "D^7", "A+7": "A7#5", "E7+": "E7#5", "C6/9": "C69",
+    "C-6/9": "C-69", "CMaj7": "C^7", "GMAj7": "G^7", "EB7": "Eb7",
+    "EBMI7": "Eb-7", "EB": "Eb", "Cb": "B", "E#": "F", "B#": "C",
+    "Fb": "E", "(G7)": "G7", "G7(#9)(#5)": "G7#5#9", "F#7(alt.)": "F#7alt",
+    "D7(add 11)": "D7add11", "CMI7(11)": "C-7add11", "CMI(MA7)": "C-^7",
+    "B6/9#11": "B69#11", "CMA9(#11)": "C^9#11", "C7alt.": "C7alt",
+}
+_wrong = {}
+for _t, _want in _spell.items():
+    try:
+        _got = canonical_chord(_t)
+    except _ChartError as _e:
+        _got = "ERR " + str(_e)
+    if _got != _want:
+        _wrong[_t] = _got
+check("edit: every chord spelling the books print can be set",
+      not _wrong, repr(_wrong)[:300])
+
+# a machine-read token no one can spell must not sink the whole chart
+from chartexport import model as _model
+_cell = {"chord": "A9b9", "beat": 1}
+_model._normalise_cell(_cell, "bar 1", 1, 4)
+check("edit: one unreadable printed token keeps its text and leaves the chart editable",
+      _cell.get("chord") == "A9b9", repr(_cell.get("chord")))
+
+# ------------------------------------------------ a key is fingerprinted, never shown (0.16.1)
+_m = server._masked("sk-abcdefghijklmnopqrstuvwxyz")
+check("keys: a saved key is a fingerprint and a length, never its characters",
+      _m.startswith("#") and "abcdef" not in _m and "wxyz" not in _m
+      and str(len("sk-abcdefghijklmnopqrstuvwxyz")) in _m and server._masked("") == "",
+      _m)
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")
