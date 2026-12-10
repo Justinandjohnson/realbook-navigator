@@ -2950,9 +2950,19 @@ window.Coach = {
           try {
             res = await api(`/api/notation/${cat}/${pick.idx}/${page}?convert=1`);
           } catch (e){ res = null; }
-          if (!res || !res.ok)
-            return { ok: false, error: (res && (res.detail || res.reason)) ||
-                                        'could not read that page' };
+          if (!res || !res.ok){
+            // The route says WHY in machine words ("text", "scan"). Put the page on
+            // screen anyway, and hand the agent a sentence it can say out loud.
+            openExercise(pick, page);
+            const why = (res && (res.reason || res.detail)) || '';
+            const says = /^text$/i.test(why)
+              ? 'this page is text or a title page, not music - try the next page'
+              : /check|scan|image/i.test(why)
+              ? 'this page is a scan with no text layer, so it has to be read by eye'
+              : 'this page cannot be read as notation';
+            return { ok: false, opened: { book: pick.title, page: page },
+                     error: `page ${page} of ${pick.title}: ${says}` };
+          }
           // Put the page on screen as well, so the player sees what is being described.
           openExercise(pick, page);
           if (cur && cur.ex){ cur.notation = res; renderExLinks(cur); }

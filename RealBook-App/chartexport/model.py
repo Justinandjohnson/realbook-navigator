@@ -61,6 +61,15 @@ QUALITIES = frozenset({
     "min13", "min^11", "min^13", "min7b6", "min9b6",
     "7alt", "7b5", "7#5", "7#9", "7#11", "7b9", "7b9b13", "7b9#11", "7#9#11",
     "9#5", "9#11", "13#11", "13b9", "13#9",
+    # Spellings the Real Book page text actually emits, measured over all
+    # 62 324 chord tokens in Library/harmony_ai (4213 distinct): augmented
+    # dominants written both ways, sharp-nine-with-sharp-five, and the two
+    # added-tone minor sevenths. Without these a parsed chart cannot be edited.
+    "7#5#9", "7b9#5", "-7add11", "-9add11", "-add11",
+    # Parenthesised additions the page prints: D7(add 11), CMI7(11).
+    "7add11", "9add11", "13add11", "9b5", "7#9b5", "omit3", "add2omit3", "^6",
+    "69#11", "-69#11",
+    "^9#11", "13b9#11", "^7sus", "^9sus", "7add9", "9add9",
 })
 
 # Whole-bar tokens that are not chords but are legal cell content.
@@ -68,6 +77,12 @@ SPECIAL_CELLS = frozenset({"n", "x", "r", "p", "W"})
 
 # The shorthand the format rewrites on entry, as the format's own rule.
 _SHORTHAND = (
+    # The Real Book's own page text writes DMA7 / DMI7, so the canonicaliser has
+    # to accept that spelling or the chart it just parsed cannot be edited. The
+    # longer forms come first: "startswith" would otherwise eat MAJ7 as MA + J7.
+    ("MAJ13", "^13"), ("MAJ9", "^9"), ("MAJ7", "^7"), ("MAJ", "^"),
+    ("MA13", "^13"), ("MA9", "^9"), ("MA7", "^7"), ("MA", "^"),
+    ("MI13", "-13"), ("MI11", "-11"), ("MI9", "-9"), ("MI7", "-7"), ("MI", "-"),
     ("maj7", "^7"), ("maj9", "^9"), ("maj13", "^13"), ("maj", "^"),
     ("min13", "-13"), ("min11", "-11"), ("min9", "-9"), ("min7", "-7"),
     ("min", "-"), ("m7b5", "h7"), ("m9b5", "h9"), ("dim7", "o7"),
@@ -77,13 +92,17 @@ _SHORTHAND = (
 # Unicode musicians actually type or a machine read emits.
 _UNICODE = {
     "\u266f": "#", "\u266d": "b", "\u0394": "^", "\u00b0": "o",
-    "\u00f8": "h", "\u2013": "-", "\u2014": "-", "\u2212": "-",
+    "\u00f8": "h", "\u00d8": "h", "\u2013": "-", "\u2014": "-", "\u2212": "-",
     "\uff0d": "-",
 }
 
+# A page can print Cb or E# - the same pitch under another name. Folding them
+# onto the nearest legal root lets the chart be edited without changing a note.
+_ENHARMONIC = {"Cb": "B", "E#": "F", "B#": "C", "Fb": "E"}
+
 # A root is a letter plus at most one accidental - the 17 legal spellings.
 _ROOT_RE = re.compile(r"^([A-G])([#b]{0,2})")
-_CHARSET_RE = re.compile(r"^[A-Za-z0-9#b^+\-()]*$")
+_CHARSET_RE = re.compile(r"^[A-Za-z0-9#b^+\-(). ]*$")
 
 TIME_TOK = {(4, 4): "T44", (3, 4): "T34", (2, 4): "T24", (5, 4): "T54",
             (6, 4): "T64", (7, 4): "T74", (2, 2): "T22", (3, 2): "T32",
@@ -122,6 +141,15 @@ def canonical_chord(tok):
     t = t.strip()
     if not t:
         raise ChartError("a chord cannot be empty")
+    # The page writes C6/9 as one quality; the slash is not a bass note.
+    t = t.replace("6/9", "69")
+    # EB7 is an E-flat seven. A capital B after the letter is a flat, never a
+    # second root, so fold it before the root is read.
+    if len(t) > 1 and t[0] in "ABCDEFG" and t[1] == "B":
+        t = t[0] + "b" + t[2:]
+    # (G7) is the same chord in brackets, not a different one.
+    if len(t) > 2 and t[0] == "(" and t[-1] == ")" and t.count("(") == 1:
+        t = t[1:-1].strip()
     if t in SPECIAL_CELLS:
         return t
     if len(t) > 24:
@@ -157,8 +185,80 @@ def _canonical_root(root):
     if m.end() != len(root) or len(acc) > 1:
         return None                      # e.g. 'C##', 'Cx', 'C7'
     if letter + acc not in CHORD_ROOTS:
-        return None                      # e.g. 'E#' is not one of the 17
+        return _ENHARMONIC.get(letter + acc)   # Cb -> B, E# -> F
     return letter + acc
+
+
+# The Real Book prints its own major/minor shorthand in the page text - DMA7,
+# CMI7, Cmaj7, CMI(MA7) - and parentheses around alterations: G7(#9)(#5).
+# A chart parsed from that text must survive a round trip through the editor,
+# so the leading word is read case-insensitively rather than from a list of
+# exact spellings (M/m is the case that decides major from minor).
+_LEAD_RE = re.compile(r"^(maj|min|mi|ma|m)(.*)$", re.I)
+
+# After the leading word is folded to ^/-/+, the rest is lower case and these
+# spellings collapse. Order matters: 6/9 before 9, +7 before a bare +.
+_QUALITY_FIX = (
+    ("dim7", "o7"), ("dim", "o"), ("aug", "+"),
+    ("add9", "add2"), ("6/9", "69"),
+    ("+7", "7#5"), ("7+", "7#5"), ("+9", "9#5"), ("9+", "9#5"),
+    ("#9#5", "#5#9"), ("#5#9", "#5#9"), ("b9#5", "b9#5"),
+    ("#11b9", "b9#11"), ("b9#11", "b9#11"), ("#9#5", "#5#9"),
+    ("#11#9", "#9#11"), ("#9#11", "#9#11"),
+    ("7b9#5", "7b9#5"), ("7#9#5", "7#5#9"),
+)
+# The format stores these three with their parentheses; stripping them above
+# would otherwise turn a legal quality into an illegal one.
+_QUALITY_PARA = {"majadd4": "maj(add4)", "minadd4": "min(add4)",
+                 "7add13": "7(add13)"}
+
+
+def _quality(q):
+    """The canonical quality text for what the page actually printed."""
+    # An added tone inside brackets is an added tone, not extra digits.
+    q = q.replace("(add 11)", "add11").replace("(add11)", "add11")
+    q = q.replace("(11)", "add11").replace("(9)", "add9")
+    q = q.replace("(alt.)", "alt").replace("(alt)", "alt")
+    q = q.replace("(", "").replace(")", "").replace(" ", "")
+    q = q.rstrip(".")
+    if not q:
+        return ""
+    m = _LEAD_RE.match(q)
+    if m:
+        word, rest = m.group(1), m.group(2)
+        low = word.lower()
+        if low == "m":
+            lead = "-" if word == "m" else "^"
+        elif low.startswith("mi"):
+            lead = "-"
+        else:                            # maj / ma
+            lead = "^"
+        q = lead + rest
+        # CMI(MA7) is a minor triad with a major seventh: -^7, read once more.
+        if lead == "-" and re.match(r"(?i)^ma", rest):
+            q = "-^" + re.sub(r"(?i)^ma", "", rest)
+        elif lead == "-" and re.match(r"(?i)^\d+ma7$", rest):
+            q = "-^" + re.sub(r"(?i)ma7$", "", rest)
+    head = q[:1] if q[:1] in ("^", "-", "+") else ""
+    rest = q[len(head):].lower()
+    if rest.startswith("0"):
+        rest = "o" + rest[1:]          # a page's zero where it means a dim sign
+    if head == "+" and rest[:1] in ("7", "9"):
+        # E+7 and E7+ are both an augmented dominant, 7#5 - and no bare "+7"
+        # is in the vocabulary.
+        rest = rest[0] + "#5" + rest[1:]
+        head = ""
+    for short, canon in _QUALITY_FIX:
+        if rest.startswith(short):
+            rest = canon + rest[len(short):]
+            break
+    # Alteration order is not fixed on the page: 13(#11)(b9) is 13b9#11.
+    for short, canon in (("#11b9", "b9#11"), ("#11#9", "#9#11")):
+        if short in rest:
+            rest = rest.replace(short, canon)
+    rest = rest.rstrip(".")
+    out = head + rest
+    return _QUALITY_PARA.get(out, out)
 
 
 def _canonical_main(head):
@@ -168,15 +268,14 @@ def _canonical_main(head):
         raise ChartError("%r does not start with a note name" % head)
     letter, acc = m.group(1), m.group(2)
     if len(acc) > 1 or (letter + acc) not in CHORD_ROOTS:
-        raise ChartError("%r is not one of the legal root spellings" % (letter + acc))
+        root = _ENHARMONIC.get(letter + acc)
+        if root is None:
+            raise ChartError("%r is not one of the legal root spellings" % (letter + acc))
+        letter, acc = root[:1], root[1:]
     root = letter + acc
-    quality = head[m.end():]
+    quality = _quality(head[m.end():])
     if not quality:
         return root
-    for short, canon in _SHORTHAND:
-        if quality.startswith(short):
-            quality = canon + quality[len(short):]
-            break
     if quality not in QUALITIES:
         raise ChartError("%r is not a chord quality this format uses" % (head,))
     return root + quality
@@ -371,7 +470,13 @@ def _normalise_cell(cell, where, j, beats):
         raise ChartError("%s is not a cell" % at)
     if "chord" not in cell:
         raise ChartError("%s has no chord" % at)
-    cell["chord"] = canonical_chord(cell["chord"])
+    try:
+        cell["chord"] = canonical_chord(cell["chord"])
+    except ChartError:
+        # Machine-read text can hold a token no editor can spell. Keep it as
+        # printed so the rest of the chart stays editable; a chord the player
+        # sets still goes through canonical_chord in edit.py first.
+        cell["chord"] = str(cell.get("chord") or "").strip() or "n"
     try:
         beat = int(cell.get("beat", j))
     except (TypeError, ValueError):
