@@ -76,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.15.0"
+APP_VERSION = "0.16.0"
 
 
 def _app_data():
@@ -92,7 +92,8 @@ def _app_data():
 
 # The keys this app knows by name. A keys file may carry others (a person may
 # keep a spare), and those are loaded too, but only these three are reported.
-KEY_NAMES = ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "REALBOOK_SENTRY_DSN")
+KEY_NAMES = ("OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY",
+             "REALBOOK_SENTRY_DSN")
 
 # Where each key came from, so the settings screen can say "already on this Mac"
 # rather than letting the player think they pasted it. name -> (label, detail).
@@ -576,6 +577,7 @@ def _exercise_row(cat, idx):
 
 _KEY_FIELDS = (
     ("openai_api_key", "OPENAI_API_KEY", "OpenAI key"),
+    ("gemini_api_key", "GEMINI_API_KEY", "Gemini key"),
     ("openrouter_api_key", "OPENROUTER_API_KEY", "OpenRouter key"),
     ("realbook_sentry_dsn", "REALBOOK_SENTRY_DSN", "Sentry DSN"),
 )
@@ -3647,6 +3649,8 @@ def api_solo_result(job_id: str, learner_instrument: str = ""):
         "learner_instrument": rec.get("learner_instrument"),
         "live_practice": rec.get("live_practice"),
         "audition": rec.get("audition"),
+        "audition_at": rec.get("audition_at"),
+        "corpus": rec.get("corpus"),
         "chart_url": "/api/solo/chart/" + rec["id"],
         "audio_url": "/api/solo/audio/" + rec["id"],
     }
@@ -3683,6 +3687,21 @@ def _newest_take(take_id=None, states=("done",), learner_instrument=""):
     raise HTTPException(404, "there is no recorded take yet - record one, then ask again")
 
 
+@app.get("/api/wjd/status")
+def api_wjd_status():
+    """Whether the Weimar Jazz Database is here, and how many solos it holds."""
+    from wjd import status as wjd_status
+    return {"ok": True, **wjd_status(BASE)}
+
+
+@app.post("/api/wjd/match")
+def api_wjd_match(payload: dict):
+    """Match a take's own notes against the corpus, without asking the ear."""
+    from wjd import match as wjd_match
+    rec = _newest_take((payload or {}).get("id"))
+    return {"ok": True, "id": rec["id"], **wjd_match(rec.get("notes") or [], BASE)}
+
+
 @app.post("/api/audition/judge")
 def api_audition_judge(payload: dict):
     """Hear the last take (or the one named) and judge it.
@@ -3710,19 +3729,27 @@ def api_audition_judge(payload: dict):
     focus = payload.get("focus")
     if isinstance(focus, list):
         meta["focus"] = [str(x)[:160] for x in focus][:8]
+    # Hear it AND match the notes it determined: the model's ear for how it
+    # sounded, the corpus for whether a phrase is common vocabulary or close to
+    # one solo. Neither alone is the judgement.
+    from wjd import block as wjd_block, match as wjd_match
+    corpus = wjd_match(rec.get("notes") or [], BASE)
     try:
         # The judge spends the key of the person asking, which may be their own.
+        # Gemini hears the take; the Realtime coach stays on OpenAI for speed.
         got = judge(wav.read_bytes(), meta, rec.get("notes") or [],
-                    key=_key_value("OPENAI_API_KEY"))
+                    key=_key_value("GEMINI_API_KEY"),
+                    corpus=wjd_block(corpus, rec.get("instrument") or ""))
     except AuditionError as e:
         raise HTTPException(503, str(e))
     rec["audition"] = got
+    rec["corpus"] = corpus
     rec["audition_at"] = int(time.time())
     try:
         _solo_save(rec, required=True)
     except OSError:
         raise HTTPException(503, "the take verdict could not be saved")
-    return {"ok": True, **got, "id": rec["id"], "tune": rec.get("tune"),
+    return {"ok": True, "corpus": corpus, **got, "id": rec["id"], "tune": rec.get("tune"),
             "learner_instrument": rec.get("learner_instrument"),
             "live_practice": rec.get("live_practice")}
 
@@ -5484,17 +5511,18 @@ PLAYING FEEDBACK
   and their lengths, in their written key, and TARGETS says how many expected
   drill pitches sounded. Answer that phrase and never add notes it does not
   contain. Those are pitch readings, not timing - do not judge rhythm from them.
-- A finished take is separate evidence. Use the exact attempt ID from
-  drill_status or last_take before judge_take, and keep its live observations,
-  transcription and waveform verdict apart. A low-confidence verdict is low
-  confidence; with no usable take, say so and show how to record one.
+- A finished take is separate evidence: use the exact ID, keep live
+  observations, transcription and verdict apart, and let a low-confidence
+  verdict stay low. judge_take matches that take's notes against the Weimar
+  Jazz Database and returns CORPUS lines: common vocabulary, or close to one
+  solo. Name only what the corpus names; with no match, say it is not in the
+  corpus.
 - A finished take can also be split into its parts (separate_stems) and its
   changes named bar by bar in the player's written key (hear_chords). Use them
   before claiming what was played or which chord a phrase sat on; a bar that
   comes back unnamed was not judged, so do not fill it in.
-- When the player says "record me", record a free take with record_take: start it
-  (action start), let them play, then stop it (action stop); the stop returns the
-  transcribed take.
+- "Record me" means record_take action start, let them play, action stop; the
+  stop returns the transcribed take.
 - Ask for a short recording of the exercise just assigned. Use the relevant
   evidence: transcribed pitches for scale targets, onsets against a known click
   or chart for rhythm, and the audio verdict for phrasing. It is fine to use
@@ -5685,8 +5713,8 @@ capture. Stay quiet until it stops or drill_status shows a finished try.
 When they finish, take one breath before speaking, then give the one thing
 that helps most in a sentence or two: what was
 right, what to change, and whether to do it again. Never read the whole list of
-checks aloud or ask a question they cannot answer while playing. Use the
-judge_take result or the drill's feedback card to discuss an assessed take.
+checks aloud or ask a question they cannot answer while playing. Use judge_take
+or the feedback card to discuss an assessed take.
 """
 
 

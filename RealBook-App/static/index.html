@@ -3588,11 +3588,16 @@ window.Coach = {
         }
 
         case 'judge_take': {
-          const takeId = args.id || (window.Drill && (await Drill.lastTake())?.id);
+          const lastTake = window.Drill ? await Drill.lastTake() : null;
+          const takeId = args.id || (lastTake && lastTake.id);
           if (!takeId) return { ok: false, error: 'There is no finished take for the current learner.' };
+          // The drill's own missed bars travel with the request, so the fix the ear
+          // gives is about a real bar of this drill rather than generic advice.
+          const missed = (lastTake && lastTake.id === takeId && lastTake.graded
+                          && lastTake.graded.misses) || [];
           const jr = await fetch('/api/audition/judge', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: takeId }),
+            body: JSON.stringify(missed.length ? { id: takeId, focus: missed } : { id: takeId }),
           });
           const jd = await jr.json().catch(() => ({}));
           if (!jr.ok) return { ok: false, error: (jd && jd.detail) || ('HTTP ' + jr.status) };
@@ -7204,7 +7209,26 @@ const FirstRun = (() => {
       (v.summary ? '<p>' + esc1(v.summary) + '</p>' : '') +
       (v.fix ? '<p><b>Fix:</b> ' + esc1(v.fix) + '</p>' : '') +
       (v.bars ? '<p><b>Bars:</b> ' + esc1(v.bars) + '</p>' : '') +
+      (corpusLine(d) ? '<p>' + corpusLine(d) + '</p>' : '') +
       '<div class="cap">Confidence: ' + esc1(v.confidence || 'unknown') + '</div></div>';
+  }
+  // What the phrase matched in the Weimar Jazz Database (ODbL). It says which
+  // player and tune only because the corpus named them, and it says so plainly
+  // when nothing matched, instead of inventing an influence.
+  function corpusLine(d){
+    const c = d && d.corpus;
+    if (!c) return '';
+    const esc1 = s => String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+    if (!c.available) return '<b>Corpus:</b> the solo database is not available, so nothing is claimed about echoes.';
+    const ps = c.phrases || [];
+    if (!ps.length) return '<b>Corpus:</b> no phrase in this take matched the jazz solo corpus.';
+    return '<b>Corpus:</b> ' + ps.slice(0, 3).map(p => {
+      const rare = /^rare/.test(String(p.rarity || ''));
+      const who = [p.performer, p.title].filter(Boolean).join(', ');
+      const where = (p.bar != null && p.bar !== '') ? ' bar ' + p.bar : '';
+      return esc1(p.notes + ' notes, ' + (rare ? 'close to one solo' : 'common vocabulary') +
+                  (who ? ' - ' + who + where : ''));
+    }).join('; ');
   }
   async function judgeTake(){
     const btn = document.querySelector('#solo-judge');
