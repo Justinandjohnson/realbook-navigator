@@ -62,3 +62,6 @@ RealBook-App/*.wav
 coach_learner.json
 coach_terms.json
 drills/drill_log.jsonl
+
+# the Weimar Jazz Database is 42 MB of ODbL data, not source
+wjd/
