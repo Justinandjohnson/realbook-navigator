@@ -563,7 +563,7 @@ _r = c.get("/api/settings")
 _sd = _r.json() if _r.status_code == 200 else {}
 check("the settings answer with the version and the keys it knows",
       _r.status_code == 200 and _sd.get("version") == server.APP_VERSION
-      and len(_sd.get("keys") or []) == 3
+      and len(_sd.get("keys") or []) == 4
       and _sd.get("data_root") and _sd.get("keys_file"),
       f"{_sd.get('version')} · {len(_sd.get('keys') or [])} keys")
 
@@ -3024,6 +3024,67 @@ with _tf.TemporaryDirectory(prefix="rb-allow-") as _d:
     check("allow: no allowance answer carries a key",
           __import__("re").search(r"sk-[A-Za-z0-9_-]{20,}", str(_own)) is None)
 server.BASE = _old_base
+
+# ------------------------------------------------ the corpus and the ear (0.16.0)
+import wjd as _wjd
+
+_flat = _wjd.match([{"midi": 72}] * 8, server.BASE)
+check("wjd: one repeated pitch is not a phrase from a famous solo",
+      isinstance(_flat.get("phrases"), list) and _flat["phrases"] == []
+      and "No phrase" in str(_flat.get("note") or ""),
+      f"phrases={len(_flat.get('phrases') or [])} note={str(_flat.get('note'))[:60]}")
+
+_aud = (server.APP / "audition.py").read_text(encoding="utf-8")
+check("judge: the ear is Gemini, and a busy model gets three tries",
+      "gemini-4-hydrogen" in _aud
+      and "GEMINI_API_KEY" in _aud
+      and "x-goog-api-key" in _aud
+      and "for attempt in (1, 2, 3)" in _aud
+      and "api.openai.com" not in _aud,
+      f"openai_ref={'api.openai.com' in _aud}")
+
+try:
+    _a_take = server._newest_take(states=("done",))
+except Exception:
+    _a_take = None
+if _a_take:
+    _r = c.get("/api/solo/result/" + _a_take["id"])
+    _j = _r.json() if _r.status_code == 200 else {}
+    check("result: a take can say when it was judged, and what it matched",
+          _r.status_code == 200 and "audition_at" in _j and "corpus" in _j
+          and "audition" in _j,
+          f"status={_r.status_code} keys={sorted(k for k in ('audition','audition_at','corpus') if k in _j)}")
+
+_ci = " ".join(server.COACH_INSTRUCTIONS.split())   # the prompt is hard-wrapped
+check("prompt: the coach may quote the corpus and must say when it has none",
+      "Weimar Jazz Database" in _ci
+      and "CORPUS lines" in _ci
+      and "not in the corpus" in _ci,
+      "corpus rule present")
+
+import json as _json
+import tools.catalog as _cat
+_sent = (len(server.COACH_INSTRUCTIONS)
+         + len(_json.dumps(_cat.as_realtime("voice")))
+         + len(server._learner_brief()))
+check("prompt: the whole brief still fits the realtime budget",
+      _sent <= _cat.REALTIME_BUDGET,
+      f"{_sent} of {_cat.REALTIME_BUDGET}")
+
+# ------------------------------------------------ the judge sees the whole take (0.16.0)
+from pathlib import Path as _Path
+_aud = (_Path(server.APP) / "audition.py").read_text(encoding="utf-8")
+_wjd = (_Path(server.APP) / "wjd.py").read_text(encoding="utf-8")
+_page2 = (server.STATIC / "index.html").read_text(encoding="utf-8")
+check("judge: the transcription is the whole take, not its first 48 notes",
+      "notes[:48]" not in _aud and "notes[:400]" in _aud,
+      "sliced48=%s whole=%s" % ("notes[:48]" in _aud, "notes[:400]" in _aud))
+check("corpus: every candidate is kept until the rarest are chosen",
+      "limit * 3" not in _wjd,
+      "cap=%s" % ("limit * 3" in _wjd))
+check("judge: the coach hands the ear the bars the drill missed",
+      "focus: missed" in _page2 and "graded.misses" in _page2.replace("graded\n", "graded "),
+      "focus=%s" % ("focus: missed" in _page2))
 
 print()
 if fails:

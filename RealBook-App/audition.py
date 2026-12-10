@@ -4,11 +4,15 @@ The transcriber turns a take into bar/beat/note rows. That is a measurement, not
 an opinion: it cannot say a phrase swung, that the tone thinned out, that the
 line rushed the changes. A model that actually hears the audio can.
 
-This module sends the take itself to OpenAI's audio model (`gpt-audio` over
-chat/completions, which accepts a base64 WAV in the message) together with the
+This module sends the take itself to Gemini (`gemini-4-hydrogen` over
+generateContent, which accepts a base64 WAV as inline_data) together with the
 chart it was supposed to make, and asks for one JSON verdict. One method, no
 fallbacks: a missing key, a refused model or an unreadable answer comes back as
 a plain sentence a person can read.
+
+The live voice coach is a different model on purpose: it stays on OpenAI
+Realtime, because that is the low-latency conversation path. This judge only
+runs after a take is finished, so it can afford a listening model that thinks.
 """
 from __future__ import annotations
 
@@ -19,8 +23,9 @@ import time
 import urllib.error
 import urllib.request
 
-MODEL = "gpt-audio"
-ENDPOINT = "https://api.openai.com/v1/chat/completions"
+MODEL = "gemini-4-hydrogen"
+ENDPOINT = ("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
+            % MODEL)
 MAX_BYTES = 24 * 1024 * 1024          # the request carries the audio as base64
 
 _SYSTEM = (
@@ -42,16 +47,47 @@ _SHAPE = (
     '"confidence":"high|medium|low"}}'
 )
 
+# The schema is what makes the answer machine-readable; the shape text above is
+# what keeps the wording right, so the prompt carries both.
+_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "heard": {
+            "type": "object",
+            "properties": {
+                "notes": {"type": "integer"},
+                "words": {"type": "string"},
+                "range": {"type": "string"},
+                "tempo": {"type": "string"},
+                "tone": {"type": "string"},
+            },
+            "required": ["notes", "words", "range", "tempo", "tone"],
+        },
+        "verdict": {
+            "type": "object",
+            "properties": {
+                "summary": {"type": "string"},
+                "strengths": {"type": "array", "items": {"type": "string"}},
+                "fix": {"type": "string"},
+                "bars": {"type": "string"},
+                "confidence": {"type": "string"},
+            },
+            "required": ["summary", "strengths", "fix", "bars", "confidence"],
+        },
+    },
+    "required": ["heard", "verdict"],
+}
+
 
 class AuditionError(ValueError):
     """The take could not be judged, with a plain reason."""
 
 
 def _key(value=None):
-    key = (value or "").strip() or (os.environ.get("OPENAI_API_KEY") or "").strip()
+    key = (value or "").strip() or (os.environ.get("GEMINI_API_KEY") or "").strip()
     if not key:
         raise AuditionError(
-            "there is no OPENAI_API_KEY on this machine, so the take cannot be heard")
+            "there is no GEMINI_API_KEY on this machine, so the take cannot be heard")
     return key
 
 
@@ -70,13 +106,17 @@ def _prompt(meta, notes):
     if tempo:
         lines.append("Target tempo: %s bpm, %s beats a bar." % (tempo, beats or 4))
     if isinstance(chords, list) and chords:
-        lines.append("The changes: " + ", ".join(str(c) for c in chords[:64]) + ".")
+        lines.append("The changes: " + ", ".join(str(c) for c in chords[:128]) + ".")
     if notes:
+        # Every note of the take, not the first 48: a 144-note solo judged from a
+        # third of itself is exactly the cut-off slice this app must not produce.
+        # 400 covers any take a player records; past that the count is said plainly.
         shown = "; ".join(
             "%s bar %s beat %s" % (n.get("name"), n.get("bar"), n.get("beat"))
-            for n in notes[:48] if isinstance(n, dict))
+            for n in notes[:400] if isinstance(n, dict))
         if shown:
-            lines.append("The machine transcription of this same take: " + shown + ".")
+            more = "" if len(notes) <= 400 else " (first 400 of %d notes)" % len(notes)
+            lines.append("The machine transcription of this same take%s: " % more + shown + ".")
     lines.append(
         "The app has already measured the notes of this take; do not name pitches "
         "or invent notes. Judge time, tone, phrasing, articulation, dynamics and how "
@@ -97,7 +137,7 @@ def _prompt(meta, notes):
 def _post(body, key, timeout):
     req = urllib.request.Request(
         ENDPOINT, data=json.dumps(body).encode(),
-        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+        headers={"x-goog-api-key": key, "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
 
@@ -165,7 +205,18 @@ def _measured(heard, notes):
     return out
 
 
-def judge(wav, meta=None, notes=None, timeout=120, key=None):
+def _answer_text(data):
+    """Join every text part the model returned.
+
+    Gemini can answer in several parts, may attach a thought signature, and puts
+    the JSON in the text itself - so the parts are joined and the object is read
+    between the first '{' and the last '}'.
+    """
+    parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+    return "".join(p.get("text") or "" for p in parts if isinstance(p, dict)).strip()
+
+
+def judge(wav, meta=None, notes=None, timeout=120, key=None, corpus=None):
     """Hear one take and return {heard, verdict, model, seconds, raw}.
 
     `wav` is the take's bytes (22 050 Hz mono 16-bit, what the recorder writes),
@@ -177,35 +228,36 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None):
     if len(wav) > MAX_BYTES:
         raise AuditionError("that take is too large to send for a listen")
     key = _key(key)
+    text = _prompt(meta, notes)
+    if corpus:
+        # Evidence from the Weimar Jazz Database, matched on the notes this take
+        # determined. It is quoted, never paraphrased, so no player or bar can be
+        # invented around it.
+        text = text + "\n\n" + str(corpus)
     body = {
-        "model": MODEL,
-        "modalities": ["text"],
-        "messages": [
-            {"role": "system", "content": _SYSTEM},
-            {"role": "user", "content": [
-                {"type": "text", "text": _prompt(meta, notes)},
-                {"type": "input_audio",
-                 "input_audio": {"data": base64.b64encode(wav).decode(), "format": "wav"}},
-            ]},
-        ],
+        "systemInstruction": {"parts": [{"text": _SYSTEM}]},
+        "contents": [{"role": "user", "parts": [
+            {"text": text},
+            {"inline_data": {"mime_type": "audio/wav",
+                             "data": base64.b64encode(wav).decode()}},
+        ]}],
+        "generationConfig": {"responseMimeType": "application/json",
+                             "responseSchema": _SCHEMA},
     }
     started = time.time()
     last = None
-    for attempt in (1, 2):
+    for attempt in (1, 2, 3):
         try:
             data = _post(body, key, timeout)
             break
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:300]
-            # An account with no credits answers 429 for every call, retrying will
-            # never fix it, and the raw provider JSON tells the player nothing.
-            # This is the one 429 worth naming plainly and not retrying.
-            if e.code == 429 and "insufficient_quota" in detail:
+            # A missing or unauthorised key will never succeed on a retry, and the
+            # raw provider JSON tells the player nothing.
+            if e.code in (401, 403):
                 raise AuditionError(
-                    "the ear cannot listen because the OpenAI account has run out "
-                    "of credits - add credits at "
-                    "https://platform.openai.com/settings/organization/billing/ "
-                    "and it will work again. Nothing else in the app needs it.")
+                    "the ear cannot listen because the Gemini key was refused - "
+                    "check the key in Settings and try again.")
             last = AuditionError("the ear could not be reached: %s %s" % (e.code, detail))
             if e.code not in (429, 500, 502, 503, 504):
                 raise last
@@ -213,12 +265,12 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None):
             last = AuditionError("the ear could not be reached: %s" % e.reason)
         except Exception as e:                                   # noqa: BLE001
             raise AuditionError("the ear could not be reached: %s" % e)
-        if attempt == 1:
-            time.sleep(1.5)          # one retry: a listening service rate-limits
+        # A listening model that is momentarily busy must not fail the player's
+        # take: two waits, then the provider's own sentence is reported.
+        time.sleep(2.0 if attempt == 1 else 5.0)
     else:
         raise last
-    text = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
-    text = text.strip()
+    text = _answer_text(data)
     if text.startswith("```"):
         text = text.strip("`")
         text = text.split("\n", 1)[1] if "\n" in text else text
@@ -233,7 +285,7 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None):
         return {
             "heard": _measured(got.get("heard") or {}, notes),
             "verdict": got["verdict"],
-            "model": (data.get("model") or MODEL),
+            "model": (data.get("modelVersion") or MODEL),
             "seconds": round(time.time() - started, 2),
             "raw": text[:2000],
         }
@@ -258,7 +310,7 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None):
             "confidence": "low",
         },
         "in_words": True,
-        "model": (data.get("model") or MODEL),
+        "model": (data.get("modelVersion") or MODEL),
         "seconds": round(time.time() - started, 2),
         "raw": text[:2000],
     }
