@@ -246,7 +246,10 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None, corpus=None):
     }
     started = time.time()
     last = None
-    for attempt in (1, 2, 3):
+    # A listening model that is momentarily busy must not lose the player's take.
+    # Five tries over roughly forty seconds rides out a demand spike; a missing or
+    # refused key still fails at once, because no retry can fix it.
+    for attempt in (1, 2, 3, 4, 5):
         try:
             data = _post(body, key, timeout)
             break
@@ -258,16 +261,19 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None, corpus=None):
                 raise AuditionError(
                     "the ear cannot listen because the Gemini key was refused - "
                     "check the key in Settings and try again.")
-            last = AuditionError("the ear could not be reached: %s %s" % (e.code, detail))
+            if e.code in (429, 500, 502, 503, 504):
+                last = AuditionError(
+                    "the ear is busy right now - the listening model is saturated, "
+                    "so this take was not judged. Try again in a minute.")
+            else:
+                last = AuditionError("the ear could not be reached: %s %s" % (e.code, detail))
             if e.code not in (429, 500, 502, 503, 504):
                 raise last
         except urllib.error.URLError as e:
             last = AuditionError("the ear could not be reached: %s" % e.reason)
         except Exception as e:                                   # noqa: BLE001
             raise AuditionError("the ear could not be reached: %s" % e)
-        # A listening model that is momentarily busy must not fail the player's
-        # take: two waits, then the provider's own sentence is reported.
-        time.sleep(2.0 if attempt == 1 else 5.0)
+        time.sleep((2.0, 5.0, 10.0, 20.0)[attempt - 1])
     else:
         raise last
     text = _answer_text(data)
