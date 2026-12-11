@@ -4,11 +4,12 @@ The transcriber turns a take into bar/beat/note rows. That is a measurement, not
 an opinion: it cannot say a phrase swung, that the tone thinned out, that the
 line rushed the changes. A model that actually hears the audio can.
 
-This module sends the take itself to Gemini (`gemini-4-hydrogen` over
-generateContent, which accepts a base64 WAV as inline_data) together with the
-chart it was supposed to make, and asks for one JSON verdict. One method, no
-fallbacks: a missing key, a refused model or an unreadable answer comes back as
-a plain sentence a person can read.
+This module sends the take itself to Gemini (generateContent, which accepts a
+base64 WAV as inline_data) together with the chart it was supposed to make, and
+asks for one JSON verdict. The models are one ordered path rather than a menu: if
+the strongest ear is out of quota or saturated, the next one hears the same take.
+A missing key, a refused key or an unreadable answer comes back as a plain
+sentence a person can read, never as provider JSON.
 
 The live voice coach is a different model on purpose: it stays on OpenAI
 Realtime, because that is the low-latency conversation path. This judge only
@@ -23,12 +24,22 @@ import time
 import urllib.error
 import urllib.request
 
-# The ear is one ordered path, never a menu: the primary model first, then the
-# Gemini 4 / 3.8 backups the player asked for, then 3.7-flash, which answered
-# audio on this key when the others were saturated. A model that cannot answer
-# does not fail the take; the next one hears it.
-MODELS = ("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.7-flash")
+# The ear is one ordered path, never a menu: the strongest listening model
+# first, then the Gemini 4 / 3.8 backups the player asked for, then 3.7-flash,
+# then 2.5-flash - measured on this key at 6.5 s for a real take while every
+# 4-family model was out of quota and 3.8-flash held the line open for 70 s.
+# The order is measured, not chosen by name: hydrogen is the strongest ear, and
+# 2.5-flash is the one model measured answering this key's audio in 6.5 s when
+# the 3.8/3.7 line was saturated or holding the line open. The 3.8 backup the
+# player asked for comes after the dependable one so a busy week cannot leave a
+# take unjudged - a backup that never gets its turn is not a backup.
+MODELS = ("gemini-4-hydrogen", "gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.7-flash")
 MODEL = MODELS[0]
+# Per-model socket timeouts, and a ceiling on the whole chain. A model that
+# stalls must cost one bounded wait, not the player's afternoon, and the budget
+# is divided so the last model always gets a real turn.
+MODEL_TIMEOUTS = (40.0, 20.0, 20.0, 20.0)
+CHAIN_SECONDS = 96.0
 ENDPOINT = ("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
             % MODEL)
 MAX_BYTES = 24 * 1024 * 1024          # the request carries the audio as base64
@@ -252,48 +263,58 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None, corpus=None):
                              "responseSchema": _SCHEMA},
     }
     started = time.time()
+    deadline = started + CHAIN_SECONDS
     last = None
     data = None
-    # A listening model that is momentarily busy must not lose the player's take.
-    # Five tries over roughly forty seconds rides out a demand spike; if the model
-    # stays saturated the next model in MODELS hears the same take; a missing or
-    # refused key still fails at once, because no retry and no model can fix it.
+    # A busy or stalling model must not lose the player's take: the next model in
+    # MODELS hears the same audio. The chain is bounded by CHAIN_SECONDS so a
+    # saturation cannot turn a judgement into an indefinite wait, and a missing
+    # or refused key still fails at once because no retry and no model can fix it.
     for index, model in enumerate(MODELS):
-      # The primary gets a little patience; a backup that is also saturated must
-      # not hold the player for minutes, so it is tried twice and then the next.
-      attempts = (1, 2, 3) if index == 0 else (1, 2)
-      for attempt in attempts:
-        try:
-            data = _post(body, key, timeout, model)
-            break
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:300]
-            # A missing or unauthorised key will never succeed on a retry, and the
-            # raw provider JSON tells the player nothing.
-            if e.code in (401, 403):
-                raise AuditionError(
-                    "the ear cannot listen because the Gemini key was refused - "
-                    "check the key in Settings and try again.")
-            if e.code in (429, 500, 502, 503, 504):
+        # The strongest ear gets a second try; a backup that is also busy must not
+        # hold the player, so each backup is tried once and then the next.
+        attempts = (1, 2) if index == 0 else (1,)
+        for attempt in attempts:
+            left = deadline - time.time()
+            if left < 6:
+                break
+            # Never let an earlier model spend the budget of the ones after it:
+            # each try may use at most an equal share of what is left.
+            share = left / max(1, len(MODELS) - index)
+            try:
+                data = _post(body, key, min(MODEL_TIMEOUTS[index], left, max(6.0, share)), model)
+                break
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode("utf-8", "replace")[:300]
+                # A missing or unauthorised key will never succeed on a retry, and
+                # the raw provider JSON tells the player nothing.
+                if e.code in (401, 403):
+                    raise AuditionError(
+                        "the ear cannot listen because the Gemini key was refused - "
+                        "check the key in Settings and try again.")
+                if e.code in (429, 500, 502, 503, 504):
+                    last = AuditionError(
+                        "the ear is busy right now - every listening model was "
+                        "saturated, so this take was not judged. Try again in a minute.")
+                else:
+                    last = AuditionError("the ear could not be reached: %s %s" % (e.code, detail))
+                    raise last
+            except urllib.error.URLError as e:
+                last = AuditionError("the ear could not be reached: %s" % e.reason)
+            except Exception:                                    # noqa: BLE001
+                # A read timeout is a model holding the line open, which is another
+                # way of being busy - it must not stop the next model.
                 last = AuditionError(
-                    "the ear is busy right now - the listening model is saturated, "
-                    "so this take was not judged. Try again in a minute.")
-            else:
-                last = AuditionError("the ear could not be reached: %s %s" % (e.code, detail))
-            if e.code not in (429, 500, 502, 503, 504):
-                raise last
-        except urllib.error.URLError as e:
-            last = AuditionError("the ear could not be reached: %s" % e.reason)
-        except Exception as e:                                   # noqa: BLE001
-            raise AuditionError("the ear could not be reached: %s" % e)
-        time.sleep((2.0, 5.0)[attempt - 1] if index == 0 else 2.0)
-      else:
-        continue
-      break
-    else:
-        raise last
+                    "the ear is busy right now - a listening model did not answer in "
+                    "time, so this take was not judged. Try again in a minute.")
+            if index == 0 and attempt == 1:
+                time.sleep(2.0)
+        if data is not None:
+            break
     if data is None:
-        raise last
+        raise last or AuditionError(
+            "the ear is busy right now - no listening model answered, so this take "
+            "was not judged. Try again in a minute.")
     text = _answer_text(data)
     if text.startswith("```"):
         text = text.strip("`")

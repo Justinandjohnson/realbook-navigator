@@ -3136,7 +3136,7 @@ _page_src = (server.STATIC / "index.html").read_text(encoding="utf-8")
 check("judge: a saturated chain says so plainly instead of a provider error",
       "for attempt in attempts:" in _aud
       and "the ear is busy right now" in _aud
-      and "(2.0, 5.0)[attempt - 1] if index == 0 else 2.0" in _aud,
+      and "if index == 0 and attempt == 1:" in _aud,
       "chain attempts plain=True")
 check("agent: open_tune takes q, and tells an agent that gave no title",
       "args.q || args.title" in _page_src
@@ -3146,10 +3146,25 @@ check("agent: open_tune takes q, and tells an agent that gave no title",
 # ------------------------------------------------ a backup model hears the take too (0.16.4)
 check("judge: one ordered chain of listening models, the backup asked for and a last resort",
       "gemini-4-hydrogen" in _aud and "gemini-3.8-flash" in _aud and "gemini-3.7-flash" in _aud
+      and "gemini-2.5-flash" in _aud
       and "MODEL = MODELS[0]" in _aud
       and "for index, model in enumerate(MODELS):" in _aud
-      and "attempts = (1, 2, 3) if index == 0 else (1, 2)" in _aud,
+      and "attempts = (1, 2) if index == 0 else (1,)" in _aud,
       "chain=True patience=split")
+check("judge: a stalling model costs one bounded wait, not the whole judgement",
+      "MODEL_TIMEOUTS = (40.0, 20.0, 20.0, 20.0)" in _aud
+      and "CHAIN_SECONDS = 96.0" in _aud
+      and "share = left / max(1, len(MODELS) - index)" in _aud
+      and "min(MODEL_TIMEOUTS[index], left, max(6.0, share))" in _aud
+      and "if left < 6:" in _aud,
+      "bounded=True")
+# The dependable ear comes before the busy family, or a saturated week leaves
+# every take unjudged - which is exactly what the shipped build did.
+_chain = _aud[_aud.index("MODELS = ("):_aud.index("MODEL = MODELS[0]")]
+check("judge: the dependable model is tried before the busy ones can use the budget",
+      _chain.index("gemini-2.5-flash") < _chain.index("gemini-3.8-flash")
+      and _chain.index("gemini-2.5-flash") < _chain.index("gemini-3.7-flash"),
+      "order=" + _chain.splitlines()[0][:90])
 
 print()
 if fails:
