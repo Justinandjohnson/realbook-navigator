@@ -85,6 +85,7 @@ cd "$APP"
   --specpath "$(native "$APP")/build" \
   --add-data "$(native "$APP")/static:static" \
   --add-data "$(native "$APP")/coach:coach" \
+  --add-data "$(native "$APP")/jam_essentials.json:." \
   --add-data "$(native "$APP")/solo:solo" \
   --add-data "$(native "$LIB")/fingerings:fingerings" \
   --add-data "$(native "$APP")/isolate/models:isolate/models" \

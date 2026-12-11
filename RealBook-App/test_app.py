@@ -3121,6 +3121,15 @@ check("keys: a saved key is a fingerprint and a length, never its characters",
       and str(len("sample-key-abcdefghijklmnopqrstuvwxyz")) in _m and server._masked("") == "",
       _m)
 
+# ------------------------------------------------ the essentials list ships with the app (0.16.2)
+_side = (_Path(server.APP) / "src-tauri" / "scripts" / "build-sidecar.sh").read_text(encoding="utf-8")
+_jam = c.get("/api/jam")
+_jd = _jam.json() if _jam.status_code == 200 else {}
+check("pack: the jam essentials list is compiled into the app that ships",
+      "jam_essentials.json" in _side
+      and isinstance(_jd.get("tiers"), list) and len(_jd["tiers"]) > 0,
+      f"tiers={len(_jd.get('tiers') or [])} bundled={'jam_essentials.json' in _side}")
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")
