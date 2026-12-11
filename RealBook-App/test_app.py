@@ -3039,7 +3039,7 @@ check("judge: the ear is Gemini, and a busy model gets several tries",
       "gemini-4-hydrogen" in _aud
       and "GEMINI_API_KEY" in _aud
       and "x-goog-api-key" in _aud
-      and "for attempt in (1, 2, 3, 4, 5)" in _aud
+      and "for attempt in attempts:" in _aud
       and "api.openai.com" not in _aud,
       f"openai_ref={'api.openai.com' in _aud}")
 
@@ -3133,15 +3133,23 @@ check("pack: the jam essentials list is compiled into the app that ships",
 # ------------------------------------------------ a busy ear, and a tune that opens (0.16.3)
 _aud = (_Path(server.APP) / "audition.py").read_text(encoding="utf-8")
 _page_src = (server.STATIC / "index.html").read_text(encoding="utf-8")
-check("judge: a saturated model is retried patiently and says so plainly",
-      "for attempt in (1, 2, 3, 4, 5)" in _aud
+check("judge: a saturated chain says so plainly instead of a provider error",
+      "for attempt in attempts:" in _aud
       and "the ear is busy right now" in _aud
-      and "(2.0, 5.0, 10.0, 20.0)" in _aud,
-      "attempts=5 plain=True")
+      and "(2.0, 5.0)[attempt - 1] if index == 0 else 2.0" in _aud,
+      "chain attempts plain=True")
 check("agent: open_tune takes q, and tells an agent that gave no title",
       "args.q || args.title" in _page_src
       and "Which tune? Give me a title to open." in _page_src,
       f"alias={'args.q || args.title' in _page_src}")
+
+# ------------------------------------------------ a backup model hears the take too (0.16.4)
+check("judge: one ordered chain of listening models, the backup asked for and a last resort",
+      "gemini-4-hydrogen" in _aud and "gemini-3.8-flash" in _aud and "gemini-3.7-flash" in _aud
+      and "MODEL = MODELS[0]" in _aud
+      and "for index, model in enumerate(MODELS):" in _aud
+      and "attempts = (1, 2, 3) if index == 0 else (1, 2)" in _aud,
+      "chain=True patience=split")
 
 print()
 if fails:
