@@ -24,22 +24,19 @@ import time
 import urllib.error
 import urllib.request
 
-# The ear is one ordered path, never a menu: the strongest listening model
-# first, then the Gemini 4 / 3.8 backups the player asked for, then 3.7-flash,
-# then 2.5-flash - measured on this key at 6.5 s for a real take while every
-# 4-family model was out of quota and 3.8-flash held the line open for 70 s.
-# The order is measured, not chosen by name: hydrogen is the strongest ear, and
-# 2.5-flash is the one model measured answering this key's audio in 6.5 s when
-# the 3.8/3.7 line was saturated or holding the line open. The 3.8 backup the
-# player asked for comes after the dependable one so a busy week cannot leave a
-# take unjudged - a backup that never gets its turn is not a backup.
-MODELS = ("gemini-4-hydrogen", "gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.7-flash")
+# TWO EARS, BOTH FROM THE FAMILIES ASKED FOR: a Gemini 4 model, then the 3.8.
+# Measured on this key with a real 12-second take: hydrogen answers in 8-13 s,
+# and 3.8-flash answers in about 85 s - slow, not broken - so it must be given
+# the whole remaining budget rather than an equal slice, or it is killed
+# mid-thought. gemini-3.7-flash is an alias that reports back as 3.8-flash, so
+# listing it separately would only spend a turn on the same model twice.
+MODELS = ("gemini-4-hydrogen", "gemini-3.8-flash")
 MODEL = MODELS[0]
 # Per-model socket timeouts, and a ceiling on the whole chain. A model that
 # stalls must cost one bounded wait, not the player's afternoon, and the budget
 # is divided so the last model always gets a real turn.
-MODEL_TIMEOUTS = (40.0, 20.0, 20.0, 20.0)
-CHAIN_SECONDS = 96.0
+MODEL_TIMEOUTS = (30.0, 130.0)
+CHAIN_SECONDS = 165.0
 ENDPOINT = ("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
             % MODEL)
 MAX_BYTES = 24 * 1024 * 1024          # the request carries the audio as base64
