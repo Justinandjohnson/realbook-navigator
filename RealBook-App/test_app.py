@@ -3035,11 +3035,11 @@ check("wjd: one repeated pitch is not a phrase from a famous solo",
       f"phrases={len(_flat.get('phrases') or [])} note={str(_flat.get('note'))[:60]}")
 
 _aud = (server.APP / "audition.py").read_text(encoding="utf-8")
-check("judge: the ear is Gemini, and a busy model gets three tries",
+check("judge: the ear is Gemini, and a busy model gets several tries",
       "gemini-4-hydrogen" in _aud
       and "GEMINI_API_KEY" in _aud
       and "x-goog-api-key" in _aud
-      and "for attempt in (1, 2, 3)" in _aud
+      and "for attempt in (1, 2, 3, 4, 5)" in _aud
       and "api.openai.com" not in _aud,
       f"openai_ref={'api.openai.com' in _aud}")
 
@@ -3129,6 +3129,19 @@ check("pack: the jam essentials list is compiled into the app that ships",
       "jam_essentials.json" in _side
       and isinstance(_jd.get("tiers"), list) and len(_jd["tiers"]) > 0,
       f"tiers={len(_jd.get('tiers') or [])} bundled={'jam_essentials.json' in _side}")
+
+# ------------------------------------------------ a busy ear, and a tune that opens (0.16.3)
+_aud = (_Path(server.APP) / "audition.py").read_text(encoding="utf-8")
+_page_src = (server.STATIC / "index.html").read_text(encoding="utf-8")
+check("judge: a saturated model is retried patiently and says so plainly",
+      "for attempt in (1, 2, 3, 4, 5)" in _aud
+      and "the ear is busy right now" in _aud
+      and "(2.0, 5.0, 10.0, 20.0)" in _aud,
+      "attempts=5 plain=True")
+check("agent: open_tune takes q, and tells an agent that gave no title",
+      "args.q || args.title" in _page_src
+      and "Which tune? Give me a title to open." in _page_src,
+      f"alias={'args.q || args.title' in _page_src}")
 
 print()
 if fails:

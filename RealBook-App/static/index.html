@@ -2821,8 +2821,12 @@ window.Coach = {
             printed_page: r.printed_page, page: r.pdf_page })) };
 
         case 'open_tune': {
-          const rows = (await coachSearch(args.q)).filter(r => r.valid && r.pdf_page);
-          if (!rows.length) return { ok: false, error: `No chart found for "${args.q}"` };
+          // An agent that guesses "title" instead of "q" must be told plainly
+          // which tune to open, never "No chart found for undefined".
+          const q = String(args.q || args.title || '').trim();
+          if (!q) return { ok: false, error: 'Which tune? Give me a title to open.' };
+          const rows = (await coachSearch(q)).filter(r => r.valid && r.pdf_page);
+          if (!rows.length) return { ok: false, error: `No chart found for "${q}"` };
           const pick = (args.book && rows.find(r => r.book === args.book)) || rows[0];
           showTab('search');
           $('#q').value = pick.title;
