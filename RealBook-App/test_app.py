@@ -3143,28 +3143,26 @@ check("agent: open_tune takes q, and tells an agent that gave no title",
       and "Which tune? Give me a title to open." in _page_src,
       f"alias={'args.q || args.title' in _page_src}")
 
-# ------------------------------------------------ a backup model hears the take too (0.16.4)
-check("judge: one ordered chain of listening models, the backup asked for and a last resort",
-      "gemini-4-hydrogen" in _aud and "gemini-3.8-flash" in _aud and "gemini-3.7-flash" in _aud
-      and "gemini-2.5-flash" in _aud
+# ------------------------------------------------ two ears, both the families asked for (0.16.6)
+_chain = _aud[_aud.index("MODELS = ("):_aud.index("MODEL = MODELS[0]")]
+check("judge: exactly two ears, both a Gemini 4 and a Gemini 3.8 model",
+      'MODELS = ("gemini-4-hydrogen", "gemini-3.8-flash")' in _aud
       and "MODEL = MODELS[0]" in _aud
       and "for index, model in enumerate(MODELS):" in _aud
-      and "attempts = (1, 2) if index == 0 else (1,)" in _aud,
-      "chain=True patience=split")
-check("judge: a stalling model costs one bounded wait, not the whole judgement",
-      "MODEL_TIMEOUTS = (40.0, 20.0, 20.0, 20.0)" in _aud
-      and "CHAIN_SECONDS = 96.0" in _aud
+      and "attempts = (1, 2) if index == 0 else (1,)" in _aud
+      and _chain.count('"gemini-') == 2
+      and not any(old in _chain for old in
+                  ("gemini-2.5", "gemini-3.1", "gemini-3.5", "gemini-3.6", "gemini-3.7")),
+      "order=" + _chain.splitlines()[0][:90])
+# 3.8-flash measures about 85 s on a 12-second take: slow, not broken. An equal
+# slice would kill it mid-thought, so the last ear gets everything that is left.
+check("judge: the slow ear gets the whole remaining budget, and the whole chain is bounded",
+      "MODEL_TIMEOUTS = (30.0, 130.0)" in _aud
+      and "CHAIN_SECONDS = 165.0" in _aud
       and "share = left / max(1, len(MODELS) - index)" in _aud
       and "min(MODEL_TIMEOUTS[index], left, max(6.0, share))" in _aud
       and "if left < 6:" in _aud,
       "bounded=True")
-# The dependable ear comes before the busy family, or a saturated week leaves
-# every take unjudged - which is exactly what the shipped build did.
-_chain = _aud[_aud.index("MODELS = ("):_aud.index("MODEL = MODELS[0]")]
-check("judge: the dependable model is tried before the busy ones can use the budget",
-      _chain.index("gemini-2.5-flash") < _chain.index("gemini-3.8-flash")
-      and _chain.index("gemini-2.5-flash") < _chain.index("gemini-3.7-flash"),
-      "order=" + _chain.splitlines()[0][:90])
 
 print()
 if fails:
