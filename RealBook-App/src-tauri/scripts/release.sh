@@ -122,6 +122,12 @@ step "check  the built bundle carries no secret"
 step "sign   Developer ID Application, hardened runtime"
 
 NOTARY_PROFILE="${NOTARY_PROFILE:-rb-notary}"
+# The keychain profile can disappear (a restored keychain, a new login), and then
+# every notarize fails with "No Keychain password item found". An App Store
+# Connect key path works without any stored credential, so it wins when it is set.
+NOTARY_KEY="${REALBOOK_NOTARY_KEY:-}"
+NOTARY_KEY_ID="${REALBOOK_NOTARY_KEY_ID:-}"
+NOTARY_ISSUER="${REALBOOK_NOTARY_ISSUER:-}"
 SIGN_ID="$(security find-identity -v -p codesigning \
   | sed -n 's/.*"\(Developer ID Application: [^"]*\)"$/\1/p' | head -1)"
 if [ -z "$SIGN_ID" ]; then
@@ -147,9 +153,25 @@ codesign --force --options runtime --timestamp \
 codesign --verify --deep --strict "$APP_BUNDLE" || die "the signed bundle does not verify"
 
 notarize () {          # $1 = file to submit, $2 = json report to keep
-  xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait \
-    --output-format json > "$2" 2>&1 \
-    || die "notarytool could not submit $1 - the report is $2"
+  local creds attempt status
+  if [ -n "$NOTARY_KEY" ]; then
+    creds=(--key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER")
+  else
+    creds=(--keychain-profile "$NOTARY_PROFILE")
+  fi
+  # Apple's upload endpoint drops a 230 MB body on a slow link (abortedUpload /
+  # connectTimeout). That is a transfer, not a rejection, so it is retried;
+  # only a non-Accepted verdict ends the release.
+  for attempt in 1 2 3 4 5; do
+    xcrun notarytool submit "$1" "${creds[@]}" --wait \
+      --output-format json > "$2" 2> "$2.err" || true
+    status="$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1])).get("status",""))' "$2" 2>/dev/null || echo "")"
+    [ -n "$status" ] && break
+    printf '   the upload did not finish (attempt %s), trying again\n' "$attempt"
+    sleep 20
+  done
+  [ -n "$status" ] || die "notarytool could not submit $1 - the report is $2"
+  printf '   verdict: %s\n' "$status"
   NOTARY_STATUS="$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1]))["status"])' "$2" 2>/dev/null || echo unknown)"
   [ "$NOTARY_STATUS" = "Accepted" ] \
     || die "Apple did not accept $1 ($NOTARY_STATUS) - the report is $2"

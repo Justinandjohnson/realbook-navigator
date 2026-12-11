@@ -23,7 +23,12 @@ import time
 import urllib.error
 import urllib.request
 
-MODEL = "gemini-4-hydrogen"
+# The ear is one ordered path, never a menu: the primary model first, then the
+# Gemini 4 / 3.8 backups the player asked for, then 3.7-flash, which answered
+# audio on this key when the others were saturated. A model that cannot answer
+# does not fail the take; the next one hears it.
+MODELS = ("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.7-flash")
+MODEL = MODELS[0]
 ENDPOINT = ("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
             % MODEL)
 MAX_BYTES = 24 * 1024 * 1024          # the request carries the audio as base64
@@ -134,9 +139,11 @@ def _prompt(meta, notes):
     return "\n".join(lines)
 
 
-def _post(body, key, timeout):
+def _post(body, key, timeout, model=MODEL):
+    endpoint = ("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent"
+                % model)
     req = urllib.request.Request(
-        ENDPOINT, data=json.dumps(body).encode(),
+        endpoint, data=json.dumps(body).encode(),
         headers={"x-goog-api-key": key, "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
@@ -246,12 +253,18 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None, corpus=None):
     }
     started = time.time()
     last = None
+    data = None
     # A listening model that is momentarily busy must not lose the player's take.
-    # Five tries over roughly forty seconds rides out a demand spike; a missing or
-    # refused key still fails at once, because no retry can fix it.
-    for attempt in (1, 2, 3, 4, 5):
+    # Five tries over roughly forty seconds rides out a demand spike; if the model
+    # stays saturated the next model in MODELS hears the same take; a missing or
+    # refused key still fails at once, because no retry and no model can fix it.
+    for index, model in enumerate(MODELS):
+      # The primary gets a little patience; a backup that is also saturated must
+      # not hold the player for minutes, so it is tried twice and then the next.
+      attempts = (1, 2, 3) if index == 0 else (1, 2)
+      for attempt in attempts:
         try:
-            data = _post(body, key, timeout)
+            data = _post(body, key, timeout, model)
             break
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:300]
@@ -273,8 +286,13 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None, corpus=None):
             last = AuditionError("the ear could not be reached: %s" % e.reason)
         except Exception as e:                                   # noqa: BLE001
             raise AuditionError("the ear could not be reached: %s" % e)
-        time.sleep((2.0, 5.0, 10.0, 20.0)[attempt - 1])
+        time.sleep((2.0, 5.0)[attempt - 1] if index == 0 else 2.0)
+      else:
+        continue
+      break
     else:
+        raise last
+    if data is None:
         raise last
     text = _answer_text(data)
     if text.startswith("```"):
@@ -291,7 +309,7 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None, corpus=None):
         return {
             "heard": _measured(got.get("heard") or {}, notes),
             "verdict": got["verdict"],
-            "model": (data.get("modelVersion") or MODEL),
+            "model": (data.get("modelVersion") or model),
             "seconds": round(time.time() - started, 2),
             "raw": text[:2000],
         }
@@ -316,7 +334,7 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None, corpus=None):
             "confidence": "low",
         },
         "in_words": True,
-        "model": (data.get("modelVersion") or MODEL),
+        "model": (data.get("modelVersion") or model),
         "seconds": round(time.time() - started, 2),
         "raw": text[:2000],
     }
