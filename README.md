@@ -77,6 +77,11 @@ Keys are read from the environment, the macOS LaunchAgent, or a private `keys.js
 outside this repo. A visitor who saves their own key in Settings gets it stored against their
 own browser, never as the instance key.
 
+A new visitor gets **$5 of coach time** on the instance's keys — voice and the take judge —
+and then adds their own key to continue. The meter is charged by the server, not reported by
+the browser: a minute of talk is charged when the session is minted, a judged take when the
+model answers, and the per-address grant limit stops a cleared cookie from refilling it.
+
 ## Honesty rules baked in
 
 - Machine reads are always labelled, and say when a symbol came back unclear.

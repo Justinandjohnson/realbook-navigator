@@ -2988,29 +2988,49 @@ with _tf.TemporaryDirectory(prefix="rb-allow-") as _d:
     _b = TestClient(server.app)
 
     _v = _a.get("/api/allowance", headers=_far).json()
-    check("allow: a new visitor starts with about a dollar",
-          _v.get("left_cents") == 100 and _v.get("spent_cents") == 0 and _v.get("owner") is False,
-          str(_v))
+    check("allow: a new visitor starts with five dollars",
+          _v.get("left_cents") == 500 and _v.get("spent_cents") == 0
+          and _v.get("owner") is False, str(_v))
 
-    _r = _a.post("/api/allowance/report", headers=_far,
-                 json={"audio_in": 10000, "audio_out": 20000}).json()
-    check("allow: a spoken turn is priced from its own tokens",
-          _r.get("charged") == 10000 * 32 + 20000 * 64 and _r.get("left_cents") == 0,
-          str(_r))
-
-    check("allow: two browsers are two people, with two allowances",
-          _b.get("/api/allowance", headers=_far).json().get("spent_cents") == 0)
+    # The charge happens on the server now, so the guards drive the server's own
+    # functions. A minute of talk is six cents; a judged take is three. The
+    # visitor id is the signed cookie the first request was handed.
+    _who = (_a.cookies.get("rb_vid") or "").split(".")[0]
+    server._WHO.set(_who)
+    server._IP.set("203.0.113.7")
+    check("allow: a spoken minute is charged before the session is handed out",
+          server._voice_charge() == (True, 500 * 10000 - 60 * 1000), "mint")
+    check("allow: the second minute is charged too",
+          server._voice_charge() == (True, 500 * 10000 - 120 * 1000), "mint 2")
 
     _z = _a.post("/api/allowance/report", headers=_far,
                  json={"audio_in": 0, "audio_out": 0}).json()
     check("allow: a turn with no usage moves nothing",
           _z.get("charged") == 0 and _z.get("skipped") is True, str(_z))
 
-    _big = _b.post("/api/allowance/report", headers=_far,
+    # A report with no minted session behind it has nothing to reconcile, and an
+    # enormous one can only raise the charge to the wall-clock ceiling.
+    _big = _a.post("/api/allowance/report", headers=_far,
                    json={"audio_in": 99999999, "audio_out": 0}).json()
-    check("allow: an absurd count is clamped, never trusted",
-          _big.get("charged") == 2000000 * 32, str(_big))
+    _ceiling = (server.VOICE_BLOCK_SECONDS * server.VOICE_MICROS_PER_SECOND)
+    check("allow: an absurd report cannot outrun the server's clock",
+          _big.get("charged", 0) <= _ceiling + 3000, str(_big))
 
+    _before = _a.get("/api/allowance", headers=_far).json()["left_cents"]
+    server._judge_charge()
+    _after = _a.get("/api/allowance", headers=_far).json()["left_cents"]
+    check("allow: a judged take costs about three cents, charged by the server",
+          _before - _after == 3, f"{_before} -> {_after}")
+
+    check("allow: two browsers are two people, with two allowances",
+          _b.get("/api/allowance", headers=_far).json().get("spent_cents") == 0)
+
+    # Spend a visitor down to nothing, then ask for a session.
+    server._WHO.set(_who)
+    _cap = server._allowance_cap()
+    _st = server._allowance_read()
+    _st["spent_micros"] = _cap
+    server._allowance_save(_st)
     _shut = _a.post("/api/realtime/session", headers=_far)
     _body = _shut.json() if _shut.headers.get("content-type", "").startswith("application/json") else {}
     check("allow: an empty allowance stops the voice session, and says why",
@@ -3018,12 +3038,113 @@ with _tf.TemporaryDirectory(prefix="rb-allow-") as _d:
           and "Add your own" in (_body.get("message") or ""),
           f"{_shut.status_code} {_body}")
 
+    # Clearing cookies is a new visitor id, so the grant is also counted per IP.
+    _denied = 0
+    for _i in range(6):
+        server._WHO.set("2%015x" % (0xabc000 + _i))
+        _g = server._allowance_view()
+        if _g.get("left_cents") == 0:
+            _denied += 1
+    check("allow: one address cannot mint unlimited five-dollar credits",
+          _denied >= 1, f"{_denied} of 6 refused")
+
+    # The audit of 0.16.7 found the grant was only settled on the read-only
+    # view, so a first request straight to a spending route skipped it.
+    _skipped = 0
+    for _i in range(6):
+        server._WHO.set("3%015x" % _i)
+        _fresh = server._allowance_read()
+        _fresh["spent_micros"] = 0
+        _fresh["fresh"] = True
+        server._allowance_save(_fresh)
+        _ok, _left = server._voice_charge()
+        if not _ok:
+            _skipped += 1
+    check("allow: minting directly, without visiting /api/allowance, still meets the address limit",
+          _skipped >= 1, f"{_skipped} of 6 refused on the spend path")
+
+    # Two requests reading the same spent figure must not both write it back.
+    import threading as _th
+    server._WHO.set(_who)
+    _st = server._allowance_read()
+    _st["spent_micros"] = 0
+    _st["fresh"] = False
+    server._allowance_save(_st)
+
+    def _mint():
+        server._WHO.set(_who)
+        server._IP.set("203.0.113.7")
+        server._voice_charge()
+
+    _threads = [_th.Thread(target=_mint) for _ in range(4)]
+    for _t in _threads:
+        _t.start()
+    for _t in _threads:
+        _t.join()
+    _spent = server._allowance_read()["spent_micros"]
+    check("allow: four simultaneous mints are charged four times, not once",
+          _spent == 4 * server.VOICE_BLOCK_SECONDS * server.VOICE_MICROS_PER_SECOND,
+          str(_spent))
+
+    # A turn that fits inside the block must still persist the running total,
+    # or a long session is never reconciled upward.
+    _st = server._allowance_read()
+    _st["spent_micros"] = 0
+    _st["session_started_at"] = __import__("time").time()
+    _st["session_charged_micros"] = server.VOICE_BLOCK_SECONDS * server.VOICE_MICROS_PER_SECOND
+    _st["session_reported_micros"] = 0
+    server._allowance_save(_st)
+    _a.post("/api/allowance/report", headers=_far, json={"audio_in": 10, "audio_out": 10})
+    check("allow: a report inside the block still records what the session used",
+          server._allowance_read()["session_reported_micros"] > 0,
+          str(server._allowance_read()))
+
+    # The judge spends GEMINI_API_KEY, so an OpenAI key alone must not exempt it.
+    _vis = server.BASE / "people" / _who
+    _vis.mkdir(parents=True, exist_ok=True)
+    (_vis / "keys.json").write_text('{"OPENAI_API_KEY": "sk-own-not-a-real-key"}', encoding="utf-8")
+    _g1 = _a.get("/api/allowance", headers=_far).json()["left_cents"]
+    server._judge_charge()
+    _g2 = _a.get("/api/allowance", headers=_far).json()["left_cents"]
+    check("allow: an OpenAI key alone does not make the Gemini judge free",
+          _g1 - _g2 == 3, f"{_g1} -> {_g2}")
+
+    # Each route gets its own bucket: a burst of mints must not starve judging.
+    server._IP.set("198.51.100.9")
+    _mints = [server._rate_hit("/api/realtime/session") for _ in range(11)]
+    _judge_hit = server._rate_hit("/api/audition/judge")
+    check("rate: the session route stops at ten a minute", _mints[10] is False, str(_mints))
+    check("rate: a spent session bucket does not throttle the judge", _judge_hit is True)
+
+    server._WHO.set(_who)
+
     _own = _b.get("/api/allowance").json()
     check("allow: this machine is its own person and is never metered",
           _own.get("owner") is True and _own.get("spent_cents") == 0, str(_own))
     check("allow: no allowance answer carries a key",
           __import__("re").search(r"sk-[A-Za-z0-9_-]{20,}", str(_own)) is None)
 server.BASE = _old_base
+
+# ------------------------------------------------ the page pager stays in its tune (0.16.7)
+_pager = (_Path(__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+check("sheet: the pager is bounded by the tune, not by the book",
+      "pageFirst() + Math.max(1, cur.pages || 1) - 1" in _pager
+      and "PAGES[cur.book] || 9999" not in _pager,
+      "pageMax still walks the whole book")
+check("sheet: a tune remembers the page it opened on",
+      "cur.__first = (r.ex ? 1 : r.pdf_page) || 1" in _pager)
+check("sheet: one page is the fallback for a tune with no span",
+      '"pages": r.get("pages", 1)' in (_Path(__file__).parent / "server.py").read_text(encoding="utf-8"))
+
+_rows = server.INDEX.get(server.DEFAULT_INSTRUMENT) or []
+_two = [r for r in _rows if r.get("pages") == 2]
+check("index: every tune knows whether it runs to a second page",
+      all(r.get("pages", 1) in (1, 2) for r in _rows) and len(_two) > 0,
+      f"{len(_two)} two-page tunes of {len(_rows)}")
+_autumn = next((r for r in _rows if r["title"].upper().startswith("AUTUMN IN NEW YORK")), None)
+check("index: a tune that fits on one page is marked as one page",
+      _autumn is not None and _autumn.get("pages") == 1,
+      str(_autumn and _autumn.get("pages")))
 
 # ------------------------------------------------ the corpus and the ear (0.16.0)
 import wjd as _wjd

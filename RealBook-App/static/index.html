@@ -67,7 +67,12 @@
    at least 44 px tall where the pointer is coarse, and text that only looks
    like a control is left alone. */
 @media (pointer: coarse){
-  .vtalk,.vbrief,.chip,.tab,.cta,.lchip,.hit,.seg button{min-height:44px}
+  /* 44 points is the smallest thing a thumb hits reliably. The horn strip and
+     the chart's icon row were 34 and 36 and were the first thing to feel wrong
+     on a phone, so they are in this list with everything else. */
+  .vtalk,.vbrief,.chip,.tab,.cta,.lchip,.hit,.seg button,.inst,
+  .iconbtn,.tbtn,button.pill{min-height:44px}
+  .iconbtn{width:44px; height:44px}
   .vrow{gap:8px}
 }
 html,body{margin:0;padding:0;min-height:100%;overscroll-behavior:none}
@@ -736,6 +741,12 @@ border:1px solid var(--glass-line); box-shadow:0 16px 42px rgba(0,0,0,.55);
   scrollbar-width:none; -webkit-overflow-scrolling:touch;
 }
 .instbar::-webkit-scrollbar{display:none}
+/* A sideways strip looks the same whether or not more is waiting off-screen.
+   The edge fades while there is more and clears when the last chip lands. */
+.instbar.more,#chips.more{
+  -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 26px),rgba(0,0,0,.12));
+  mask-image:linear-gradient(to right,#000 calc(100% - 26px),rgba(0,0,0,.12));
+}
 .inst{
   flex:none; padding:7px 13px; border-radius:999px; font-size:12.5px; color:var(--dim); white-space:nowrap;
   background:var(--glass-bg);border:1px solid var(--glass-line);
@@ -1147,7 +1158,22 @@ border-top:1px solid var(--glass-line)}
 @media (max-width:520px){
   h1{font-size:19px}
   .wrap{padding-left:calc(var(--pad-l) + 14px); padding-right:calc(var(--pad-r) + 14px)}
-  .topbar{padding-left:calc(var(--pad-l) + 14px); padding-right:calc(var(--pad-r) + 14px)}
+  /* The topbar hangs outside the wrap by exactly the wrap's own padding. When
+     the wrap tightened to 14px and this stayed at 16px the bar sat two pixels
+     proud of the page on each side and gave the document a sideways scroll. */
+  .topbar{padding-left:calc(var(--pad-l) + 14px); padding-right:calc(var(--pad-r) + 14px);
+          margin-left:calc((var(--pad-l) + 14px) * -1);
+          margin-right:calc((var(--pad-r) + 14px) * -1)}
+  /* A tune title is information the player paid for: two lines here beats an
+     ellipsis that turns "AUTUMN IN NEW YORK" into "AUTU…". The title takes its
+     own row and the buttons share the next one, because seven buttons at 44
+     points would otherwise crush the title to nothing. */
+  #stats .bookcounts{display:none}
+  .sheet header{flex-wrap:wrap; row-gap:8px; padding-bottom:8px}
+  .sheet .title{flex:1 1 100%; order:-1; max-width:none}
+  .sheet .title b{white-space:normal; overflow:visible; text-overflow:clip;
+                  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical}
+  .sheet .title i{white-space:normal; overflow:visible; text-overflow:clip}
 }
 @media (prefers-reduced-motion: reduce){
   *{animation-duration:.001ms !important; transition-duration:.06s !important}
@@ -1298,9 +1324,36 @@ let cur = null;
 // ---------- fetch helpers
 const api = (p, o) => fetch(p, o).then(r => r.json());
 
+// A row of chips that scrolls sideways gives no sign it scrolls: on a phone the
+// horn strip and the book strip both clip their last item silently. This marks
+// the strip while there is more to its right, and clears the mark at the end.
+function markMore(el){
+  if (!el) return;
+  if (!el.dataset.moreWired){
+    el.dataset.moreWired = '1';
+    const update = () => {
+      const more = el.scrollWidth > el.clientWidth + 2 &&
+                   el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      el.classList.toggle('more', !!more);
+    };
+    el.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    el.__updateMore = update;
+  }
+  el.__updateMore();
+}
+
 // ---------- boot
 async function boot(){
   const idx = await api('/api/index');
+  // A refusal (shut door, throttle, server error) parses to a body with no
+  // books. Reading it as data used to throw on idx.books.map and leave the
+  // header saying "loading…" forever, so the shape is checked before use.
+  if (!idx || !Array.isArray(idx.books)){
+    const why = (idx && (idx.message || idx.detail)) || 'the library could not be loaded';
+    $('#stats').textContent = why + (why.endsWith('.') ? '' : ' - reload the page.');
+    return;
+  }
   INSTRUMENTS = idx.instruments || [];
   const avail = INSTRUMENTS.filter(i => i.available).map(i => i.key);
   await loadLearner().catch(() => {});
@@ -1343,7 +1396,8 @@ function renderInstBar(){
       ${esc(hornShort(h.label))}${edition.available ? '' : ' · soon'}
     </button>`;
     }).join('');
-    $('#instbar').innerHTML = bar;
+      $('#instbar').innerHTML = bar;
+    markMore($('#instbar'));
     $('#instbar').querySelectorAll('.inst').forEach(b => b.addEventListener('click', () => {
       if (b.disabled || b.dataset.horn === activeHorn) return;
       selectHorn(b.dataset.horn);
@@ -1372,8 +1426,10 @@ async function selectHorn(id){
   if (!horn) return;
   activeHorn = horn.id;
   try { localStorage.setItem('rb.horn', horn.id); } catch(e){}
-  if (horn.edition !== activeInst) await selectInst(horn.edition);
-  else renderInstBar();
+  // Always through selectInst: it is what writes the "reads the B flat book"
+  // line, and a same-edition switch (alto -> soprano) used to keep the old
+  // horn's name in the header while the chip said the new one.
+  await selectInst(horn.edition);
   // One choice, one truth: the Coach tab, the drills and the tuner all read the
   // same learner profile, so the horn picked here is the horn they teach.
   try { await saveLearner({ instrument: horn.id }); } catch(e){}
@@ -1387,6 +1443,11 @@ async function selectInst(key){
   try { localStorage.setItem('rb.instrument', key); } catch(e){}
   try { history.replaceState(null, '', location.pathname + '?inst=' + encodeURIComponent(key)); } catch(e){}
   const idx = await api(`/api/index?inst=${encodeURIComponent(key)}`);
+  if (!idx || !Array.isArray(idx.books)){
+    const why = (idx && (idx.message || idx.detail)) || 'the books for that horn could not be loaded';
+    $('#stats').textContent = why + (why.endsWith('.') ? '' : ' - try again.');
+    return;
+  }
   BOOKS = idx.books;
   PAGES = Object.fromEntries(BOOKS.map(b => [b.key, b.pages || 0]));
   const meta = INSTRUMENTS.find(i => i.key === key) || { label: key };
@@ -1394,7 +1455,10 @@ async function selectInst(key){
   const who = horn ? `${hornShort(horn.label)} \u2014 reads the ${meta.label} book`
                    : 'pick the horn you play';
   const parts = BOOKS.filter(b => b.count).map(b => `${b.short} ${b.count}`);
-  $('#stats').textContent = `${idx.total} tunes \u00b7 ${who}${parts.length ? ' \u00b7 ' + parts.join(' \u00b7 ') : ''}`;
+  // The per-book counts are repeated on the chips below, so on a phone they are
+  // hidden rather than taking three lines above the first tune.
+  $('#stats').innerHTML = `${idx.total} tunes \u00b7 ${esc(who)}` +
+    (parts.length ? `<span class="bookcounts"> \u00b7 ${esc(parts.join(' \u00b7 '))}</span>` : '');
 
   const chips = [`<button class="chip on" data-book="">All books</button>`];
   for (const b of BOOKS){
@@ -1402,15 +1466,20 @@ async function selectInst(key){
       ${b.short} <b>${b.count}</b></button>`);
   }
   $('#chips').innerHTML = chips.join('');
-  if ($('#chips').dataset.wired) return;
-  $('#chips').dataset.wired = '1';
-  $('#chips').addEventListener('click', e => {
-    const c = e.target.closest('.chip'); if (!c || c.disabled) return;
-    document.querySelectorAll('#chips .chip').forEach(x => x.classList.remove('on'));
-    c.classList.add('on');
-    activeBook = c.dataset.book;
-    run();
-  });
+  markMore($('#chips'));
+  // Only the wiring is once-only. Returning here on the second call skipped
+  // the horn bar, the grid rebuild and the search below, so switching horn
+  // left the old edition's list on screen and the old chip highlighted.
+  if (!$('#chips').dataset.wired){
+    $('#chips').dataset.wired = '1';
+    $('#chips').addEventListener('click', e => {
+      const c = e.target.closest('.chip'); if (!c || c.disabled) return;
+      document.querySelectorAll('#chips .chip').forEach(x => x.classList.remove('on'));
+      c.classList.add('on');
+      activeBook = c.dataset.book;
+      run();
+    });
+  }
 
   renderInstBar();
   // If the chord grid is on, it must move to the new instrument's pitch with
@@ -1508,6 +1577,10 @@ let PRACTICE = null;
 
 async function openSheet(r){
   cur = { ...r };
+  // Where this tune starts and how far it runs: the pager must never leave the
+  // tune, because a page beyond it belongs to a different song whose changes
+  // would then be read out under this one's name.
+  cur.__first = (r.ex ? 1 : r.pdf_page) || 1;
   PRACTICE = { title: cur.title || '', book: cur.book || '',
                page: (cur.pdf_page != null ? cur.pdf_page : cur.page) || null,
                key: cur.key || '' };
@@ -1565,8 +1638,8 @@ async function showPage(){
     `${r.book_label} · PDF page ${r.pdf_page}${r.printed_page ? ' (book p'+r.printed_page+')' : ''}`;
   const vbtn = $('#sh-view'); if (vbtn) vbtn.style.display = '';
   img.src = `/api/chart/${activeInst}/${r.book}/${r.pdf_page}?dpi=170`;
-  $('#sh-prev').disabled = r.pdf_page <= 1;
-  $('#sh-next').disabled = r.pdf_page >= (PAGES[r.book] || 9999);
+  $('#sh-prev').disabled = r.pdf_page <= pageFirst();
+  $('#sh-next').disabled = r.pdf_page >= pageMax();
   const { links } = await api(`/api/tracks?title=${encodeURIComponent(r.title)}`);
   renderSideExtras(r, links);
   if (window.Links) Links.show({ kind: 'tune', title: r.title, links });
@@ -1671,8 +1744,12 @@ async function renderChanges(r){
 // The viewer serves two things — a chart from a Real Book, and a page from a
 // practice book. These four keep the paging code below agnostic about which.
 function pageNo(){ return cur.ex ? cur.page : cur.pdf_page; }
-function pageMax(){ return cur.ex ? cur.pages : (PAGES[cur.book] || 9999); }
-function goPage(n){ if (n < 1 || n > pageMax()) return; if (cur.ex) cur.page = n; else cur.pdf_page = n; showPage(); }
+function pageFirst(){ return cur.ex ? 1 : (cur.__first || cur.pdf_page || 1); }
+function pageMax(){
+  // The end of THIS tune, not the end of the book.
+  return cur.ex ? cur.pages : pageFirst() + Math.max(1, cur.pages || 1) - 1;
+}
+function goPage(n){ if (n < pageFirst() || n > pageMax()) return; if (cur.ex) cur.page = n; else cur.pdf_page = n; showPage(); }
 function pdfUrl(){
   return cur.ex
     ? `/api/exercise/pdf/${cur.category}/${cur.idx}/${cur.page}`
@@ -2096,10 +2173,20 @@ function wireLearnerHub(el){
   el.querySelector('#learner-retry')?.addEventListener('click', () => coachLoad());
   const update = async (fields, message, changeEdition = false) => {
     if (learnerBusy) return;
+    // The server writes the instrument on every save, so the horn the bar is
+    // already showing has to travel with the change. Sending only a level was
+    // refused with "Select an instrument from the learner list" even though a
+    // horn was plainly selected at the top of the page.
+    const horn = (fields && fields.instrument) || activeHorn
+              || (COACH.learner && COACH.learner.active_instrument) || '';
+    if (!horn){
+      showLearnerStatus('Pick the horn you play in the bar above first.');
+      return;
+    }
     learnerBusy = true;
     el.querySelectorAll('.learner button').forEach(button => { button.disabled = true; });
     try {
-      await saveLearner(fields);
+      await saveLearner({ ...(fields || {}), instrument: horn });
       if (fields && fields.instrument){
         activeHorn = fields.instrument;
         try { localStorage.setItem('rb.horn', activeHorn); } catch(e){}
@@ -3057,7 +3144,10 @@ window.Coach = {
           const qs = new URLSearchParams();
           qs.set('topic', String((args && args.topic) || '').trim());
           if (args && args.key) qs.set('key', String(args.key).trim());
-          const d = await fetch('/api/plan?' + qs.toString()).then(r => r.json());
+          const pr = await fetch('/api/plan?' + qs.toString());
+          const d = await pr.json().catch(() => ({}));
+          if (!pr.ok || !d || typeof d.topic === 'undefined')
+            return { ok: false, error: (d && (d.detail || d.message)) || ('the plan could not be made (HTTP ' + pr.status + ')') };
           if (window.CoachSide && CoachSide.showPlan) CoachSide.showPlan(d);
           return { ok: true, topic: d.topic, key: d.key, root: d.root,
                    songs: (d.songs || []).map(s => s.title),
@@ -3989,7 +4079,7 @@ window.Coach = {
     if (response.status === 402){
       // Not a bug: the free coach time for this browser is spent.
       const shut = await response.json().catch(() => ({}));
-      say(shut.message || 'The free coach time is used up - add your own OpenAI key in Settings.');
+      say(shut.message || 'Your free $5 of coach time is used up - add your own OpenAI key in Settings.');
       throw new Error('allowance spent');
     }
     if (!response.ok) throw new Error('Could not start the voice session (HTTP ' + response.status + ').');
@@ -4203,10 +4293,17 @@ window.Coach = {
       const use = message.response?.usage;
       if (use){
         const i = use.input_token_details || {}, o = use.output_token_details || {};
+        // A running total for the whole session, not this turn's delta: the
+        // server reads the body as a total, so a report that is retried or
+        // replayed cannot charge the same turn twice.
+        const used = active.used || (active.used = {audio_in: 0, audio_out: 0, text_in: 0, text_out: 0});
+        used.audio_in += i.audio_tokens || 0;
+        used.audio_out += o.audio_tokens || 0;
+        used.text_in += i.text_tokens || 0;
+        used.text_out += o.text_tokens || 0;
         fetch('/api/allowance/report', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({audio_in: i.audio_tokens || 0, audio_out: o.audio_tokens || 0,
-                                text_in: i.text_tokens || 0, text_out: o.text_tokens || 0})
+          body: JSON.stringify(used)
         }).catch(() => null);
       }
       active.asking = false;          // that reply is over; the next one may ask
@@ -5989,6 +6086,7 @@ window.Grid = Grid;
           return { ok: false, error: probe.reason || 'no band track' };
         }
         const r = await fetch('/api/band/' + encodeURIComponent(t) + '/audio');
+        if (!r.ok) throw new Error('the band track came back as HTTP ' + r.status);
         const blob = await r.blob();
         download(blob, probe.name || (t + '.wav'));
         status('Saved the band track (' + probe.bytes + ' bytes).');
@@ -6880,7 +6978,6 @@ function toolsLoad(){
   const el = $('#tab-tools');
   if (!el || toolsBuilt) return;
   el.innerHTML = toolsMarkup();
-  toolsBuilt = true;
 
   // ---- metronome
   const dots = $('#m-dots');
@@ -7029,6 +7126,10 @@ function toolsLoad(){
 
   prRefresh();
   toolsRefresh = prRefresh;
+  // Only after every control above is wired: set earlier, a throw in the middle
+  // of this function left the Tools tab half-built and permanently skipped by
+  // the early return at the top.
+  toolsBuilt = true;
 }
 
 // ---------- first-run book import
@@ -8903,7 +9004,11 @@ const FirstRun = (() => {
     S.takeId = job.id;
     show({ status: 'Take saved. Preparing the transcription…' });
     for (let i = 0; i < 600; i++){
-      const status = await (await fetch('/api/solo/status/' + job.id)).json();
+      const poll = await fetch('/api/solo/status/' + job.id);
+      // Without this an error body has no .state, so the loop never noticed the
+      // job had failed and spun for four minutes before giving up.
+      if (!poll.ok) throw new Error('the transcription stopped answering (HTTP ' + poll.status + ')');
+      const status = await poll.json();
       if (status.state === 'done' || status.state === 'error'){
         const result = await fetch('/api/solo/result/' + job.id);
         if (!result.ok) throw new Error(status.error || 'The saved take could not be retrieved.');
@@ -9467,8 +9572,26 @@ window.FitMusic = (() => {
       if (t > 0 && t < floor) floor = t;
     }
     const room = Math.max(120, Math.floor(floor - bodyTop - 12));
-    if (body.classList.contains('zoomed')) img.style.maxHeight = 'none';
-    else img.style.maxHeight = room + 'px';
+    // A short, wide window - a phone on its side, a laptop with a shallow
+    // window - has width to spare and almost no height. Fitting the sheet to
+    // the height there drew a whole page at 98 pixels, which is a thumbnail,
+    // not music. In that case the sheet is fitted to the width and the body
+    // scrolls: a readable page you can move beats a whole page you cannot read.
+    // Short of height OR simply far wider than it is tall: a 1200x500 window has
+    // 249px of room, which sounds like enough until the page is a thumbnail in
+    // a thousand pixels of unused width.
+    const cramped = room < Math.min(320, Math.floor(window.innerHeight * 0.45))
+      || window.innerWidth > window.innerHeight * 1.8;
+    if (body.classList.contains('zoomed')) {
+      img.style.maxHeight = 'none';
+      img.style.maxWidth = '';
+    } else if (cramped) {
+      img.style.maxHeight = 'none';
+      img.style.maxWidth = Math.max(240, Math.min(window.innerWidth - 40, 760)) + 'px';
+    } else {
+      img.style.maxHeight = room + 'px';
+      img.style.maxWidth = '';
+    }
     body.style.paddingBottom = Math.max(8, Math.round(window.innerHeight - floor + 12)) + 'px';
     // the practice pane is a bottom sheet on a phone, so it takes the same floor
     const pp = $('#sh-practice');
@@ -10084,6 +10207,7 @@ window.Tuner = {
     document.querySelector('#appmap-x').addEventListener('click', close);
     try {
       const r = await fetch('/api/map');
+      if (!r.ok) throw new Error('the directory came back as HTTP ' + r.status);
       const d = await r.json();
       let html = '<div class="wrap"><button class="x" id="appmap-x">Close</button>' +
         '<h2>Where everything is</h2><p class="sub">' + esc(d.app) + ' ' + esc(d.version) +

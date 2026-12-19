@@ -76,7 +76,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.16.6"
+APP_VERSION = "0.16.7"
 
 
 def _app_data():
@@ -405,6 +405,20 @@ def _load_instrument(inst):
         r["norm"] = _norm(r["title"])
         if r["norm"]:
             out.append(r)
+    # How many pages a tune occupies, read from the gap to the next tune in the
+    # same book. One page is the norm and two is the most these books use; a
+    # larger gap is a blank or an entry we cannot read, and letting the pager
+    # walk into it would show a different tune under this tune's name.
+    by_book = {}
+    for r in out:
+        if r["valid"]:
+            by_book.setdefault(r["book"], []).append(r)
+    for rows in by_book.values():
+        rows.sort(key=lambda x: x["pdf_page"])
+        for i, r in enumerate(rows):
+            r["pages"] = 1
+            if i + 1 < len(rows) and rows[i + 1]["pdf_page"] - r["pdf_page"] == 2:
+                r["pages"] = 2
     return out, pages
 
 
@@ -814,6 +828,7 @@ def api_search(q: str = Query("", min_length=0), book: str = "",
             "book_short": BOOK_META[r["book"]]["short"],
             "printed_page": r["printed_page"],
             "pdf_page": r["pdf_page"],
+            "pages": r.get("pages", 1),
             "valid": r["valid"],
             "score": round(s, 2),
         })
@@ -3722,6 +3737,9 @@ def api_audition_judge(payload: dict):
     wav = _solo_audio_path(rec["id"])
     if not wav.exists():
         raise HTTPException(404, "the recording for that take is not on disk")
+    # One judged take is about three cents of Gemini, and the server is the one
+    # making the call, so the meter does not depend on the browser telling it.
+    _judge_gate()
     meta = {"tune": rec.get("tune"), "key": rec.get("written_key"),
             "tempo": rec.get("tempo"), "beats": rec.get("beats"),
             "instrument": rec.get("instrument")}
@@ -3747,6 +3765,10 @@ def api_audition_judge(payload: dict):
                     corpus=wjd_block(corpus, rec.get("instrument") or ""))
     except AuditionError as e:
         raise HTTPException(503, str(e))
+    # Charged the moment the model answered, before the take is saved: the
+    # Gemini call has already been paid for, and a save failure used to skip
+    # the charge entirely.
+    left = _judge_charge()
     rec["audition"] = got
     rec["corpus"] = corpus
     rec["audition_at"] = int(time.time())
@@ -3756,7 +3778,8 @@ def api_audition_judge(payload: dict):
         raise HTTPException(503, "the take verdict could not be saved")
     return {"ok": True, "corpus": corpus, **got, "id": rec["id"], "tune": rec.get("tune"),
             "learner_instrument": rec.get("learner_instrument"),
-            "live_practice": rec.get("live_practice")}
+            "live_practice": rec.get("live_practice"),
+            "left_cents": None if left is None else int(left // 10000)}
 
 
 @app.get("/api/solo/chart/{job_id}")
@@ -5179,6 +5202,19 @@ import secrets
 _PASS_COOKIE = "rb_pass"
 _VID_COOKIE = "rb_vid"
 _WHO = contextvars.ContextVar("rb_who", default="")
+# The address the request came from, before Cloudflare's tunnel hid it. It is
+# used for two things only: rate limiting, and stopping one address from minting
+# a fresh five dollars every time it clears its cookies.
+_IP = contextvars.ContextVar("rb_ip", default="")
+
+
+def _client_ip(request):
+    """The visitor's own address, read the way cloudflared reports it."""
+    for header in ("cf-connecting-ip", "x-forwarded-for"):
+        got = (request.headers.get(header) or "").split(",")[0].strip()
+        if got:
+            return got
+    return (request.client.host if request.client else "") or ""
 
 
 def _passphrase():
@@ -5275,10 +5311,19 @@ def _claim_owner(ident):
         return False
 
 
-ALLOWANCE_CENTS = 100                    # about a dollar of coach time, per person
+ALLOWANCE_CENTS = 500                    # five dollars of coach time, per person
 MAX_TURN_TOKENS = 2000000                # a single turn cannot be bigger than this
 # platform.openai.com/docs/pricing, per 1M tokens, read on 2026-12-08.
 PRICES = {"audio_in": 32, "audio_out": 64, "text_in": 4, "text_out": 16}
+# A spoken minute on gpt-realtime is roughly 600 audio tokens in and 600 out
+# (ten tokens per second of audio), which prices it near six cents. The meter
+# charges whole minutes up front because that is the part a server can prove:
+# the browser cannot un-charge a block it already received a session for.
+VOICE_BLOCK_SECONDS = 60
+VOICE_MICROS_PER_SECOND = 1000           # 1000 micro-dollars = a tenth of a cent
+VOICE_MIN_MICROS = 10 * VOICE_MICROS_PER_SECOND   # ten seconds is worth starting
+JUDGE_MICROS = 30000                     # one judged take, about three cents
+GRANTS_PER_IP_PER_DAY = 3                # clearing cookies must not refill the meter
 
 
 def _allowance_cap():
@@ -5303,7 +5348,11 @@ def _own_key():
 
 
 def _allowance_read():
-    """This visitor's record, or None when there is nobody to charge."""
+    """This visitor's record, or None when there is nobody to charge.
+
+    A missing file means a first visit, not a zero balance: `fresh` is what
+    lets the gate hand out the one free five dollars before anything is spent.
+    """
     who = _WHO.get("")
     if not who or who == _owner_id():
         return None
@@ -5311,10 +5360,17 @@ def _allowance_read():
     try:
         got = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(got, dict):
-            return {"spent_micros": max(0, int(got.get("spent_micros") or 0))}
+            return {
+                "spent_micros": max(0, int(got.get("spent_micros") or 0)),
+                "session_started_at": max(0.0, float(got.get("session_started_at") or 0)),
+                "session_charged_micros": max(0, int(got.get("session_charged_micros") or 0)),
+                "session_reported_micros": max(0, int(got.get("session_reported_micros") or 0)),
+                "fresh": bool(got.get("fresh")),
+            }
     except Exception:
         pass
-    return {"spent_micros": 0}
+    return {"spent_micros": 0, "session_started_at": 0.0,
+            "session_charged_micros": 0, "session_reported_micros": 0, "fresh": True}
 
 
 def _allowance_save(state):
@@ -5324,18 +5380,89 @@ def _allowance_save(state):
     path = BASE / "people" / who / "allowance.json"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".json.tmp")
+        # A fixed temp name is a race: two writers share one file, the first
+        # replace consumes it and the second fails silently, losing a charge.
+        tmp = path.with_suffix(".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
         tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, path)
     except OSError:
         pass
 
 
+_GRANT_LOCK = threading.Lock()
+_RATE_LOCK = threading.Lock()
+_RATE = {}
+# Every read-modify-write of an allowance file happens under this. Without it
+# two requests from one visitor both read the same spent figure and both write
+# it back, so N simultaneous mints cost one block instead of N.
+_ALLOWANCE_LOCK = threading.RLock()
+
+
+def _ip_tag():
+    """A stable, unguessable name for an address, so the grant log holds no IPs."""
+    seed = (os.environ.get("REALBOOK_SECRET") or _owner_id() or "rb-local").strip()
+    raw = ("ip:" + (_IP.get("") or "unknown") + "|" + seed).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _grant_claim(who):
+    """One free credit per person, and a few new people per address a day.
+
+    Without this, clearing the visitor cookie is a fresh five dollars - the
+    balance is per visitor id, so the grant has to be counted per address too.
+    """
+    with _GRANT_LOCK:
+        path = BASE / "grants" / (_ip_tag() + ".json")
+        day = time.strftime("%Y-%m-%d")
+        got = {}
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                got = loaded
+        except Exception:
+            got = {}
+        ids = got.get("ids") if got.get("date") == day else []
+        ids = [str(x) for x in (ids or [])][-40:]
+        if who in ids:
+            return True
+        if len(ids) >= GRANTS_PER_IP_PER_DAY:
+            return False
+        ids.append(who)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps({"date": day, "ids": ids}), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            pass
+        return True
+
+
+def _allowance_state():
+    """The visitor's record with the grant already settled.
+
+    A new visitor is granted or refused here, once, and saved. Spending paths
+    go through this too, because deciding the grant only on the read-only view
+    meant a first request straight to /api/realtime/session skipped the per
+    address limit and every cleared cookie refilled the meter.
+    """
+    with _ALLOWANCE_LOCK:
+        state = _allowance_read()
+        if state is None:
+            return None
+        if state["fresh"]:
+            state["fresh"] = False
+            if not _grant_claim(_WHO.get("")):
+                state["spent_micros"] = _allowance_cap()
+            _allowance_save(state)
+        return state
+
+
 def _allowance_view():
     """What is left, described without a key and without a float."""
     cap = _allowance_cap()
     own = _own_key()
-    state = _allowance_read()
+    state = _allowance_state()
     if state is None:
         return {"ok": True, "owner": True, "own_key": own,
                 "cap_cents": cap // 10000, "spent_cents": 0,
@@ -5345,6 +5472,110 @@ def _allowance_view():
     return {"ok": True, "owner": False, "own_key": own,
             "cap_cents": cap // 10000, "spent_cents": spent // 10000,
             "left_cents": left // 10000, "left_micros": left}
+
+
+def _voice_charge():
+    """Charge the next minute of talk before the session is handed out.
+
+    Returns (allowed, left_micros). The owner and anyone with their own key are
+    never charged. A visitor with less than a minute left gets what is left,
+    down to ten seconds, rather than losing the remainder.
+    """
+    with _ALLOWANCE_LOCK:
+        state = _allowance_state()
+        if state is None or _own_key():
+            return True, None
+        cap = _allowance_cap()
+        left = max(0, cap - state["spent_micros"])
+        if left < VOICE_MIN_MICROS:
+            return False, left
+        block = min(VOICE_BLOCK_SECONDS * VOICE_MICROS_PER_SECOND, left)
+        state["spent_micros"] = min(cap, state["spent_micros"] + block)
+        state["session_started_at"] = time.time()
+        state["session_charged_micros"] = block
+        state["session_reported_micros"] = 0
+        _allowance_save(state)
+        return True, max(0, cap - state["spent_micros"])
+
+
+def _own_gemini():
+    """True when the visitor brought the key the judge actually spends.
+
+    The judge runs on GEMINI_API_KEY, so exempting a visitor who saved only an
+    OpenAI key would let them judge for free on the instance's Gemini key - and
+    the 402 message already told them to add a Gemini key.
+    """
+    who = _WHO.get("")
+    if not who or who == _owner_id():
+        return False
+    try:
+        got = json.loads((BASE / "people" / who / "keys.json").read_text(encoding="utf-8"))
+        return bool(str(got.get("GEMINI_API_KEY") or "").strip())
+    except Exception:
+        return False
+
+
+def _judge_gate():
+    """Refuse a judged take when the credit cannot cover one."""
+    state = _allowance_state()
+    if state is None or _own_gemini():
+        return
+    if _allowance_cap() - state["spent_micros"] < JUDGE_MICROS:
+        raise HTTPException(402, "your free $5 of coach credit is used up - "
+                                 "add your own Gemini key in Settings to keep going")
+
+
+def _judge_charge():
+    """Charge one judged take. Returns what is left, or None when not charged."""
+    with _ALLOWANCE_LOCK:
+        state = _allowance_state()
+        if state is None or _own_gemini():
+            return None
+        cap = _allowance_cap()
+        state["spent_micros"] = min(cap, state["spent_micros"] + JUDGE_MICROS)
+        _allowance_save(state)
+        return max(0, cap - state["spent_micros"])
+
+
+def _rate_hit(path):
+    """A small token bucket per address, keyed on the route prefix.
+
+    It is deliberately generous: a person flipping through charts must never
+    notice it, while a script pulling a hundred pages a minute does.
+    """
+    limit = prefix = None
+    for name, spec in RATE_LIMITS.items():
+        if path == name or path.startswith(name + "/"):
+            limit, prefix = spec, name
+            break
+    if limit is None:
+        return True
+    count, window = limit
+    # Keyed on the route, not on the count: two routes with the same budget
+    # used to share one bucket, so ten mints starved the judge.
+    key = (_IP.get("") or "local", prefix)
+    now = time.time()
+    with _RATE_LOCK:
+        bucket = _RATE.setdefault(key, [])
+        bucket[:] = [t for t in bucket if now - t < window]
+        if len(bucket) >= count:
+            return False
+        bucket.append(now)
+        if len(_RATE) > 4096:
+            # An idle bucket keeps its last timestamp forever, so sweeping only
+            # empty lists let the table grow with every address ever seen.
+            for name in [k for k, v in _RATE.items()
+                         if not v or now - v[-1] > 300]:
+                _RATE.pop(name, None)
+    return True
+
+
+RATE_LIMITS = {
+    "/api/chart": (120, 60.0),
+    "/api/pdf": (60, 60.0),
+    "/api/realtime/session": (10, 60.0),
+    "/api/audition/judge": (10, 60.0),
+}
 
 
 @app.get("/api/allowance")
@@ -5375,14 +5606,37 @@ async def api_allowance_report(request: Request):
         return {"ok": True, "charged": 0, "skipped": True}
     if _own_key():
         return {"ok": True, "own_key": True, "charged": 0}
-    state = _allowance_read()
-    if state is None:
-        return {"ok": True, "owner": True, "charged": 0}
     micros = sum(parts[k] * PRICES[k] for k in parts)
-    state["spent_micros"] = min(state["spent_micros"] + micros, 10 ** 12)
-    _allowance_save(state)
+    # The meter already holds a whole minute for this session. This can only
+    # raise the charge, and never past what the server's own clock allows, so
+    # an inflated report is bounded and an unreported session still paid.
+    with _ALLOWANCE_LOCK:
+        state = _allowance_state()
+        if state is None:
+            return {"ok": True, "owner": True, "charged": 0}
+        started = state.get("session_started_at") or 0
+        if not started:
+            # A report with no session behind it has nothing to reconcile.
+            return {"ok": True, "charged": 0, "skipped": True}
+        elapsed = max(0.0, time.time() - started)
+        ceiling = int((elapsed + 2.0) * VOICE_MICROS_PER_SECOND) + (
+            VOICE_BLOCK_SECONDS * VOICE_MICROS_PER_SECOND)
+        # The browser sends the running total for the session, not a delta, so
+        # a retried or replayed report says the same thing twice rather than
+        # charging twice.
+        state["session_reported_micros"] = max(0, micros)
+        target = min(state["session_reported_micros"], ceiling)
+        extra = max(0, target - state["session_charged_micros"])
+        if extra:
+            cap = _allowance_cap()
+            before = state["spent_micros"]
+            state["spent_micros"] = min(cap, before + extra)
+            state["session_charged_micros"] += state["spent_micros"] - before
+        # Saved on every report: a turn that fits inside the block still has to
+        # persist the running total, or a long session is never reconciled.
+        _allowance_save(state)
     view = _allowance_view()
-    view.update({"charged": micros})
+    view.update({"charged": extra})
     return view
 
 
@@ -5414,8 +5668,17 @@ async def _the_door(request, call_next):
     people using one open instance must not overwrite each other's progress.
     """
     _WHO.set("")
+    _IP.set(_client_ip(request))
     path = request.url.path
     here = _from_here(request)
+    # The tunnel makes every visitor look like 127.0.0.1, so the limit is keyed
+    # on the address cloudflared reports. Loopback work is never throttled: the
+    # owner's own window and the test suite are not the public.
+    if not here and not _rate_hit(path):
+        return JSONResponse({"ok": False, "throttled": True,
+                             "message": "that is a lot of requests at once - "
+                                        "give it a few seconds and try again"},
+                            status_code=429)
     token = _pass_token()
     minted = ""
     if not here:
@@ -6284,10 +6547,14 @@ def api_realtime_session():
     key = _key_value("OPENAI_API_KEY")
     if not key:
         raise HTTPException(503, "OPENAI_API_KEY is not configured on the server")
-    room = _allowance_view()
-    if not room.get("owner") and not room.get("own_key") and room.get("left_micros", 0) <= 0:
-        return JSONResponse({"ok": False, "allowance_exhausted": True, "left_cents": 0,
-                             "message": ("The free coach time for this browser is used up. "
+    # The minute is charged before the credential is minted: a session that is
+    # never used costs the visitor a minute, and one that runs for an hour is
+    # reconciled upward when its turns report what they used.
+    allowed, left = _voice_charge()
+    if not allowed:
+        return JSONResponse({"ok": False, "allowance_exhausted": True,
+                             "left_cents": int(left // 10000),
+                             "message": ("Your free $5 of coach time is used up. "
                                          "Add your own OpenAI key in Settings to keep going.")},
                             status_code=402)
     model = (os.environ.get("OPENAI_REALTIME_MODEL") or "gpt-realtime").strip()
@@ -6330,6 +6597,7 @@ def api_realtime_session():
         "model": (data.get("session") or {}).get("model", model),
         "client_secret": data.get("value"),
         "expires_at": data.get("expires_at"),
+        "left_cents": None if left is None else int(left // 10000),
     }
 
 

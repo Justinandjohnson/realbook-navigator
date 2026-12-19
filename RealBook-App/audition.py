@@ -231,6 +231,31 @@ def _answer_text(data):
     return "".join(p.get("text") or "" for p in parts if isinstance(p, dict)).strip()
 
 
+def _usage(data):
+    """The token counts the provider reported, kept so a charge can be audited.
+
+    They are recorded on the take and returned to the caller; the meter itself
+    charges a flat price per judged take, because a price copied from a pricing
+    page is a policy while these numbers are the evidence behind it.
+    """
+    meta = data.get("usageMetadata") if isinstance(data, dict) else None
+    if not isinstance(meta, dict):
+        return {}
+    out = {}
+    for field in ("promptTokenCount", "candidatesTokenCount", "totalTokenCount"):
+        try:
+            out[field] = int(meta.get(field) or 0)
+        except (TypeError, ValueError):
+            out[field] = 0
+    details = meta.get("promptTokensDetails")
+    if isinstance(details, list):
+        out["promptTokensByModality"] = {
+            str(d.get("modality") or "?"): int(d.get("tokenCount") or 0)
+            for d in details if isinstance(d, dict)
+        }
+    return out
+
+
 def judge(wav, meta=None, notes=None, timeout=120, key=None, corpus=None):
     """Hear one take and return {heard, verdict, model, seconds, raw}.
 
@@ -328,6 +353,7 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None, corpus=None):
             "heard": _measured(got.get("heard") or {}, notes),
             "verdict": got["verdict"],
             "model": (data.get("modelVersion") or model),
+            "usage": _usage(data),
             "seconds": round(time.time() - started, 2),
             "raw": text[:2000],
         }
@@ -353,6 +379,7 @@ def judge(wav, meta=None, notes=None, timeout=120, key=None, corpus=None):
         },
         "in_words": True,
         "model": (data.get("modelVersion") or model),
+        "usage": _usage(data),
         "seconds": round(time.time() - started, 2),
         "raw": text[:2000],
     }
