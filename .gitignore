@@ -65,3 +65,8 @@ drills/drill_log.jsonl
 
 # the Weimar Jazz Database is 42 MB of ODbL data, not source
 wjd/
+
+# runtime state the meter writes next to the books: per-visitor balances and the
+# per-address grant log. Never source, and never to be published.
+people/
+grants/
