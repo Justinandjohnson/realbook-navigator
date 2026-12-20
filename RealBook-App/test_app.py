@@ -3434,6 +3434,14 @@ check("memory: one visitor's history is never another's",
       and not str(stranger_path).startswith(str(server.BASE / "coach_memory")),
       f"stranger={stranger_path.parent.parent.name}/{stranger_path.parent.name}/{stranger_path.name}")
 
+# An installed app opens its cached shell with no network. It used to sit on
+# "loading…" forever, which reads as broken rather than offline.
+check("pwa: an offline launch says so instead of spinning on loading",
+      "you're offline - this app needs a connection to open the library" in (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+      and "idx = await api('/api/index');" in (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
+      and "the library could not be reached - reload the page." in (_Path(str(server.__file__)).parent / "static" / "index.html").read_text(),
+      "offline message present")
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")

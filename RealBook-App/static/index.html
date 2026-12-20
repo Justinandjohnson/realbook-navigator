@@ -1345,7 +1345,20 @@ function markMore(el){
 
 // ---------- boot
 async function boot(){
-  const idx = await api('/api/index');
+  let idx = null;
+  try {
+    idx = await api('/api/index');
+  } catch (error) {
+    // Installed as an app, the shell opens with no network - the service worker
+    // caches the shell and never an /api answer, because a stale chart or a
+    // stale secret is worse than a slow one. Saying that plainly beats spinning
+    // on "loading…" forever, which looks like a broken app rather than a
+    // missing connection.
+    $('#stats').textContent = navigator.onLine === false
+      ? "you're offline - this app needs a connection to open the library"
+      : 'the library could not be reached - reload the page.';
+    return;
+  }
   // A refusal (shut door, throttle, server error) parses to a body with no
   // books. Reading it as data used to throw on idx.books.map and leave the
   // header saying "loading…" forever, so the shape is checked before use.
