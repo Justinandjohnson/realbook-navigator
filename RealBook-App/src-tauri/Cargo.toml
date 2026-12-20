@@ -11,6 +11,12 @@ rust-version = "1.87"
 [workspace]
 resolver = "3"
 
+# iOS and Android link the app as a library, so the crate needs a lib target.
+# Desktop keeps using the binary above, which calls into this.
+[lib]
+name = "realbook_navigator_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [build-dependencies]
 tauri-build = { version = "=2.6.1", features = [] }
 

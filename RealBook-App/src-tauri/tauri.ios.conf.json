@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "frontendDist": "https://realbook.lyokoandco.com"
+  },
+  "bundle": {
+    "externalBin": [],
+    "targets": [],
+    "iOS": {
+      "developmentTeam": "5B3C6B525H",
+      "minimumSystemVersion": "16.0"
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "RealBook Navigator",
+        "width": 430,
+        "height": 932,
+        "resizable": false,
+        "center": true,
+        "visible": false
+      }
+    ]
+  }
+}

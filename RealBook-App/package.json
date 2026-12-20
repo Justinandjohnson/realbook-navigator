@@ -1,0 +1,12 @@
+{
+  "name": "realbook-navigator",
+  "private": true,
+  "version": "0.16.10",
+  "description": "The Real Book in your pocket, with a jazz coach who hears you play.",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "frontendDist": "https://realbook.lyokoandco.com"
+  },
+  "bundle": {
+    "externalBin": [],
+    "targets": []
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "RealBook Navigator",
+        "width": 430,
+        "height": 932,
+        "resizable": false,
+        "center": true,
+        "visible": false
+      }
+    ]
+  }
+}
