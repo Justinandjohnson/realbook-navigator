@@ -3109,12 +3109,51 @@ with _tf.TemporaryDirectory(prefix="rb-allow-") as _d:
     check("allow: an OpenAI key alone does not make the Gemini judge free",
           _g1 - _g2 == 3, f"{_g1} -> {_g2}")
 
+    # The turn detector spends OPENROUTER_API_KEY, so it is metered like the
+    # judge: the visitor pays while the instance's key is doing the work.
+    server._WHO.set(_who)
+    check("turn: a visitor with no router key is not the one paying", server._own_router() is False)
+    _t1 = server._allowance_read()["spent_micros"]
+    server._turn_charge(16)
+    _t2 = server._allowance_read()["spent_micros"]
+    check("turn: one detection is charged at what OpenRouter said it cost",
+          _t2 - _t1 == 16, f"{_t1} -> {_t2}")
+
+    (_vis / "keys.json").write_text(
+        '{"OPENAI_API_KEY": "sk-own-not-a-real-key", "OPENROUTER_API_KEY": "sk-or-own-not-real"}',
+        encoding="utf-8")
+    check("turn: a visitor bringing their own router key is the one paying",
+          server._own_router() is True)
+    _t3 = server._allowance_read()["spent_micros"]
+    server._turn_charge(5000)
+    server._turn_gate()
+    check("turn: their own router key is neither charged nor gated",
+          server._allowance_read()["spent_micros"] == _t3,
+          f"{_t3} -> {server._allowance_read()['spent_micros']}")
+
+    (_vis / "keys.json").write_text('{"OPENAI_API_KEY": "sk-own-not-a-real-key"}', encoding="utf-8")
+    _keep = server._allowance_read()
+    _shut2 = dict(_keep)
+    _shut2["spent_micros"] = server._allowance_cap()
+    server._allowance_save(_shut2)
+    _refused = ""
+    try:
+        server._turn_gate()
+    except server.HTTPException as _e:
+        _refused = str(_e.detail)
+    server._allowance_save(_keep)
+    check("turn: an empty allowance refuses the detection and names the router key",
+          "OpenRouter" in _refused and "used up" in _refused, _refused or "not refused")
+
     # Each route gets its own bucket: a burst of mints must not starve judging.
     server._IP.set("198.51.100.9")
     _mints = [server._rate_hit("/api/realtime/session") for _ in range(11)]
     _judge_hit = server._rate_hit("/api/audition/judge")
     check("rate: the session route stops at ten a minute", _mints[10] is False, str(_mints))
     check("rate: a spent session bucket does not throttle the judge", _judge_hit is True)
+    _turns = [server._rate_hit("/api/coach/turn") for _ in range(31)]
+    check("rate: the turn detector stops at thirty a minute",
+          _turns[29] is True and _turns[30] is False, str(_turns[-2:]))
 
     server._WHO.set(_who)
 

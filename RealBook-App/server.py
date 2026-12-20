@@ -20,6 +20,7 @@ Serves:
 """
 import json
 import asyncio
+import math
 import os
 import re
 import sqlite3
@@ -76,7 +77,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.16.7"
+APP_VERSION = "0.16.8"
 
 
 def _app_data():
@@ -5323,6 +5324,14 @@ VOICE_BLOCK_SECONDS = 60
 VOICE_MICROS_PER_SECOND = 1000           # 1000 micro-dollars = a tenth of a cent
 VOICE_MIN_MICROS = 10 * VOICE_MICROS_PER_SECOND   # ten seconds is worth starting
 JUDGE_MICROS = 30000                     # one judged take, about three cents
+# The turn detector is a paid call too, and it was the one spend the meter did
+# not see: every utterance a visitor sent to /api/coach/turn cost the instance's
+# OpenRouter key and nothing was counted. OpenRouter states the exact price of
+# each call in `usage.cost`, so that is what gets charged - measured at 16
+# micro-dollars on a real call on 2026-12-12. This floor is only for a reply
+# that omits the figure, and it sits well above the measured cost so the meter
+# can never under-charge.
+TURN_MICROS_FLOOR = 3000
 GRANTS_PER_IP_PER_DAY = 3                # clearing cookies must not refill the meter
 
 
@@ -5469,9 +5478,13 @@ def _allowance_view():
                 "left_cents": cap // 10000, "left_micros": cap}
     spent = state["spent_micros"]
     left = max(0, cap - spent)
+    # Both figures are whole cents rounded the same way, so the two always add
+    # up to the cap: several 16-micro-dollar detections used to leave the page
+    # saying "$4.99 left, 0 spent out of $5.00".
+    left_cents = left // 10000
     return {"ok": True, "owner": False, "own_key": own,
-            "cap_cents": cap // 10000, "spent_cents": spent // 10000,
-            "left_cents": left // 10000, "left_micros": left}
+            "cap_cents": cap // 10000, "spent_cents": cap // 10000 - left_cents,
+            "left_cents": left_cents, "left_micros": left}
 
 
 def _voice_charge():
@@ -5537,6 +5550,49 @@ def _judge_charge():
         return max(0, cap - state["spent_micros"])
 
 
+def _own_router():
+    """True when the visitor brought the key the turn detector spends."""
+    who = _WHO.get("")
+    if not who or who == _owner_id():
+        return False
+    try:
+        got = json.loads((BASE / "people" / who / "keys.json").read_text(encoding="utf-8"))
+        return bool(str(got.get("OPENROUTER_API_KEY") or "").strip())
+    except Exception:
+        return False
+
+
+def _turn_gate():
+    """Refuse one more detection when the credit cannot pay for it.
+
+    The page decides held turns and hands-free turns itself, so this route is
+    not on the voice coach's path - but it is public, and it was spending the
+    instance's router key on every call with nothing counted.
+    """
+    if not _openrouter_key() or _own_router():
+        return
+    state = _allowance_state()
+    if state is None:
+        return
+    if _allowance_cap() - state["spent_micros"] < TURN_MICROS_FLOOR:
+        raise HTTPException(402, "your free $5 of coach credit is used up - "
+                                 "add your own OpenRouter key in Settings to keep going")
+
+
+def _turn_charge(micros):
+    """Charge one detection at what OpenRouter said it cost."""
+    with _ALLOWANCE_LOCK:
+        if _own_router():
+            return None
+        state = _allowance_state()
+        if state is None:
+            return None
+        cap = _allowance_cap()
+        state["spent_micros"] = min(cap, state["spent_micros"] + max(0, int(micros)))
+        _allowance_save(state)
+        return max(0, cap - state["spent_micros"])
+
+
 def _rate_hit(path):
     """A small token bucket per address, keyed on the route prefix.
 
@@ -5575,6 +5631,9 @@ RATE_LIMITS = {
     "/api/pdf": (60, 60.0),
     "/api/realtime/session": (10, 60.0),
     "/api/audition/judge": (10, 60.0),
+    # The turn gate is public and spends the router key, and the page no longer
+    # calls it, so no honest client needs more than this.
+    "/api/coach/turn": (30, 60.0),
 }
 
 
@@ -6280,6 +6339,9 @@ def _jev_via_openrouter(text, state):
         ],
         "max_tokens": 400,
         "reasoning_effort": "low",
+        # OpenRouter answers with the exact price of this call in `usage.cost`
+        # when asked, so the meter charges what was really spent.
+        "usage": {"include": True},
         # Jev decides; the plugin confines the choice to DeepSeek with no
         # fallback. `models` is only a preference, so the real guarantee is
         # `excluded_models`: every non-DeepSeek family is excluded and that list
@@ -6309,6 +6371,14 @@ def _jev_via_openrouter(text, state):
         return None
     if "addressed_to_agent" not in got:
         return None
+    usage = data.get("usage") or {}
+    try:
+        # OpenRouter bills in dollars under `usage.cost` (verified on the live
+        # API: 1.054e-05 for one decision). Micro-dollars out, rounding up so a
+        # half-charged call cannot round down to free.
+        cost = int(math.ceil(float(usage.get("cost") or 0) * 1000000))
+    except (TypeError, ValueError):
+        cost = 0
     return {
         "addressed_to_agent": bool(got["addressed_to_agent"]),
         "confidence": got.get("confidence"),
@@ -6316,6 +6386,7 @@ def _jev_via_openrouter(text, state):
         "engine": "jev",
         "via": "openrouter",
         "model": data.get("model"),
+        "cost_micros": max(0, cost),
     }
 
 # A lone note name ("Bb", "F#", "C") with nothing else around it is far more
@@ -6427,10 +6498,15 @@ def api_coach_turn(payload: dict):
     Strict by default: if the detector cannot answer, this is a 502 rather than
     a silent guess, and the browser tells the player instead of replying.
     """
+    _turn_gate()
     try:
-        return _jev_decide(payload.get("transcript"), payload.get("state"))
+        got = _jev_decide(payload.get("transcript"), payload.get("state"))
     except GateUnavailable as e:
         raise HTTPException(status_code=502, detail=f"turn detector unavailable: {e}")
+    if got.get("via") == "openrouter":
+        # Charge after the answer: a detection that failed spends nothing.
+        _turn_charge(got.get("cost_micros") or TURN_MICROS_FLOOR)
+    return got
 
 
 def _realtime_tools(surface="voice", available=None):
