@@ -6,6 +6,12 @@
 The web app is the whole thing — the library, the coach, and the ear that hears you play.
 The Mac download is the same app as a signed, notarised window that runs on your own machine.
 
+[![RealBook Navigator — 20 seconds](https://github.com/Justinandjohnson/realbook-navigator/releases/download/v0.16.10/brag.jpg)](https://github.com/Justinandjohnson/realbook-navigator/releases/download/v0.16.10/brag.mp4)
+
+*Twenty seconds, no narration. Every frame is the real app. The horn you hear is a take
+recorded inside it, and the notes drawn on screen are the ones it transcribed from that
+same take — they stop exactly where the audio is cut.*
+
 A local web app + AI coach for learning jazz standards and practising the saxophone. Pick an
 instrument, find a tune, see its chart, and talk to a voice coach that can open scales,
 fingerings, drills, changes and book pages on screen while it explains them — and that can
