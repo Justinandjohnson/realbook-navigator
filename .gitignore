@@ -70,3 +70,7 @@ wjd/
 # per-address grant log. Never source, and never to be published.
 people/
 grants/
+
+# the launch trailer build: screenshots, takes and the rendered mp4. Big
+# binaries, reproducible from the composition, never source.
+brag-output/
