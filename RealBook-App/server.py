@@ -77,7 +77,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.16.8"
+APP_VERSION = "0.16.9"
 
 
 def _app_data():
@@ -5396,6 +5396,148 @@ def _allowance_save(state):
         os.replace(tmp, path)
     except OSError:
         pass
+
+
+# ------------------------------------------------------------ coach memory
+#
+# The conversation used to die with the socket. Only structured practice records
+# survived, so every new session started as a stranger: the coach could not
+# remember what it had just asked the player to do, and the only way to know was
+# to re-read practice_log. This keeps the finished turns per person and folds
+# the old ones into short lines, so a long history stays bounded and every word
+# in the digest came from something that was actually said.
+
+COACH_KEEP_TURNS = 8          # turns kept word for word
+COACH_SUMMARY_LINES = 40      # compacted lines kept before the oldest go
+COACH_LINE_CHARS = 150        # one compacted line
+COACH_SUMMARY_CHARS = 1600    # how much a new session is handed
+
+
+def _coach_home():
+    """Where this request's coach memory lives: the owner's home, or their folder."""
+    who = _WHO.get()
+    if not who or who == _owner_id():
+        return BASE
+    return BASE / "people" / who
+
+
+def _coach_path():
+    return _coach_home() / "coach_memory.json"
+
+
+def _coach_read():
+    try:
+        got = json.loads(_coach_path().read_text(encoding="utf-8"))
+    except Exception:
+        got = {}
+    if not isinstance(got, dict):
+        got = {}
+    turns = [t for t in (got.get("turns") or [])
+             if isinstance(t, dict) and str(t.get("text") or "").strip()]
+    summary = [str(s) for s in (got.get("summary") or []) if str(s).strip()]
+    return {"turns": turns, "summary": summary,
+            "count": int(got.get("count") or 0),
+            "updated": float(got.get("updated") or 0)}
+
+
+def _coach_save(state):
+    path = _coach_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Same race as the allowance file: one temp name per writer.
+        tmp = path.with_suffix(".%d.%d.tmp" % (os.getpid(), threading.get_ident()))
+        tmp.write_text(json.dumps(state, indent=1) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _coach_compact(state):
+    """Fold everything but the last few turns into one short line each.
+
+    Deterministic on purpose: a summary written by a model would be a guess
+    wearing a quotation mark. Each line is the turn's own words, cut to
+    COACH_LINE_CHARS and stamped with its day.
+    """
+    if len(state["turns"]) <= COACH_KEEP_TURNS:
+        return state
+    old = state["turns"][:-COACH_KEEP_TURNS]
+    state["turns"] = state["turns"][-COACH_KEEP_TURNS:]
+    for t in old:
+        line = " ".join(str(t.get("text") or "").split())
+        if not line:
+            continue
+        at = float(t.get("at") or 0)
+        stamp = time.strftime("%Y-%m-%d", time.localtime(at)) if at else ""
+        who = "coach" if str(t.get("who")) == "coach" else "player"
+        state["summary"].append(("%s " % stamp if stamp else "") + "%s: %s" % (who, line[:COACH_LINE_CHARS]))
+    state["summary"] = state["summary"][-COACH_SUMMARY_LINES:]
+    while state["summary"] and sum(len(s) + 1 for s in state["summary"]) > COACH_SUMMARY_CHARS:
+        state["summary"].pop(0)
+    return state
+
+
+def _coach_brief():
+    """Where we left off, in the log's own words - never an invention."""
+    state = _coach_read()
+    if not state["turns"] and not state["summary"]:
+        return ""
+    parts = []
+    if state["summary"]:
+        parts.append("Earlier, from your practice history:\n" + "\n".join(state["summary"]))
+    if state["turns"]:
+        said = []
+        for t in state["turns"][-6:]:
+            who = "coach" if str(t.get("who")) == "coach" else "player"
+            said.append("%s: %s" % (who, " ".join(str(t.get("text") or "").split())[:240]))
+        parts.append("Last time:\n" + "\n".join(said))
+    return "\n\n".join(parts)[:COACH_SUMMARY_CHARS + 800]
+
+
+@app.get("/api/coach/memory")
+def api_coach_memory():
+    """The compacted history a new session is handed, and what is being kept."""
+    state = _coach_read()
+    return {"ok": True,
+            "brief": _coach_brief(),
+            "turns_logged": state["count"],
+            "kept": len(state["turns"]),
+            "summary_lines": len(state["summary"]),
+            "recent": [{"who": t.get("who"), "text": t.get("text"), "at": t.get("at")}
+                       for t in state["turns"][-COACH_KEEP_TURNS:]]}
+
+
+@app.post("/api/coach/log")
+def api_coach_log(payload: dict):
+    """Append finished turns, then compact. Body: {turns: [{who, text}]}.
+
+    A log is a convenience, never a gate: a bad body or a full disk answers ok
+    with what was written, so it can never break a lesson.
+    """
+    got = payload.get("turns") if isinstance(payload, dict) else None
+    if isinstance(got, dict):
+        got = [got]
+    if not isinstance(got, list):
+        raise HTTPException(400, "log needs a list of turns")
+    state = _coach_read()
+    now = time.time()
+    added = 0
+    for t in got[:24]:
+        if not isinstance(t, dict):
+            continue
+        text = " ".join(str(t.get("text") or "").split())
+        if not text:
+            continue
+        state["turns"].append({"who": "coach" if str(t.get("who")) == "coach" else "player",
+                               "text": text[:1200], "at": now})
+        added += 1
+    if added:
+        state["count"] = int(state["count"]) + added
+        state["updated"] = now
+        _coach_compact(state)
+        _coach_save(state)
+    return {"ok": True, "logged": added, "turns_logged": state["count"],
+            "kept": len(state["turns"]), "summary_lines": len(state["summary"])}
 
 
 _GRANT_LOCK = threading.Lock()

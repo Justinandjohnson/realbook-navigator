@@ -2639,6 +2639,50 @@ function openExercise(it, page, measure){
   });
 }
 
+// What a practice page actually says, read off the page instead of remembered.
+// open_exercise and brief_page hand the player a page, so they have to hand the
+// coach the same page: without this the agent describes an exercise it has
+// never read. The guidance rides in the result, which costs no prompt budget.
+const PAGE_TEXT_CHARS = 1800;
+async function pageMaterial(cat, idx, page){
+  const out = { page: page };
+  let d = null;
+  try {
+    d = await api(`/api/library/page/${encodeURIComponent(cat)}/${idx}/${page}`);
+  } catch (e) { d = null; }
+  if (!d || d.detail || d.ok === false) {
+    return { page: page, read: 'none',
+             note: 'that page could not be read - say so, and do not describe it' };
+  }
+  out.book = d.book; out.pages = d.pages; out.chars = d.chars || 0;
+  const text = typeof d.text === 'string' ? d.text.trim() : '';
+  if (!text) {
+    return { ...out, read: 'none',
+             note: 'this page has no text layer (a notation-only scan) - call read_notation for the notes, and never guess them' };
+  }
+  // A scanned exercise book has a text layer, but on a page of music it is the
+  // OCR's guess at the staves: "os fl ¢ :" and "Qe eG 14S". Handing that over is
+  // worse than handing nothing, so measure whether the layer is really words.
+  // Measured across the practice library: notation scans score 0.00-0.21 real
+  // words, prose pages 0.55-0.64, so 0.35 sits in the empty band between them.
+  const words = text.split(/\s+/).filter(Boolean);
+  const solid = words.filter(w => /^[A-Za-z][A-Za-z'’-]{2,}$/.test(w)).length;
+  const prose = words.length ? solid / words.length : 0;
+  if (words.length < 8) {
+    return { ...out, read: 'none',
+             note: 'there is almost no text on this page - call read_notation for the notes, and never guess them' };
+  }
+  if (prose < 0.35) {
+    return { ...out, read: 'scan', words: words.length, prose: Math.round(prose * 100) / 100,
+             note: 'the text layer here is OCR noise from a music scan, not words - call read_notation for the notes, and never guess them' };
+  }
+  return { ...out, read: 'text',
+           text: text.length > PAGE_TEXT_CHARS ? text.slice(0, PAGE_TEXT_CHARS) : text,
+           note: text.length > PAGE_TEXT_CHARS
+             ? `the first ${PAGE_TEXT_CHARS} of ${text.length} characters - read_page for the rest`
+             : '' };
+}
+
 // ---------- the agent's hands: one fixed menu of actions
 async function coachSearch(q){
   const r = await api(`/api/search?q=${encodeURIComponent(q || '')}&inst=${encodeURIComponent(activeInst)}&limit=8`);
@@ -2811,6 +2855,8 @@ window.Coach = {
             out.brief = `You're on ${cur.title}` +
               (cur.page ? `, page ${cur.page} of ${cur.pages}` : '') +
               ' in the practice book. Say the word and I will pick one thing out of it to work on.';
+            // The page itself, so "the lay of the land" is read rather than imagined.
+            out.page_read = await pageMaterial(cur.category, cur.idx, cur.page || 1);
             return out;
           }
 
@@ -3018,10 +3064,14 @@ window.Coach = {
           }
           const bar = parseInt(args.measure, 10) || 0;
           openExercise(pick, parseInt(args.page, 10) || 1, bar);
-          return { ok: true, opened: { book: pick.title, author: pick.author,
-                                       category: cat, pages: pick.pages,
-                                       page: (cur && cur.page) || 1,
-                                       bar: bar || null } };
+          const opened = { book: pick.title, author: pick.author,
+                           category: cat, pages: pick.pages,
+                           page: (cur && cur.page) || 1,
+                           bar: bar || null };
+          // Hand over what is really on the page, so the coach reads the
+          // exercise it just opened instead of recalling one.
+          const material = await pageMaterial(cat, pick.idx, opened.page);
+          return { ok: true, opened: opened, page_read: material };
         }
 
         case 'read_notation': {
@@ -4054,6 +4104,7 @@ window.Coach = {
 
   function closeSession(active){
     if (active !== session) return;
+    flushLog();
     const interrupted = hold || pending || speaking;
     session = null;
     stopCapture(hold);
@@ -4131,11 +4182,45 @@ window.Coach = {
           channel.addEventListener('close', () => settle(new Error('The voice session disconnected.')), opts);
         });
       }
+      // Where we left off. The conversation used to die with the socket, so
+      // every session started as a stranger; this hands it the log's own words
+      // as a conversation item, which costs no room in the instructions.
+      try {
+        const mem = await api('/api/coach/memory');
+        if (mem && mem.brief){
+          send(active, {
+            type: 'conversation.item.create',
+            item: { type: 'message', role: 'user',
+                    content: [{ type: 'input_text',
+                                text: 'Context from the practice log, not something the player just said:\n'
+                                      + mem.brief }] },
+          });
+        }
+      } catch (error) {}
       return active;
     } catch (error) {
       closeSession(active);
       throw error;
     }
+  }
+
+  // The log: every finished turn, so the next session is not a stranger. The
+  // server folds the old ones into short lines; this only hands them over.
+  let logQueue = [], logTimer = 0;
+  function logTurn(who, text){
+    text = String(text || '').trim();
+    if (!text) return;
+    logQueue.push({ who: who, text: text.slice(0, 1200) });
+    clearTimeout(logTimer);
+    logTimer = setTimeout(flushLog, 2500);
+  }
+  function flushLog(){
+    if (!logQueue.length) return;
+    const turns = logQueue;
+    logQueue = [];
+    api('/api/coach/log', { method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ turns: turns }) }).catch(() => {});
   }
 
   function openSession(){
@@ -4222,6 +4307,7 @@ window.Coach = {
     if (type === 'response.output_audio_transcript.done' || type === 'response.audio_transcript.done'
         || type === 'response.output_text.done' || type === 'response.text.done'){
       say(message.transcript || message.text || sayAccum);
+      logTurn('coach', message.transcript || message.text || sayAccum);
       sayAccum = '';
     }
     if (type === 'input_audio_buffer.speech_started') speechFrom = Date.now();
@@ -4256,6 +4342,7 @@ window.Coach = {
     }
     if (type === 'conversation.item.input_audio_transcription.completed'){
       heardSay(message.transcript || '');
+      logTurn('player', message.transcript || '');
       // This turn was already being answered when its audio was committed, so
       // the transcript must not start a second reply to the same words.
       if (active.answeredItem && active.answeredItem === message.item_id){

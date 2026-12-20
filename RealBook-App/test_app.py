@@ -3324,6 +3324,116 @@ check("judge: the slow ear gets the whole remaining budget, and the whole chain 
       and "if left < 6:" in _aud,
       "bounded=True")
 
+# ------------------------------------------------ the coach reads what it hands over (0.16.9)
+# open_exercise and brief_page used to name a page and never read it, so the
+# agent could describe an exercise it had never seen. Both now return page_read.
+check("agent: open_exercise hands over the page it just opened, read off the page",
+      "const material = await pageMaterial(cat, pick.idx, opened.page);" in _page_src
+      and "page_read: material" in _page_src
+      and "out.page_read = await pageMaterial(cur.category, cur.idx, cur.page || 1);" in _page_src,
+      "open_exercise+brief_page=True")
+# A scanned exercise book has a text layer on music pages, and it is the OCR's
+# guess at the staves. Measured: notation scans 0.00-0.21 real words, prose
+# pages 0.55-0.64, so 0.35 sits in the empty band. Noise is refused, not handed over.
+check("agent: an OCR-noise page is refused and pointed at read_notation",
+      "const prose = words.length ? solid / words.length : 0;" in _page_src
+      and "if (prose < 0.35)" in _page_src
+      and "read: 'scan'" in _page_src
+      and "OCR noise from a music scan" in _page_src
+      and "call read_notation for the notes, and never guess them" in _page_src,
+      "threshold=0.35")
+
+# ------------------------------------------------ the conversation is logged and compacted (0.16.9)
+check("memory: the page logs both sides of every finished turn",
+      "api('/api/coach/log'" in _page_src
+      and "logTurn('player'" in _page_src
+      and "logTurn('coach'" in _page_src
+      and "flushLog();" in _page_src,
+      "player+coach+flush=True")
+check("memory: a new session is handed the log as a conversation item, not as instructions",
+      "api('/api/coach/memory')" in _page_src
+      and "Context from the practice log, not something the player just said" in _page_src
+      and "type: 'conversation.item.create'" in _page_src,
+      "conversation item=True")
+_srvsrc = (_Path(server.APP) / "server.py").read_text(encoding="utf-8")
+check("memory: the server folds old turns into short lines with fixed caps",
+      "COACH_KEEP_TURNS = 8" in _srvsrc
+      and "COACH_SUMMARY_LINES = 40" in _srvsrc
+      and "COACH_SUMMARY_CHARS = 1600" in _srvsrc
+      and "def _coach_compact(" in _srvsrc
+      and '@app.post("/api/coach/log")' in _srvsrc
+      and '@app.get("/api/coach/memory")' in _srvsrc,
+      "caps=8/40/1600")
+
+import json as _json3  # noqa: E402
+import shutil as _shutil  # noqa: E402
+import tempfile as _tempfile  # noqa: E402
+
+_home = _tempfile.mkdtemp(prefix="rb-coach-")
+_real_coach_home = server._coach_home
+server._coach_home = lambda: _Path(_home)
+try:
+    fresh = c.get("/api/coach/memory").json()
+    check("memory: a new player starts with nothing, and no invented history",
+          fresh.get("ok") is True and fresh.get("turns_logged") == 0
+          and fresh.get("brief") == "" and fresh.get("recent") == [],
+          f"brief={fresh.get('brief')!r}")
+
+    r = c.post("/api/coach/log", json={"turns": [
+        {"who": "player", "text": "what scale goes over a D minor seven"},
+        {"who": "coach", "text": "D dorian over Dm7 - play it from D to D and land on the ninth."},
+    ]})
+    got = r.json()
+    mem = c.get("/api/coach/memory").json()
+    check("memory: two finished turns are kept word for word",
+          r.status_code == 200 and got.get("logged") == 2 and mem.get("turns_logged") == 2
+          and mem.get("kept") == 2 and "D dorian over Dm7" in mem.get("brief", "")
+          and "D minor seven" in mem.get("brief", ""),
+          f"logged={got.get('logged')} kept={mem.get('kept')}")
+
+    r = c.post("/api/coach/log", json={"turns": [
+        {"who": "player", "text": "turn %d, play it again" % n} for n in range(20)]})
+    mem = c.get("/api/coach/memory").json()
+    check("memory: a long history is folded, not carried - eight kept, the rest in lines",
+          r.json().get("logged") == 20 and mem.get("turns_logged") == 22
+          and mem.get("kept") == server.COACH_KEEP_TURNS
+          and mem.get("summary_lines") >= 10
+          and len(mem.get("brief", "")) <= server.COACH_SUMMARY_CHARS + 800,
+          f"kept={mem.get('kept')} lines={mem.get('summary_lines')} brief={len(mem.get('brief',''))}")
+
+    for _ in range(2):
+        c.post("/api/coach/log", json={"turns": [
+            {"who": "coach", "text": "x" * 400} for _ in range(24)]})
+    state = server._coach_read()
+    total = sum(len(s) + 1 for s in state["summary"])
+    check("memory: the folded lines stay inside their own cap, however long it runs",
+          len(state["turns"]) == server.COACH_KEEP_TURNS
+          and len(state["summary"]) <= server.COACH_SUMMARY_LINES
+          and total <= server.COACH_SUMMARY_CHARS
+          and max(len(s) for s in state["summary"]) <= server.COACH_LINE_CHARS + 20,
+          f"lines={len(state['summary'])} chars={total} longest={max(len(s) for s in state['summary'])}")
+
+    bad = c.post("/api/coach/log", json="nonsense")
+    empty = c.post("/api/coach/log", json={"turns": [{"who": "player", "text": "   "}]})
+    check("memory: a junk body is refused, an empty turn is simply not logged",
+          bad.status_code in (400, 422) and empty.status_code == 200
+          and empty.json().get("logged") == 0,
+          f"bad={bad.status_code} empty={empty.json().get('logged')}")
+finally:
+    server._coach_home = _real_coach_home
+    _shutil.rmtree(_home, ignore_errors=True)
+
+_tok = server._WHO.set("stranger")
+try:
+    stranger_path = server._coach_path()
+finally:
+    server._WHO.reset(_tok)
+check("memory: one visitor's history is never another's",
+      stranger_path.parent.parent.name == "people"
+      and stranger_path.name == "coach_memory.json"
+      and not str(stranger_path).startswith(str(server.BASE / "coach_memory")),
+      f"stranger={stranger_path.parent.parent.name}/{stranger_path.parent.name}/{stranger_path.name}")
+
 print()
 if fails:
     print(f"{len(fails)} FAILING: {fails}")
