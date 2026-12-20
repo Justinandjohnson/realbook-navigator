@@ -1,6 +1,10 @@
 # Add this to ~/.codex/config.toml, then restart Codex.
 # It registers the same MCP server the Claude plugin uses, so Codex gets the
-# same 17 realbook_* tools: read the app, drive the open window, run lessons.
+# same 17 realbook_* tools.
+#
+# With no REALBOOK_URL it reads the public app at https://realbook.lyokoandco.com,
+# so it works on a machine with nothing installed. Add the env block below (and
+# install RealBook Navigator) to also drive a window on this Mac.
 
 [mcp_servers.realbook]
 command = "/opt/homebrew/bin/python3"
@@ -8,5 +12,5 @@ args = ["/absolute/path/to/realbook-jazz-coach/plugin/mcp/realbook_mcp.py"]
 startup_timeout_sec = 30.0
 tool_timeout_sec = 300.0
 
-[mcp_servers.realbook.env]
-REALBOOK_URL = "http://127.0.0.1:8900"
+# [mcp_servers.realbook.env]
+# REALBOOK_URL = "http://127.0.0.1:8900"

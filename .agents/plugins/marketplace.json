@@ -1,0 +1,22 @@
+{
+  "name": "realbook",
+  "plugins": [
+    {
+      "name": "jazz-coach",
+      "source": {
+        "source": "local",
+        "path": "./jazz-coach/plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Music",
+      "interface": {
+        "displayName": "RealBook Jazz Coach",
+        "shortDescription": "A jazz teacher that hears your take and knows your horn",
+        "longDescription": "Reads the public RealBook Navigator app out of the box: 1517 standards, the chord changes in your instrument's edition, the practice library as text, lessons planned from your checkpoint. With the app installed on this machine and REALBOOK_URL=http://127.0.0.1:8900, it also drives the app's window - open a tune, run a drill, record a take, and let its Gemini ear judge it."
+      }
+    }
+  ]
+}

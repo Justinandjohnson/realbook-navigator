@@ -4,6 +4,40 @@ Releases: `Justinandjohnson/jjohnson-plugins` (auto-published from this folder).
 
 Paste a clip of yourself playing jazz sax and get a frank, timestamped coaching report.
 
+## Install
+
+```sh
+claude plugin marketplace add Justinandjohnson/realbook-navigator
+claude plugin install jazz-coach@realbook
+```
+
+```sh
+codex plugin marketplace add Justinandjohnson/realbook-navigator
+codex plugin add jazz-coach@realbook
+```
+
+## When to use this, and when to open the app
+
+The app and this plugin are the same teacher with different hands.
+
+| You want to | Use |
+|---|---|
+| Play, see the chart, talk to the coach, record a take and be judged | **the app** — [realbook.lyokoandco.com](https://realbook.lyokoandco.com) |
+| Have an agent read a tune's changes, plan a week, or explain a take in writing | **this plugin** |
+| Have Claude open the tune on your screen, run the drill, grade the try | **both** — the plugin drives the app's window |
+| Work on a machine with nothing installed | **this plugin** — it reads the public app |
+
+By default the bridge reads the public app at `https://realbook.lyokoandco.com`: 1517
+standards, the changes read off the printed page in your instrument's edition, the practice
+library as text, and a lesson plan from your checkpoint. Everything that *reads* works from
+anywhere.
+
+Set `REALBOOK_URL=http://127.0.0.1:8900` (and install the Mac app) to also drive a window on
+your own machine: `realbook_open`, `realbook_do`, `realbook_do_steps` and
+`realbook_attach_recording` only make sense there — against the public app they say so
+plainly rather than failing strangely, and a recording is never uploaded to somebody else's
+machine.
+
 **What you get:**
 - a verdict
 - what sounds good, what sounds bad and what could be better, all with timestamps

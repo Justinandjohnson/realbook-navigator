@@ -1,0 +1,29 @@
+{
+  "name": "realbook",
+  "description": "RealBook Navigator - 1517 jazz standards, the changes read off the printed page, and a coach that hears you play. This marketplace ships the plugin that puts that coach inside Claude Code and Codex.",
+  "owner": {
+    "name": "Justin Johnson",
+    "email": "jjohnson@pinger.com"
+  },
+  "plugins": [
+    {
+      "name": "jazz-coach",
+      "displayName": "RealBook Jazz Coach",
+      "source": "./jazz-coach/plugin",
+      "description": "A jazz teacher that hears your take and knows your horn. Reads the public RealBook Navigator app out of the box (1517 standards, the changes in your instrument's edition, the practice library as text, lessons planned from your checkpoint). Install the app and point REALBOOK_URL at 127.0.0.1:8900 to also drive its window: open a tune, run a drill, record a take, and let its Gemini ear judge it.",
+      "author": {
+        "name": "Justin Johnson",
+        "email": "jjohnson@pinger.com"
+      },
+      "license": "UNLICENSED",
+      "category": "music",
+      "tags": [
+        "jazz",
+        "music",
+        "practice",
+        "realbook",
+        "mcp"
+      ]
+    }
+  ]
+}

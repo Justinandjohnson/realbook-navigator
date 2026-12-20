@@ -12,6 +12,38 @@ The Mac download is the same app as a signed, notarised window that runs on your
 recorded inside it, and the notes drawn on screen are the ones it transcribed from that
 same take — they stop exactly where the audio is cut.*
 
+## Use it inside Claude Code or Codex
+
+The coach is a plugin as well as an app. Add this repo as a marketplace and your agent can
+read the library, the changes and the lessons itself, instead of you copying a chart into chat.
+
+```sh
+claude plugin marketplace add Justinandjohnson/realbook-navigator
+claude plugin install jazz-coach@realbook
+```
+
+```sh
+codex plugin marketplace add Justinandjohnson/realbook-navigator
+codex plugin add jazz-coach@realbook
+```
+
+It works against the public app out of the box — 1517 standards, the changes in your
+instrument's edition, the practice library as text, and a lesson plan from your checkpoint.
+Install the Mac app and set `REALBOOK_URL=http://127.0.0.1:8900` to also drive its window:
+open a tune, run a drill, record a take, and let its Gemini ear judge it. There is a one-file
+desktop bundle too: [`jazz-coach/dist/jazz-coach.plugin`](jazz-coach/dist/jazz-coach.plugin).
+
+### Which one to reach for
+
+| You want to | Reach for |
+|---|---|
+| Play, see the chart, talk to the coach, record a take and be judged | **the app** |
+| Have an agent read a tune's changes, plan a week, or explain a take | **the plugin** |
+| Claude opens the tune on your screen, runs the drill and grades the try | **both** — the plugin drives the app's window |
+| Work on a machine that has never installed anything | **the plugin** — it reads the public app |
+
+The app is where the horn is. The plugin is where the thinking about the horn happens.
+
 A local web app + AI coach for learning jazz standards and practising the saxophone. Pick an
 instrument, find a tune, see its chart, and talk to a voice coach that can open scales,
 fingerings, drills, changes and book pages on screen while it explains them — and that can

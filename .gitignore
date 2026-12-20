@@ -74,3 +74,6 @@ grants/
 # the launch trailer build: screenshots, takes and the rendered mp4. Big
 # binaries, reproducible from the composition, never source.
 brag-output/
+
+# The teacher skill and the lesson docs are personal: they stay on this machine.
+jazz-coach/private/

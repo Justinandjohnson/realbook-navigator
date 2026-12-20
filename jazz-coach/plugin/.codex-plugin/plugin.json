@@ -1,7 +1,7 @@
 {
   "name": "jazz-coach",
-  "version": "0.11.4",
-  "description": "A jazz teacher that hears your take and knows your horn: finds tunes in your instrument's edition, reads the changes, runs a lesson, judges the recording, separates the stems, names the chords, and remembers where you got to. Needs the RealBook Navigator app running at 127.0.0.1:8900.",
+  "version": "0.12.0",
+  "description": "A jazz teacher that hears your take and knows your horn: finds tunes in your instrument's edition, reads the changes, runs a lesson, judges the recording, separates the stems, names the chords, and remembers where you got to. Reads the public RealBook Navigator app out of the box; point REALBOOK_URL at 127.0.0.1:8900 to also drive a local window.",
   "author": {
     "name": "Justin Johnson",
     "email": "jjohnson@pinger.com"
@@ -12,7 +12,7 @@
   "interface": {
     "displayName": "RealBook Jazz Coach",
     "shortDescription": "A jazz teacher that hears your take and knows your horn",
-    "longDescription": "Coaches jazz through the RealBook Navigator app on this machine: transposes nothing yourself - the app serves the edition your horn reads - plans a lesson from your checkpoint, runs drills that record and auto-grade every try, asks the app's ear to judge the recording, splits a take into its parts, names the chords bar by bar, and saves where you got to so the next session resumes.",
+    "longDescription": "Coaches jazz through RealBook Navigator: 1517 standards across the Real Books, each with the chord changes read off the printed page in the edition your horn reads. Plans a lesson from your checkpoint, reads the practice library, and - with the app installed on this machine - opens a tune, runs a drill that records and auto-grades every try, asks the app's Gemini ear to judge the take, splits it into stems, names the chords bar by bar, and saves where you got to so the next session resumes.",
     "developerName": "Justin Johnson",
     "category": "Music",
     "capabilities": [

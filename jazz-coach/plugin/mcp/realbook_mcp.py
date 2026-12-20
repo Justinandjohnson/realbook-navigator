@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""RealBook bridge: an MCP server (stdio, standard library only) that lets Claude
-use the RealBook Navigator app running on this Mac at http://127.0.0.1:8900.
+"""RealBook bridge: an MCP server (stdio, standard library only) that lets an
+agent use RealBook Navigator - 1517 jazz standards across the Real Books, each
+with the chord changes machine-read off the printed page.
+
+By default it talks to the public app at https://realbook.lyokoandco.com, so it
+works on any machine with nothing installed. Set REALBOOK_URL to the app on your
+own Mac (http://127.0.0.1:8900) to also drive its window: opening it, running
+the app's own coach actions on it, and attaching a recording from this Mac.
 
 It only talks to the app over HTTP. It never edits the app's files, so it keeps
 working while the app itself is being developed; new GET endpoints the app adds
 are reachable through realbook_api_get without changing this file.
-
-Set REALBOOK_URL to point somewhere else (default http://127.0.0.1:8900).
 """
 import base64
 import json
@@ -20,23 +24,48 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BASE = os.environ.get("REALBOOK_URL", "http://127.0.0.1:8900").rstrip("/")
-VERSION = "0.11.4"
+BASE = os.environ.get("REALBOOK_URL", "https://realbook.lyokoandco.com").rstrip("/")
+VERSION = "0.12.0"
 AUDIO_EXT = {".mp3", ".m4a", ".wav", ".aif", ".aiff", ".flac", ".ogg", ".aac",
              ".mp4", ".mov", ".m4v", ".webm"}
 MAX_UPLOAD = 200 * 1024 * 1024
 INSTRUMENTS = ["Eb", "Bb", "C", "BassClef"]
+
+# A window can only be driven on the machine running the app. Everything that
+# reads the books works from anywhere, which is the point of the public default.
+_HERE = urllib.parse.urlsplit(BASE).hostname or ""
+LOCAL = _HERE in ("127.0.0.1", "localhost", "::1")
+_NOT_LOCAL = (
+    "this bridge is pointed at %s, which is not the app on this Mac, so there is no "
+    "window to open or drive. Reading works as it is: realbook_status, realbook_find_tune, "
+    "realbook_changes, realbook_chart_image, realbook_song_plan, realbook_lesson_plan, "
+    "realbook_jam_essentials, realbook_curriculum, realbook_library_search and "
+    "realbook_api_get. To drive a window, install RealBook Navigator and set "
+    "REALBOOK_URL=http://127.0.0.1:8900." % BASE)
 
 
 class AppError(Exception):
     pass
 
 
+# Cloudflare in front of the public app refuses urllib's default user agent
+# with a 403 (error code 1010), so every request names itself.
+UA = "realbook-mcp/" + VERSION
+
+
+def _open(url, data=None, headers=None, timeout=30):
+    h = {"User-Agent": UA}
+    h.update(headers or {})
+    req = urllib.request.Request(url, data=data, headers=h,
+                                 method="POST" if data is not None else "GET")
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 def _get(path, params=None, raw=False, timeout=30):
     q = {k: v for k, v in (params or {}).items() if v not in (None, "")}
     url = BASE + path + (("?" + urllib.parse.urlencode(q)) if q else "")
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        with _open(url, timeout=timeout) as r:
             body = r.read()
             ctype = r.headers.get("Content-Type", "")
     except urllib.error.HTTPError as e:
@@ -59,11 +88,9 @@ def _get(path, params=None, raw=False, timeout=30):
 
 
 def _post_file(path, data, name, timeout=120):
-    req = urllib.request.Request(BASE + path, data=data, method="POST",
-                                 headers={"X-File-Name": name,
-                                          "Content-Type": "application/octet-stream"})
+    req_headers = {"X-File-Name": name, "Content-Type": "application/octet-stream"}
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _open(BASE + path, data=data, headers=req_headers, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         raise AppError(f"the app answered {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
@@ -72,10 +99,9 @@ def _post_file(path, data, name, timeout=120):
 
 
 def _post_json(path, body, timeout=70):
-    req = urllib.request.Request(BASE + path, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", "X-RealBook-Remote": "1"})
+    req_headers = {"Content-Type": "application/json", "X-RealBook-Remote": "1"}
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _open(BASE + path, data=json.dumps(body).encode(), headers=req_headers, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:400]
@@ -185,6 +211,8 @@ def _wait_ready(wait):
 def _open_window(wait=25):
     """Make sure the app runs AND a window is open and connected: start it, then
     bring its Chrome tab to the front (or open one), reloading a stale tab."""
+    if not LOCAL:
+        raise AppError(_NOT_LOCAL)
     started = _start_app()
     rs = _remote_status()
     if rs.get("ready") and not started:
@@ -340,6 +368,10 @@ def t_recording(a):
 
 
 def t_attach(a):
+    # A recording is the player's own file. Against the public app this would
+    # upload it to somebody else's machine, so it only runs on your own.
+    if not LOCAL:
+        raise AppError(_NOT_LOCAL)
     path = os.path.expanduser(a["file_path"])
     if not os.path.isfile(path):
         raise AppError(f"no file at {path} on this Mac")
@@ -482,7 +514,14 @@ def handle(msg):
             "protocolVersion": params.get("protocolVersion", "2024-11-05"),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "realbook", "version": VERSION},
-            "instructions": "Bridge to the user's RealBook Navigator app on this Mac. Alto sax reads the Eb edition."}}
+            "instructions": (
+                "RealBook Navigator: 1517 jazz standards across the Real Books (RB1-2, "
+                "New Real Book 1-3), each with chord changes read off the printed page, "
+                "in an instrument's own edition. Alto sax reads the Eb edition. "
+                + ("The app is on this Mac, so its window can also be driven with realbook_do."
+                   if LOCAL else
+                   "This bridge is on the public app, so every reading tool works and the "
+                   "window tools say plainly why they cannot."))}}
     if method == "ping":
         return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == "tools/list":

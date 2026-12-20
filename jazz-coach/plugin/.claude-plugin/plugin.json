@@ -1,7 +1,7 @@
 {
   "name": "jazz-coach",
-  "version": "0.11.4",
-  "description": "Jazz sax coach + teacher. Paste a clip for a frank, timestamped coaching report judged against your Real Book's real changes; get daily 30-minute lessons (planned by Claude Duet, tracked in Google Drive) that your RealBook Navigator app runs by itself - notation you can hear, count-in, record, auto-grade every try, repeat until you pass.",
+  "version": "0.12.0",
+  "description": "A jazz teacher that hears your take and knows your horn. Works out of the box against the public RealBook Navigator app (realbook.lyokoandco.com): 1517 standards, the changes read off the printed page in your instrument's edition, the practice library as text, and lessons planned from your checkpoint. Install the app and set REALBOOK_URL to also drive its window - open a tune, run a drill, record, attach a take, and let its Gemini ear judge it.",
   "author": {
     "name": "Justin"
   },
