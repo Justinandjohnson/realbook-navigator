@@ -3124,8 +3124,15 @@ window.Coach = {
           const ms = (res.measures || []).filter(m => !want || m.n === want);
           return {
             ok: true, book: res.book, page: page, bars: res.bars,
-            systems: res.systems, title_read: res.title_read,
-            measures: ms.map(m => ({ n: m.n, key: m.key, line: m.line, notes: m.notes })),
+            systems: res.systems,
+            title: res.title || res.title_read || '',
+            time: res.time || '', tempo: res.tempo || '', clef: res.clef || '',
+            first_bar: res.first_bar || 1,
+            confidence: res.confidence || '', source: res.source || '',
+            reading: res.reading || '',
+            measures: ms.map(m => ({ n: m.n, key: m.key, line: m.line, notes: m.notes,
+                                     rhythm: m.rhythm || '', marks: m.marks || [],
+                                     beats: m.beats })),
           };
         }
 
@@ -4260,26 +4267,33 @@ window.Coach = {
     // response finishes, so a tool continuation can still ask again.
     if (active.asking) return;
     active.asking = true;
+    active.cancelled = false;
     sayAccum = '';
     send(active, { type: 'response.create' });
     speaking = true;
     applyGate();
   }
 
-  // Barge-in. Talking to the coach while the coach is talking has to work, so a
-  // tap cancels the reply in flight and opens the microphone at once. Server VAD
-  // also cancels (interrupt_response: true); this covers the tap that lands
-  // before the detector fires, and the text path (a coach action) which never
-  // goes through the microphone at all.
-  function interrupt(){
+  // Barge-in. The player talking is itself the interrupt: the reply stops where
+  // it is, the speaker goes silent at once, and the microphone stays open for
+  // them to finish. A tap and a typed turn use the same path.
+  //
+  // Server VAD hears the speech (turn_detection carries interrupt_response), but
+  // a reply the page asked for with response.create is the page's to cancel, and
+  // the cancel has to land the moment speech starts rather than when the turn
+  // ends - which is why the coach used to finish its sentence over the top of
+  // the player while clearly hearing them.
+  function interrupt(active){
+    const at = active || session;
     if (!speaking) return;
-    if (session && session.channel.readyState === 'open'){
-      try { send(session, { type: 'response.cancel' }); } catch (error) {}
-      try { send(session, { type: 'output_audio_buffer.clear' }); } catch (error) {}
+    if (at && at.channel.readyState === 'open'){
+      try { send(at, { type: 'response.cancel' }); } catch (error) {}
+      try { send(at, { type: 'output_audio_buffer.clear' }); } catch (error) {}
     }
     try {
-      if (session && session.audio){ session.audio.pause(); session.audio.currentTime = 0; }
+      if (at && at.audio){ at.audio.pause(); at.audio.currentTime = 0; }
     } catch (error) {}
+    if (at) at.cancelled = true;      // a half sentence is not logged as a whole one
     speaking = false;
     sayAccum = '';
     applyGate();
@@ -4320,10 +4334,17 @@ window.Coach = {
     if (type === 'response.output_audio_transcript.done' || type === 'response.audio_transcript.done'
         || type === 'response.output_text.done' || type === 'response.text.done'){
       say(message.transcript || message.text || sayAccum);
-      logTurn('coach', message.transcript || message.text || sayAccum);
+      // A sentence the player cut off is not something the coach finished
+      // saying, so half of it is not written into the log as though it were.
+      if (!active.cancelled) logTurn('coach', message.transcript || message.text || sayAccum);
       sayAccum = '';
     }
-    if (type === 'input_audio_buffer.speech_started') speechFrom = Date.now();
+    if (type === 'input_audio_buffer.speech_started'){
+      speechFrom = Date.now();
+      // The player is talking. Whatever the coach was saying stops right here,
+      // mid-sentence, and the rest of their turn is heard.
+      interrupt(active);
+    }
     if (type === 'input_audio_buffer.speech_stopped'){
       if (speechFrom) lastSpeechMs = Date.now() - speechFrom;
       speechFrom = 0;
@@ -4407,7 +4428,24 @@ window.Coach = {
         }).catch(() => null);
       }
       active.asking = false;          // that reply is over; the next one may ask
-      if (message.response?.status !== 'completed'){
+      const how = message.response?.status;
+      if (how === 'cancelled'){
+        // The player cut in. That is the feature working, not a failure, so
+        // nothing is said about it and no provider wording reaches the dock.
+        active.outputs = [];
+        active.cancelled = false;
+        speaking = false;
+        applyGate();
+        resetLabel();
+        if (active.deferred){
+          active.deferred = false;
+          createResponse(active);
+          return;
+        }
+        if (phraseQueue){ const held = phraseQueue; phraseQueue = null; sendPhrase(held); }
+        return;
+      }
+      if (how !== 'completed'){
         active.outputs = [];
         say(message.response?.status_details?.error?.message || 'The coach could not finish the turn.');
       } else if (active.outputs.length) {

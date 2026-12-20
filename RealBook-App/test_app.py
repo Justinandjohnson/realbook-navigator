@@ -2587,9 +2587,10 @@ check("playback: the coach picture asks for its notes, not just the drawing",
       "fmt=json" in _html)
 
 # ------------------------------------------- expanding a page, and the horn
-_r = c.get("/api/exercise/expand?cat=scales&idx=3&page=7&bars=4")
+# A page whose own key signature the reader can see: Klose page 1 is in C.
+_r = c.get("/api/exercise/expand?cat=tone&idx=0&page=1&bars=4")
 _ex = _r.json()
-_r2 = c.get("/api/notation/scales/3/7?convert=1")
+_r2 = c.get("/api/notation/tone/0/1?convert=1")
 _fig = [b for b in (_r2.json().get("measures") or []) if b.get("notes")][:1]
 check("expand: a page's own figure is what the expansion starts from",
       _r.status_code == 200 and _ex.get("ok") and _fig and _ex["figure"] == _fig[0]["notes"],
@@ -2603,6 +2604,11 @@ _r = c.get("/api/exercise/expand?cat=tone&idx=3&page=15")
 _j = _r.json()
 check("expand: a page that cannot be read offers no expansion",
       _j.get("ok") is False and "cannot be read" in (_j.get("note") or "") + (_j.get("reason") or ""),
+      _j.get("reason", ""))
+_r = c.get("/api/exercise/expand?cat=scales&idx=3&page=7")
+_j = _r.json()
+check("expand: a page of twelve keys names none of them instead of guessing one",
+      _j.get("ok") is False and "does not say what key" in (_j.get("reason") or ""),
       _j.get("reason", ""))
 _html = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
 check("expand: the page has a button for it, and draws what it plays",
@@ -3441,6 +3447,82 @@ check("pwa: an offline launch says so instead of spinning on loading",
       and "idx = await api('/api/index');" in (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
       and "the library could not be reached - reload the page." in (_Path(str(server.__file__)).parent / "static" / "index.html").read_text(),
       "offline message present")
+
+# 0.16.10 - the notation readers carry what the page prints, not only the
+# pitches. Time signature, clef, rhythm, articulations and slurs were already in
+# the reader's own MusicXML and were thrown away before the coach saw them, so it
+# could name a bar's notes but not whether it was staccato, slurred or in 4/4.
+_SRVSRC = (_Path(server.APP) / "server.py").read_text(encoding="utf-8")
+_HTMLSRC = (_Path(server.APP) / "static" / "index.html").read_text(encoding="utf-8")
+_XML = _Path("/Users/jjohnson/Jazz/Library/musicxml")
+_TED = server.notation.parse(str(_XML / "rhythm__ted_reed_syncopation__p5.musicxml"))
+_KLOSE = server.notation.parse(str(_XML / "tone__klose_25_daily_exercises__p1.musicxml"))
+check("notation: the time signature and the clef are read off the page",
+      _TED.get("time") == "4/4" and "treble" in (_TED.get("clefs") or []),
+      f"time={_TED.get('time')} clefs={_TED.get('clefs')}")
+check("notation: articulations and slurs survive the read",
+      any("staccato" in (m.get("marks") or []) for m in _TED["measures"])
+      and "slur" in (_KLOSE["measures"][0].get("marks") or []),
+      f"ted={_TED['measures'][0].get('marks')} klose={_KLOSE['measures'][0].get('marks')}")
+check("notation: every bar carries its own rhythm, said the way a player says it",
+      _KLOSE["measures"][0].get("rhythm") == "8 eighths"
+      and server.notation._rhythm([{"dur": "half"}, {"dur": "half"}]) == "2 halves",
+      f"bar1={_KLOSE['measures'][0].get('rhythm')}")
+check("notation: a bar whose beats cannot be true is measurable, not asserted",
+      any(m.get("beats") == 8.0 for m in _TED["measures"]),
+      f"beats={[m.get('beats') for m in _TED['measures'][:3]]}")
+check("notation: two readers starting on different bars is not agreement",
+      not server.notation_ai._same_tune(["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5"],
+                                        ["G4", "A4", "B4", "C5", "D5", "E5", "F#5", "G5"])
+      and bool(server.notation_ai._same_tune(["C4", "D4", "E4"], ["C4", "D4", "E4"])),
+      "order matters, not just the set of notes")
+_AI_SRC = _Path(server.notation_ai.__file__).read_text(encoding="utf-8")
+check("notation: the page check is asked for the title, the time, the tempo and the first bar",
+      all(k in _AI_SRC for k in ("first_bar", "tempo", "PROMPT_VERSION", "clef")),
+      "prompt v2")
+check("notation: a key signature the reader read is not thrown away",
+      'keys.discard("")' in _AI_SRC and "if len(keys) == 1" in _AI_SRC,
+      "filled only when every bar agrees on one key")
+_FAKE = {"book": "X", "category": "tone", "page": 1, "readable": True,
+         "title": "Daily Exercises", "time": "4/4", "clef": "treble",
+         "tempo": "quarter = 60", "key": "C", "confidence": "high",
+         "bars": [{"n": i + 1, "notes": ["C4", "D4"], "rhythm": "2 eighths", "marks": []}
+                  for i in range(40)]}
+_FAKE["bars"][1]["notes"] = []
+_TXT = server.notation_ai.as_text(_FAKE)
+check("notation: the reading says the title, the time, the clef and the tempo",
+      "Daily Exercises" in _TXT and "time signature 4/4" in _TXT
+      and "treble clef" in _TXT and "tempo quarter = 60" in _TXT
+      and "bar 1: C4 D4  (2 eighths)" in _TXT
+      and "and 8 more bars on the page" in _TXT,
+      "the page in words")
+check("notation: a bar with no notes is not printed as an empty bar",
+      "bar 2:" not in _TXT, "skipped")
+check("notation: the server and the coach both pass the detail through",
+      '"rhythm": b.get("rhythm") or ""' in _SRVSRC
+      and '"beats": b.get("beats")' in _SRVSRC
+      and '"tempo": rec.get("tempo") or ""' in _SRVSRC
+      and "reading: res.reading || ''" in _HTMLSRC
+      and "rhythm: m.rhythm || ''" in _HTMLSRC
+      and "confidence: res.confidence || ''" in _HTMLSRC,
+      "no field dropped on the way to the coach")
+
+# The player talking over the coach is the interrupt. Server VAD heard them and
+# the coach still finished its sentence, because the reply was asked for by the
+# page and nothing cancelled it.
+check("voice: the player talking cancels the reply in flight",
+      "if (type === 'input_audio_buffer.speech_started'){" in _HTMLSRC
+      and "interrupt(active);" in _HTMLSRC
+      and "{ type: 'response.cancel' }" in _HTMLSRC
+      and "{ type: 'output_audio_buffer.clear' }" in _HTMLSRC,
+      "barge-in wired to speech, not only to a tap")
+check("voice: a reply cut off by the player is not reported as a failure",
+      "how === 'cancelled'" in _HTMLSRC
+      and "The coach could not finish the turn." in _HTMLSRC,
+      "cancelled handled apart from real errors")
+check("voice: a half sentence is not written into the log as a whole one",
+      "if (!active.cancelled) logTurn('coach'" in _HTMLSRC,
+      "partial transcript not logged")
 
 print()
 if fails:

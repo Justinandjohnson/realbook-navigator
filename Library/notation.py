@@ -20,6 +20,70 @@ _FIFTHS = {
 
 _LEN = {"whole": "1", "half": "2", "quarter": "4", "eighth": "8",
         "16th": "16", "32nd": "32", "64th": "64"}
+# "2 halfs" is not a thing anyone says, and a coach repeating it sounds broken.
+_PLURAL = {"half": "halves", "whole": "wholes"}
+
+# homr already writes the time signature, the clef, the articulations and the
+# slurs into the MusicXML, and this file used to read only the pitches - so the
+# coach could not say "4/4, treble clef, staccato" about a page the reader had
+# already worked out. These two maps are the whole of that recovery.
+_CLEF = {("G", "2"): "treble", ("F", "4"): "bass",
+         ("C", "3"): "alto", ("C", "4"): "tenor"}
+_ART = {"staccato": "staccato", "staccatissimo": "staccato",
+        "accent": "accent", "strong-accent": "accent", "tenuto": "tenuto",
+        "marcato": "marcato", "fermata": "fermata", "spiccato": "spiccato",
+        "breath-mark": "breath mark", "detached-legato": "detached legato"}
+
+
+def _beats(m, divisions) -> float:
+    """How many quarter notes the reader put in this bar, from its durations.
+
+    homr sometimes emits two bars' worth of notes into one measure (a drum book
+    with two voices, a misread barline). Knowing the measured length lets the
+    caller stay quiet about a rhythm that cannot be true, instead of repeating
+    it as fact.
+    """
+    total = 0
+    for n in m.findall("note"):
+        d = n.findtext("duration")
+        if d and d.strip().isdigit():
+            total += int(d.strip())
+    return total / (divisions or 1)
+
+
+def _rhythm(notes) -> str:
+    """One bar's note values, in order and run-length compressed."""
+    runs = []
+    for n in notes:
+        t = n.get("dur") or ""
+        if not t:
+            continue
+        key = ("rest " + t) if n.get("rest") else t
+        if runs and runs[-1][0] == key:
+            runs[-1][1] += 1
+        else:
+            runs.append([key, 1])
+    parts = []
+    for key, c in runs:
+        if c == 1:
+            parts.append(key)
+        elif key.startswith("rest "):
+            parts.append(f"{c} rests ({key[5:]})")
+        else:
+            parts.append(f"{c} {_PLURAL.get(key, key + 's')}")
+    return ", ".join(parts)
+
+
+def _marks(notes) -> list:
+    """The articulation words printed in one bar, once each."""
+    out = []
+    for n in notes:
+        for a in n.get("articulations") or []:
+            if a not in out:
+                out.append(a)
+        if n.get("slur") and "slur" not in out:
+            out.append("slur")
+    return out
 
 
 def key_name(fifths):
@@ -32,16 +96,31 @@ def parse(path) -> dict:
              or root.findtext(".//movement-title") or "").strip()
 
     measures = []
+    time_sig, clef, divisions = "", "", 1
     for i, m in enumerate(root.findall(".//part/measure"), 1):
         fifths = None
         for att in m.findall("attributes"):
             f = att.findtext("key/fifths")
             if f is not None:
                 fifths = int(f)
+            d = att.findtext("divisions")
+            if d and d.strip().isdigit():
+                divisions = int(d.strip())
+            beats, unit = att.findtext("time/beats"), att.findtext("time/beat-type")
+            if beats and unit:
+                time_sig = f"{beats.strip()}/{unit.strip()}"
+            sign, line = att.findtext("clef/sign"), att.findtext("clef/line")
+            if sign and line:
+                clef = _CLEF.get((sign.strip(), line.strip()), "")
         notes = []
         for n in m.findall("note"):
+            dots = len(n.findall("dot"))
+            arts = [_ART.get(a.tag, a.tag)
+                    for group in n.findall("notations/articulations")
+                    for a in group]
+            slurs = [s.get("type") for s in n.findall("notations/slur") if s.get("type")]
             if n.find("rest") is not None:
-                notes.append({"name": "rest", "rest": True,
+                notes.append({"name": "rest", "rest": True, "dots": dots,
                               "dur": n.findtext("type") or ""})
                 continue
             pitch = n.find("pitch")
@@ -56,12 +135,22 @@ def parse(path) -> dict:
                 "octave": int(octave) if octave.isdigit() else 0,
                 "alter": int(alter),
                 "dur": n.findtext("type") or "",
+                "dots": dots,
+                "articulations": arts,
+                "slur": slurs,
                 "chord": n.find("chord") is not None,
+                "voice": n.findtext("voice") or "",
+                "staff": n.findtext("staff") or "",
             })
         measures.append({"n": i, "key": key_name(fifths),
-                         "key_fifths": fifths, "notes": notes})
+                         "key_fifths": fifths, "notes": notes,
+                         "time": time_sig, "clef": clef,
+                         "beats": round(_beats(m, divisions), 2),
+                         "rhythm": _rhythm(notes), "marks": _marks(notes)})
 
-    return {"title": title, "bars": len(measures), "measures": measures}
+    return {"title": title, "bars": len(measures), "measures": measures,
+            "time": next((x["time"] for x in measures if x["time"]), ""),
+            "clefs": list(dict.fromkeys(x["clef"] for x in measures if x["clef"]))}
 
 
 def _bar_line(m: dict) -> str:
@@ -78,7 +167,10 @@ def _bar_line(m: dict) -> str:
     head = f"bar {m['n']}"
     if m.get("key"):
         head += f" [{m['key']}]"
-    return f"{head}: {' '.join(names) or '(no notes read)'}" + (f"  ({d})" if d else "")
+    line = f"{head}: {' '.join(names) or '(no notes read)'}" + (f"  ({d})" if d else "")
+    if m.get("marks"):
+        line += "  [" + ", ".join(m["marks"]) + "]"
+    return line
 
 
 def text(parsed: dict, limit: int | None = None) -> str:
@@ -86,6 +178,13 @@ def text(parsed: dict, limit: int | None = None) -> str:
     lines = []
     if parsed.get("title"):
         lines.append(f"Title read from the page: {parsed['title']}")
+    head = []
+    if parsed.get("time"):
+        head.append(f"time signature {parsed['time']}")
+    if parsed.get("clefs"):
+        head.append(" and ".join(parsed["clefs"]) + " clef")
+    if head:
+        lines.append(", ".join(head) + ".")
     lines.append(f"{parsed['bars']} bars.")
     for m in parsed["measures"][: limit or len(parsed["measures"])]:
         lines.append(_bar_line(m))

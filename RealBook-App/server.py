@@ -77,7 +77,7 @@ FROZEN = bool(getattr(sys, "frozen", False))
 # The one place the app states its own version. The map screen reports it, and a
 # test holds it equal to src-tauri/tauri.conf.json so the installer and the app
 # can never disagree about which version is running.
-APP_VERSION = "0.16.9"
+APP_VERSION = "0.16.10"
 
 
 def _app_data():
@@ -1103,10 +1103,16 @@ def api_notation(cat: str, idx: int, page: int, convert: int = 1):
                 "category": cat, "idx": idx, "page": page, "book": row["title"],
                 "key": rec.get("key"), "bars": len(bars),
                 "systems": rec.get("systems") or 0,
+                "title": rec.get("title") or "", "time": rec.get("time") or "",
+                "tempo": rec.get("tempo") or "", "clef": rec.get("clef") or "",
+                "first_bar": rec.get("first_bar") or 1,
                 "confidence": rec.get("confidence"), "source": rec.get("source"),
                 "reading": notation_ai.as_text(rec),
                 "measures": [{"n": b.get("n"), "key": rec.get("key"), "line": None,
-                              "notes": b.get("notes") or []} for b in bars]}
+                              "notes": b.get("notes") or [],
+                              "rhythm": b.get("rhythm") or "",
+                              "marks": b.get("marks") or [],
+                              "beats": b.get("beats")} for b in bars]}
 
     xml = omr.cache_path(pdf, page)
     was_cached = xml.exists()
@@ -1143,12 +1149,20 @@ def api_notation(cat: str, idx: int, page: int, convert: int = 1):
         "page": page,
         "book": row["title"],
         "title_read": parsed["title"],
+        "title": parsed["title"],
+        "time": parsed.get("time") or "",
+        "clefs": parsed.get("clefs") or [],
+        "clef": (parsed.get("clefs") or [""])[0],
+        "tempo": "",
         "bars": parsed["bars"],
         "systems": len(boxes),
         "reading": notation.text(parsed),
         "measures": [
             {"n": m["n"], "key": m["key"], "line": line_of.get(m["n"]),
-             "notes": [n["name"] for n in m["notes"] if not n.get("rest")]}
+             "notes": [n["name"] for n in m["notes"] if not n.get("rest")],
+             "rhythm": m.get("rhythm") or "",
+             "marks": m.get("marks") or [],
+             "beats": m.get("beats")}
             for m in parsed["measures"]
         ],
     }
