@@ -6,7 +6,8 @@ build runner, a repository secret, or a settings toggle.
 
 The checks, the build and the release are local **skills** (`.opencode/skills/`), so an agent finds
 them by name instead of inventing commands: `realbook-checks`, `realbook-build`,
-`realbook-secrets-scan`, `realbook-release`, `realbook-windows-build`.
+`realbook-secrets-scan`, `realbook-release`, `realbook-windows-build`,
+`realbook-mobile`.
 
 ## The loop
 
