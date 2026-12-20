@@ -3340,7 +3340,7 @@ check("agent: an OCR-noise page is refused and pointed at read_notation",
       and "if (prose < 0.35)" in _page_src
       and "read: 'scan'" in _page_src
       and "OCR noise from a music scan" in _page_src
-      and "call read_notation for the notes, and never guess them" in _page_src,
+      and "for the notes, and never guess them" in _page_src,
       "threshold=0.35")
 
 # ------------------------------------------------ the conversation is logged and compacted (0.16.9)

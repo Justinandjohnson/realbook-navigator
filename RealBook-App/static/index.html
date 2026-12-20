@@ -2670,11 +2670,11 @@ async function pageMaterial(cat, idx, page){
   const prose = words.length ? solid / words.length : 0;
   if (words.length < 8) {
     return { ...out, read: 'none',
-             note: 'there is almost no text on this page - call read_notation for the notes, and never guess them' };
+             note: 'there is almost no text on this page - call read_notation with category "' + cat + '" for the notes, and never guess them' };
   }
   if (prose < 0.35) {
     return { ...out, read: 'scan', words: words.length, prose: Math.round(prose * 100) / 100,
-             note: 'the text layer here is OCR noise from a music scan, not words - call read_notation for the notes, and never guess them' };
+             note: 'the text layer here is OCR noise from a music scan, not words - call read_notation with category "' + cat + '" for the notes, and never guess them' };
   }
   return { ...out, read: 'text',
            text: text.length > PAGE_TEXT_CHARS ? text.slice(0, PAGE_TEXT_CHARS) : text,
