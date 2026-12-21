@@ -2659,11 +2659,24 @@ check("bottom rail: the listen strip floats instead of taking a row",
 check("bottom rail: the dock steps above the strip so record is never on a link",
       "body.rails .vdock{padding-bottom" in _html and "classList.add('rails')" in _html)
 check("bottom rail: the player bar stacks above the strip",
-      ".ply{position:absolute" in _html and "body.rails #ply{bottom:51px}" in _html)
+      ".ply{position:absolute" in _html and "body.rails #ply{bottom:calc(var(--dock-h, 102px) + 8px)}" in _html
+      and "style.setProperty('--dock-h'" in _html)
 check("bottom rail: the chart keeps room to scroll clear of both",
       "padding:8px 10px 210px" in _html)
 check("bottom rail: closing the chart takes the rail away",
       "if (window.Links) window.Links.clear();" in _html and "classList.remove('rails')" in _html)
+
+# ------------------------------------------------ nothing is drawn invisibly
+check("overlays: settings and the app map take their backdrop from the theme",
+      "--scrim:rgba(14,12,10,.96)" in _html and "--scrim:rgba(240,241,245,.97)" in _html
+      and "'#appmap{position:fixed; inset:0; z-index:60; display:none; overflow:auto; padding:26px 22px 130px;' +\n    ' background:var(--scrim)" in _html
+      and "'#settings{position:fixed; inset:0; z-index:70; display:none; overflow:auto; padding:26px 22px 130px;' +\n    ' background:var(--scrim)" in _html)
+check("overlays: no full-screen panel paints a dark backdrop over theme text",
+      "rgba(14,12,10,.94)" not in _html and "rgba(14,12,10,.96); color:var(--tx)" not in _html)
+check("side panes: the last card clears the dock, not just the old 84px",
+      "padding:12px 12px 210px" in _html and "padding:12px 14px 210px" in _html)
+check("search: one clear button, not the browser's as well",
+      "::-webkit-search-cancel-button" in _html and "-webkit-appearance:none; appearance:none; display:none" in _html)
 
 # ------------------------------------------------ the music is never covered
 _html_fit = (_Path(str(server.__file__)).parent / "static" / "index.html").read_text()
