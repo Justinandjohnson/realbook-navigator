@@ -6,5 +6,11 @@
   <string>RealBook Navigator listens while you play so the coach can hear your take.</string>
   <key>NSCameraUsageDescription</key>
   <string>RealBook Navigator uses the camera only if you ask it to read a page of music.</string>
+  <!-- The app talks HTTPS and plays audio; it implements no cryptography of its
+       own. Declaring that here answers App Store Connect's export-compliance
+       question at build time, so a fresh upload is testable immediately instead
+       of waiting for someone to answer it in the web UI. -->
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
 </dict>
 </plist>
